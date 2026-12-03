@@ -64,6 +64,19 @@ func TestIntervalBalanceShowsSameDayIncreaseBeforeTomorrow(t *testing.T) {
 	}
 }
 
+func TestIntervalBalanceFailedFirstSlotDoesNotBlockLaterSameDayDelta(t *testing.T) {
+	failed := intervalObservation("2026-11-28", 8, 1, "USD", 0)
+	failed.Status, failed.ErrorCode, failed.Balance = "failed", provider.CodeTimeout, nil
+	history := intervalHistory(t,
+		failed,
+		intervalObservation("2026-11-28", 9, 1, "USD", 100),
+		intervalObservation("2026-11-28", 10, 1, "USD", 105),
+	)
+	if len(history) != 1 || history[0].ComparisonStatus != "partial" || history[0].ChangeBasis != "first_sample" || history[0].DailyDelta == nil || *history[0].DailyDelta != 5 {
+		t.Fatalf("a failed earlier slot must not poison the first successful same-day baseline: %+v", history)
+	}
+}
+
 func TestIntervalBalanceUsesPreviousDayLatestAndPerAccountDeltas(t *testing.T) {
 	history := intervalHistory(t,
 		intervalObservation("2026-11-27", 8, 1, "USD", 1e16), intervalObservation("2026-11-27", 23, 1, "USD", 1e16),

@@ -10,9 +10,9 @@ import (
 )
 
 type intervalAccountHistory struct {
-	first, latest   *model.SiteAccountDailyBalance
-	firstSlot       int64
-	currencyChanged bool
+	first, latest       *model.SiteAccountDailyBalance
+	firstSuccessfulSlot int64
+	currencyChanged     bool
 }
 
 func validIntervalBalance(sample *model.SiteAccountDailyBalance) bool {
@@ -42,10 +42,9 @@ func intervalAccountDays(samples []*model.SiteAccountDailyBalance) map[string]ma
 		}
 		account := accounts[sample.SiteAccountID]
 		if account == nil {
-			account = &intervalAccountHistory{firstSlot: sample.ScheduledAt}
+			account = &intervalAccountHistory{}
 			accounts[sample.SiteAccountID] = account
 		}
-		account.firstSlot = min(account.firstSlot, sample.ScheduledAt)
 		if account.latest == nil || sample.ScheduledAt > account.latest.ScheduledAt || sample.ScheduledAt == account.latest.ScheduledAt && sample.CollectedAt > account.latest.CollectedAt {
 			account.latest = sample
 		}
@@ -55,6 +54,7 @@ func intervalAccountDays(samples []*model.SiteAccountDailyBalance) map[string]ma
 			}
 			if account.first == nil || sample.ScheduledAt < account.first.ScheduledAt {
 				account.first = sample
+				account.firstSuccessfulSlot = sample.ScheduledAt
 			}
 		}
 	}
@@ -109,20 +109,20 @@ func mergeIntervalBalanceHistory(legacy, samples []*model.SiteAccountDailyBalanc
 		}
 		// No previous-day interval baseline: show only a measured first-to-latest
 		// change, explicitly partial. Never borrow a legacy day's opening value.
-		firstSlot := int64(0)
+		firstSuccessfulSlot := int64(0)
 		for _, account := range cohort {
-			if firstSlot == 0 || account.firstSlot < firstSlot {
-				firstSlot = account.firstSlot
+			if firstSuccessfulSlot == 0 || account.firstSuccessfulSlot < firstSuccessfulSlot {
+				firstSuccessfulSlot = account.firstSuccessfulSlot
 			}
 		}
 		changes := make([]float64, 0, len(cohort))
 		point.ComparisonStatus, point.DailyDelta = "baseline", nil
 		for _, account := range cohort {
-			if account.firstSlot != firstSlot {
+			if account.firstSuccessfulSlot != firstSuccessfulSlot {
 				point.ComparisonStatus = "coverage_changed"
 				break
 			}
-			if account.first == nil || account.first.ScheduledAt != firstSlot {
+			if account.first == nil || account.first.ScheduledAt != firstSuccessfulSlot {
 				point.ComparisonStatus = "incomplete"
 				break
 			}
