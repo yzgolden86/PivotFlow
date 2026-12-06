@@ -3,77 +3,63 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#102c2b" />
+  <meta name="theme-color" content="#102825" />
   <meta name="description" content="PivotFlow 管理控制台登录" />
   <link rel="icon" type="image/svg+xml" href="/web/favicon.svg?v=__VERSION__" />
   <link rel="apple-touch-icon" href="/web/apple-touch-icon.png?v=__VERSION__" />
   <link rel="manifest" href="/web/manifest.json?v=__VERSION__" />
   <title>登录 - PivotFlow</title>
+  <script src="/web/auth/appearance.js?v=__VERSION__"></script>
+  <link rel="stylesheet" href="/web/auth/appearance.css?v=__VERSION__" />
   <link rel="stylesheet" href="/web/auth/login.css?v=__VERSION__" />
   <script defer src="/web/auth/session.js?v=__VERSION__"></script>
+  <script defer src="/web/auth/loginRequest.js?v=__VERSION__"></script>
   <script defer src="/web/auth/login.js?v=__VERSION__"></script>
 </head>
 <body>
   <main class="login-shell">
-    <section class="route-stage" aria-label="PivotFlow 智能路由">
-      <div class="stage-brand">
-        <img src="/web/brand-mark.svg?v=__VERSION__" alt="" />
-        <strong>PivotFlow</strong>
+    <section class="route-stage" aria-labelledby="story-title">
+      <div class="brand">
+        <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#1c4239"/><path d="m17 39.5 9-9.5 8 8 13-15" fill="none" stroke="#b4e3c7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M38 23h9v9" fill="none" stroke="#e9b35e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span class="brand-name">PivotFlow</span>
       </div>
-      <!-- 抽象网关图：左侧多个客户端汇聚到中心，右侧扇出到任意数量的上游。
-           刻意不写任何厂商或协议名 —— 能接的上游是开放集合，写死几个名字
-           既会过时，也把"通用网关"说小了。节点用 CSS 变量定位，
-           增减只改 HTML 里的节点行，不必重算角度。 -->
-      <div class="gateway-map" aria-hidden="true">
-        <div class="gw-side gw-side--in">
-          <span class="gw-dot" style="--i:0"></span>
-          <span class="gw-dot" style="--i:1"></span>
-          <span class="gw-dot" style="--i:2"></span>
-          <span class="gw-dot" style="--i:3"></span>
-        </div>
-
-        <div class="gw-core">
-          <span class="gw-ring gw-ring--outer"></span>
-          <span class="gw-ring gw-ring--inner"></span>
-          <img src="/web/brand-mark.svg?v=__VERSION__" alt="" />
-        </div>
-
-        <div class="gw-side gw-side--out">
-          <span class="gw-dot" style="--i:0"></span>
-          <span class="gw-dot" style="--i:1"></span>
-          <span class="gw-dot" style="--i:2"></span>
-          <span class="gw-dot" style="--i:3"></span>
-          <span class="gw-dot" style="--i:4"></span>
-          <span class="gw-dot" style="--i:5"></span>
-        </div>
-
-        <span class="gw-pulse gw-pulse--a"></span>
-        <span class="gw-pulse gw-pulse--b"></span>
+      <div class="story-copy">
+        <div class="eyebrow">THE AI GATEWAY</div>
+        <h2 id="story-title">所有连接，<br /><span>井然有序。</span></h2>
+        <p>统一入口 · 智能路由 · 自动故障转移</p>
       </div>
-
-      <p class="stage-caption">
-        <strong>任意客户端，任意上游</strong>
-        <span>统一入口 · 智能路由 · 自动故障转移</span>
-      </p>
+      <div class="route-map" aria-hidden="true">
+        <svg viewBox="0 0 570 244" role="img" aria-label="多个客户端经 PivotFlow 统一路由到多个上游服务">
+          <g class="wire"><path d="M28 53h88q18 0 18 18v32q0 19 19 19h103"/><path d="M28 122h228"/><path d="M28 191h88q18 0 18-18v-32q0-19 19-19h103"/><path d="M314 122h76q20 0 20-20V42q0-19 19-19h113"/><path d="M314 122h96q20 0 20-20v-8q0-19 19-19h93"/><path d="M314 122h96q20 0 20 20v8q0 19 19 19h93"/><path d="M314 122h76q20 0 20 20v60q0 19 19 19h113"/></g>
+          <g class="wire active"><path d="M28 122h228"/><path d="M314 122h96q20 0 20-20v-8q0-19 19-19h93"/></g>
+          <g><rect class="end" x="20" y="45" width="16" height="16" rx="4"/><rect class="end end-active" x="20" y="114" width="16" height="16" rx="4"/><rect class="end" x="20" y="183" width="16" height="16" rx="4"/><rect class="end" x="534" y="15" width="16" height="16" rx="4"/><rect class="end end-active" x="534" y="67" width="16" height="16" rx="4"/><rect class="end" x="534" y="161" width="16" height="16" rx="4"/><rect class="end" x="534" y="213" width="16" height="16" rx="4"/></g>
+          <rect x="250" y="87" width="70" height="70" rx="17" fill="#183b33" stroke="#5b8770"/>
+          <path d="m269 133 10-11 9 9 13-16" fill="none" stroke="#b4e3c7" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M292 115h9v9" fill="none" stroke="#e9b35e" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <text x="28" y="240" text-anchor="middle">客户端</text><text x="285" y="188" text-anchor="middle">统一路由</text><text x="542" y="240" text-anchor="middle">上游服务</text>
+        </svg>
+      </div>
+      <footer class="story-footer"><span>让每一次调用，都有清晰的去向。</span><span>DESIGNED TO CONNECT</span></footer>
     </section>
-    <section class="login-panel">
+    <section class="login-panel" aria-labelledby="login-title">
       <div class="login-card">
-        <div class="login-card__brand"><img src="/web/brand-mark.svg?v=__VERSION__" alt="" /><span>PivotFlow</span></div>
-        <header><h1>管理员登录</h1></header>
-        <div id="error-message" class="login-error" role="alert" hidden></div>
-        <form id="login-form" novalidate>
-          <label for="password">管理密码</label>
+        <div class="brand mobile-brand"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#132f2c"/><path d="m17 39.5 9-9.5 8 8 13-15" fill="none" stroke="#b4e3c7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M38 23h9v9" fill="none" stroke="#e9b35e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="brand-name">PivotFlow</span></div>
+        <span class="form-index">YOUR WORKSPACE</span>
+        <h1 id="login-title">登录控制台</h1>
+        <form id="login-form" method="post" action="/login" novalidate aria-busy="false">
+          <label class="field-label" for="password">管理密码<svg class="key" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></label>
           <div class="password-field">
-            <input id="password" name="password" type="password" autocomplete="current-password" placeholder="输入管理密码" required autofocus />
-            <button id="toggle-password" type="button" aria-label="显示密码" aria-pressed="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-5.5 9.5-5.5 9.5 5.5 9.5 5.5-3.4 5.5-9.5 5.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>
-            </button>
+            <input id="password" type="password" autocomplete="current-password" required placeholder="在此输入管理密码" aria-describedby="error-message login-status" aria-invalid="false" />
+            <button class="eye" id="toggle-password" type="button" aria-label="显示密码" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 12s3.4-5.5 9.5-5.5 9.5 5.5 9.5 5.5-3.4 5.5-9.5 5.5-9.5-5.5-9.5-5.5Z"/><circle cx="12" cy="12" r="2.6"/></svg></button>
           </div>
-          <button class="submit-button" id="login-button" type="submit">
-            <span class="submit-button__label">进入控制台</span><span class="submit-button__spinner" aria-hidden="true"></span>
-          </button>
+          <button class="submit" id="login-button" type="submit" disabled><span class="submit-button__label">进入控制台</span><span class="submit-button__spinner" aria-hidden="true"></span><svg class="submit-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <p class="session-note"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true"><path d="m8 1 5 2v4c0 3-2.4 5.6-5 7-2.6-1.4-5-4-5-7V3Z"/><path d="m5.5 7.5 1.7 1.7 3.3-3.4"/></svg>仅用于管理员访问</p>
+          <p class="login-error" id="error-message" role="alert" hidden></p>
+          <p class="login-status" id="login-status" role="status" aria-live="polite"></p>
+          <button class="retry-button" id="retry-storage" type="button" hidden>重新检查浏览器存储</button>
+          <noscript><p class="login-error">请启用 JavaScript 后刷新页面登录。</p></noscript>
         </form>
       </div>
+      <footer class="panel-footer"><span>PivotFlow</span><span class="divider"></span><span>AI 网关控制台</span></footer>
     </section>
   </main>
 </body>

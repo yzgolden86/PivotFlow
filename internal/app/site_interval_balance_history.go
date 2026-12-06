@@ -10,13 +10,20 @@ import (
 )
 
 type intervalAccountHistory struct {
-	first, latest       *model.SiteAccountDailyBalance
-	firstSuccessfulSlot int64
-	currencyChanged     bool
+	latest          *model.SiteAccountDailyBalance
+	successful      []*model.SiteAccountDailyBalance
+	currencyChanged bool
 }
 
 func validIntervalBalance(sample *model.SiteAccountDailyBalance) bool {
 	return sample != nil && sample.Status == "success" && sample.Balance != nil && finiteBalance(*sample.Balance) && strings.TrimSpace(sample.Currency) != ""
+}
+
+func balanceCurrency(sample *model.SiteAccountDailyBalance) string {
+	if sample == nil {
+		return ""
+	}
+	return strings.ToUpper(strings.TrimSpace(sample.Currency))
 }
 
 func intervalAccountDays(samples []*model.SiteAccountDailyBalance) map[string]map[int64]*intervalAccountHistory {
@@ -49,98 +56,220 @@ func intervalAccountDays(samples []*model.SiteAccountDailyBalance) map[string]ma
 			account.latest = sample
 		}
 		if validIntervalBalance(sample) {
-			if account.first != nil && !strings.EqualFold(strings.TrimSpace(account.first.Currency), strings.TrimSpace(sample.Currency)) {
-				account.currencyChanged = true
-			}
-			if account.first == nil || sample.ScheduledAt < account.first.ScheduledAt {
-				account.first = sample
-				account.firstSuccessfulSlot = sample.ScheduledAt
+			account.successful = append(account.successful, sample)
+		}
+	}
+	for _, accounts := range days {
+		for _, account := range accounts {
+			slices.SortFunc(account.successful, func(a, b *model.SiteAccountDailyBalance) int {
+				if a.ScheduledAt < b.ScheduledAt {
+					return -1
+				}
+				if a.ScheduledAt > b.ScheduledAt {
+					return 1
+				}
+				if a.CollectedAt < b.CollectedAt {
+					return -1
+				}
+				if a.CollectedAt > b.CollectedAt {
+					return 1
+				}
+				return 0
+			})
+			for _, sample := range account.successful {
+				if balanceCurrency(sample) != balanceCurrency(account.successful[0]) {
+					account.currencyChanged = true
+				}
 			}
 		}
 	}
 	return days
 }
 
-func mergeIntervalBalanceHistory(legacy, samples []*model.SiteAccountDailyBalance, visibleStart string) []model.SiteBalanceHistoryPoint {
-	days := intervalAccountDays(samples)
-	latest := make([]*model.SiteAccountDailyBalance, 0)
-	for _, accounts := range days {
-		for _, account := range accounts {
-			copy := *account.latest
-			if copy.Status == "failed" && copy.ErrorCode == provider.CodeUnsupported {
-				// This account previously supplied balances. Keep its latest
-				// unavailability in the comparison instead of letting the legacy
-				// aggregator's never-supported filter restore an older success.
-				// Only this projection changes; the stored failure stays intact.
-				copy.Status = "unknown"
-			}
-			copy.Currency = strings.ToUpper(strings.TrimSpace(copy.Currency))
-			if copy.Currency == "" && account.first != nil {
-				copy.Currency = strings.ToUpper(strings.TrimSpace(account.first.Currency))
-			}
-			latest = append(latest, &copy)
-		}
+func (h *intervalAccountHistory) lastSuccess() *model.SiteAccountDailyBalance {
+	if h == nil || len(h.successful) == 0 {
+		return nil
 	}
-	points := aggregateDailyBalanceHistory(latest, visibleStart)
-	for index := range points {
-		point := &points[index]
-		if point.ComparisonStatus == "incomplete" || point.ComparisonStatus == "overflow" {
+	return h.successful[len(h.successful)-1]
+}
+
+// Prefer a shared successful slot for intraday baselines. A newly added
+// account with only one observation cannot erase comparisons already measured
+// for other accounts, and is excluded from the delta until it has a baseline.
+func commonIntervalBaseline(accounts map[int64]*intervalAccountHistory, previous map[int64]*intervalAccountHistory, currency string) int64 {
+	var candidates map[int64]int
+	count := 0
+	for id, account := range accounts {
+		before := previous[id]
+		if account.currencyChanged || len(account.successful) < 2 || before.lastSuccess() != nil {
 			continue
 		}
-		day, _ := time.Parse("2006-01-02", point.Day)
-		previous := days[day.AddDate(0, 0, -1).Format("2006-01-02")]
-		accounts := days[point.Day]
-		cohort := make([]*intervalAccountHistory, 0, point.Accounts)
-		for id, account := range accounts {
-			if !strings.EqualFold(strings.TrimSpace(account.latest.Currency), point.Currency) {
+		if balanceCurrency(account.lastSuccess()) != currency {
+			continue
+		}
+		count++
+		if candidates == nil {
+			candidates = make(map[int64]int)
+		}
+		seen := make(map[int64]bool)
+		for _, sample := range account.successful {
+			if sample.ScheduledAt >= account.lastSuccess().ScheduledAt {
 				continue
 			}
-			cohort = append(cohort, account)
-			if account.currencyChanged || previous[id] != nil && !strings.EqualFold(strings.TrimSpace(previous[id].latest.Currency), point.Currency) {
-				point.ComparisonStatus, point.DailyDelta = "coverage_changed", nil
-			}
-		}
-		if point.ComparisonStatus == "coverage_changed" {
-			continue
-		}
-		if point.ComparisonStatus == "complete" {
-			point.ChangeBasis = "previous_day"
-			continue
-		}
-		// No previous-day interval baseline: show only a measured first-to-latest
-		// change, explicitly partial. Never borrow a legacy day's opening value.
-		firstSuccessfulSlot := int64(0)
-		for _, account := range cohort {
-			if firstSuccessfulSlot == 0 || account.firstSuccessfulSlot < firstSuccessfulSlot {
-				firstSuccessfulSlot = account.firstSuccessfulSlot
-			}
-		}
-		changes := make([]float64, 0, len(cohort))
-		point.ComparisonStatus, point.DailyDelta = "baseline", nil
-		for _, account := range cohort {
-			if account.firstSuccessfulSlot != firstSuccessfulSlot {
-				point.ComparisonStatus = "coverage_changed"
-				break
-			}
-			if account.first == nil || account.first.ScheduledAt != firstSuccessfulSlot {
-				point.ComparisonStatus = "incomplete"
-				break
-			}
-			if account.latest.ScheduledAt > account.first.ScheduledAt {
-				changes = append(changes, *account.latest.Balance-*account.first.Balance)
-			}
-		}
-		if point.ComparisonStatus == "baseline" && len(cohort) > 0 && len(changes) == len(cohort) {
-			point.DailyDelta = finiteBalanceSum(changes)
-			if point.DailyDelta == nil {
-				point.ComparisonStatus = "overflow"
-			} else {
-				point.ComparisonStatus, point.ChangeBasis = "partial", "first_sample"
+			if !seen[sample.ScheduledAt] {
+				candidates[sample.ScheduledAt]++
+				seen[sample.ScheduledAt] = true
 			}
 		}
 	}
-	// Existing daily observations are immutable and retain their original meaning.
-	// Only dates with new interval observations switch to the new calculation.
+	first := int64(0)
+	for slot, matches := range candidates {
+		if matches == count && (first == 0 || slot < first) {
+			first = slot
+		}
+	}
+	return first
+}
+
+func intervalCurrencyPoint(day, currency string, accounts, previous map[int64]*intervalAccountHistory) model.SiteBalanceHistoryPoint {
+	point := model.SiteBalanceHistoryPoint{Day: day, Currency: currency, ComparisonStatus: "baseline"}
+	ids := make([]int64, 0, len(accounts))
+	for id := range accounts {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	point.Accounts = len(ids)
+	full := len(previous) == len(accounts) && len(previous) > 0
+	common := commonIntervalBaseline(accounts, previous, currency)
+	balances, changes := make([]float64, 0, len(ids)), make([]float64, 0, len(ids))
+	basis := ""
+	firstSlot := int64(0)
+	for _, id := range ids {
+		account := accounts[id]
+		point.ScheduledAt = max(point.ScheduledAt, account.latest.ScheduledAt)
+		point.UpdatedAt = max(point.UpdatedAt, account.latest.CollectedAt)
+		if validIntervalBalance(account.latest) && balanceCurrency(account.latest) == currency {
+			point.KnownAccounts++
+			balances = append(balances, *account.latest.Balance)
+		}
+		last := account.lastSuccess()
+		prior := previous[id]
+		if account.currencyChanged || last == nil || balanceCurrency(last) != currency || prior != nil && (prior.currencyChanged || prior.lastSuccess() != nil && balanceCurrency(prior.lastSuccess()) != currency) {
+			full = false
+			continue
+		}
+		before, accountBasis := prior.lastSuccess(), "previous_day"
+		if before == nil {
+			full = false
+			accountBasis = "first_sample"
+			before = account.successful[0]
+			if common > 0 {
+				for _, sample := range account.successful {
+					if sample.ScheduledAt == common {
+						before = sample
+						break
+					}
+				}
+			}
+		}
+		if last.ScheduledAt <= before.ScheduledAt {
+			full = false
+			continue
+		}
+		if !validIntervalBalance(account.latest) || prior != nil && !validIntervalBalance(prior.latest) {
+			point.StaleAccounts++
+			full = false
+		}
+		if basis == "" {
+			basis = accountBasis
+		} else if basis != accountBasis {
+			basis = "account_samples"
+		}
+		if accountBasis == "first_sample" {
+			if firstSlot == 0 {
+				firstSlot = before.ScheduledAt
+			} else if firstSlot != before.ScheduledAt {
+				basis = "account_samples"
+			}
+		}
+		changes = append(changes, *last.Balance-*before.Balance)
+		point.ComparedAccounts++
+		point.ComparedAt = max(point.ComparedAt, last.CollectedAt)
+		if point.OldestComparedAt == 0 || last.CollectedAt < point.OldestComparedAt {
+			point.OldestComparedAt = last.CollectedAt
+		}
+	}
+	// Include disappeared members of the prior cohort in coverage, without
+	// inventing a current balance or a delta for them.
+	for id := range previous {
+		if accounts[id] == nil {
+			point.Accounts++
+			full = false
+		}
+	}
+	if point.KnownAccounts == point.Accounts {
+		point.Balance = finiteBalanceSum(balances)
+	}
+	if len(changes) > 0 {
+		point.DailyDelta = finiteBalanceSum(changes)
+		point.ChangeBasis = basis
+		point.ComparisonStatus = "partial"
+		if full && point.ComparedAccounts == point.Accounts {
+			point.ComparisonStatus = "complete"
+		}
+		if point.DailyDelta == nil {
+			point.ComparisonStatus, point.DailyDelta = "overflow", nil
+		}
+	} else if point.KnownAccounts != point.Accounts {
+		point.ComparisonStatus = "incomplete"
+	} else {
+		for _, account := range accounts {
+			if account.currencyChanged {
+				point.ComparisonStatus = "coverage_changed"
+			}
+		}
+	}
+	return point
+}
+
+func mergeIntervalBalanceHistory(legacy, samples []*model.SiteAccountDailyBalance, visibleStart string) []model.SiteBalanceHistoryPoint {
+	days := intervalAccountDays(samples)
+	points := make([]model.SiteBalanceHistoryPoint, 0)
+	for day, accounts := range days {
+		if day < visibleStart {
+			continue
+		}
+		date, _ := time.Parse("2006-01-02", day)
+		previousDay := days[date.AddDate(0, 0, -1).Format("2006-01-02")]
+		groups := make(map[string]map[int64]*intervalAccountHistory)
+		for id, account := range accounts {
+			currency := balanceCurrency(account.latest)
+			if currency == "" {
+				currency = balanceCurrency(account.lastSuccess())
+			}
+			if currency == "" {
+				currency = balanceCurrency(previousDay[id].lastSuccess())
+			}
+			if groups[currency] == nil {
+				groups[currency] = make(map[int64]*intervalAccountHistory)
+			}
+			groups[currency][id] = account
+		}
+		for currency, group := range groups {
+			previous := make(map[int64]*intervalAccountHistory)
+			for id, account := range previousDay {
+				priorCurrency := balanceCurrency(account.latest)
+				if priorCurrency == "" {
+					priorCurrency = balanceCurrency(account.lastSuccess())
+				}
+				if priorCurrency == currency {
+					previous[id] = account
+				}
+			}
+			points = append(points, intervalCurrencyPoint(day, currency, group, previous))
+		}
+	}
+	// Original fixed daily observations retain their historical interpretation.
 	for _, point := range aggregateDailyBalanceHistory(legacy, visibleStart) {
 		if days[point.Day] == nil {
 			points = append(points, point)

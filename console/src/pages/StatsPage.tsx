@@ -8,8 +8,10 @@ import { donutSlicePath, donutSlices } from './donutGeometry'
 import { EmptyState, ErrorState, formatMoney, formatNumber, LoadingState, PageHeader, successTone } from './shared'
 import { analyzeCostSummary, COST_BASIS_FILTER_OPTIONS, COST_SOURCE_FILTER_OPTIONS, COST_STATUS_FILTER_OPTIONS } from '../costSemantics.ts'
 import { moneyDigits } from '../format.ts'
-import { balanceHistoryNotice, balanceHistoryOverlay, balanceScheduleCaption, dailyComparisonLabel, formatBalanceAmount, formatBalanceSampleTime, formatDailyDelta, selectBalanceCurrencies } from './balanceHistoryChart.ts'
+import { balanceHistoryNotice, balanceHistoryOverlay, balanceScheduleCaption, dailyComparisonLabel, formatBalanceAmount, formatBalanceComparisonTime, formatDailyDelta, selectBalanceCurrencies } from './balanceHistoryChart.ts'
 import type { BalanceChartPoint, BalanceHistoryDays, BalanceHistoryInput } from './balanceHistoryChart.ts'
+import { startBalanceHistoryPolling } from './balanceHistoryPolling.ts'
+import { refreshedBalanceHistory } from './balanceHistorySnapshot.ts'
 import { statsDistribution } from './statsDistribution.ts'
 import type { DistributionItem, DistributionMode } from './statsDistribution.ts'
 import './statsPresentation.css'
@@ -32,12 +34,13 @@ export default function StatsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
+  const [balanceReadError, setBalanceReadError] = useState('')
 
   // 手动刷新不带 AbortSignal，切换区间/筛选时旧请求不会被取消，
   // 因此按序号丢弃过期响应，避免旧区间的数字落在新筛选标签下。
   const load = useCallback(async (signal?: AbortSignal) => {
     const sequence = ++loadSequence.current
-    setLoading(true); setError('')
+    setLoading(true); setError(''); setBalanceReadError('')
     setSnapshot(null)
     setDashboard(null)
     try {
@@ -56,6 +59,19 @@ export default function StatsPage() {
   }, [channel, costBasis, costSource, costStatus, model, range])
 
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort() }, [load])
+  useEffect(() => {
+    const polling = startBalanceHistoryPolling(async (signal) => {
+      const sequence = loadSequence.current
+      const data = await getStats({ range, channel_name: channel, model, cost_source: costSource, cost_status: costStatus, cost_basis: costBasis }, signal)
+      return { data, sequence }
+    }, ({ data, sequence }) => {
+      if (sequence !== loadSequence.current) return
+      const degraded = data.balance_history_status === 'unavailable' || data.balance_history_status === 'partial_history'
+      setBalanceReadError(degraded ? '本次余额历史未完整读取，保留上次已确认的记录。' : '')
+      setSnapshot((previous) => previous ? { ...previous, ...refreshedBalanceHistory(previous, data) } : previous)
+    }, setBalanceReadError, { version: () => loadSequence.current })
+    return polling.stop
+  }, [channel, costBasis, costSource, costStatus, model, range])
   const trendFilters = useMemo(() => ({ range: trendRange, channel_name: channel, model, cost_source: costSource, cost_status: costStatus, cost_basis: costBasis }), [channel, costBasis, costSource, costStatus, model, trendRange])
   const readTrend = useCallback((signal: AbortSignal) => getUsageTrend(trendFilters, signal), [trendFilters])
   const trend = useReadSnapshot(JSON.stringify(trendFilters), readTrend)
@@ -125,7 +141,7 @@ export default function StatsPage() {
         </header>
         {trend.error ? <ErrorState message={trend.error} retry={trend.refresh} /> : trend.loading && !trend.data ? <LoadingState label="正在读取用量走势" /> : <CombinedTrendChart points={trend.data || []} mode={chartMode} />}
       </section>
-      {snapshot ? <BalanceHistoryPanel points={snapshot.balance_history || []} schedule={balanceSchedule} days={balanceDays} asOfDay={balanceAsOf} onDaysChange={setBalanceDays} /> : <section className="balance-change-panel"><LoadingState label="正在读取余额变化" /></section>}
+      {snapshot ? <BalanceHistoryPanel points={snapshot.balance_history || []} schedule={balanceSchedule} days={balanceDays} asOfDay={balanceAsOf} onDaysChange={setBalanceDays} historyStatus={snapshot.balance_history_status} readError={balanceReadError} /> : <section className="balance-change-panel"><LoadingState label="正在读取余额变化" /></section>}
       </div>
 
       {!loading && !error && entries.length > 0 ? <StatsDistribution entries={entries} /> : null}
@@ -356,7 +372,7 @@ function DistributionList({ items, mode }: { items: DistributionItem[]; mode: Di
   </div>
 }
 
-function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange }: { points: BalanceHistoryInput[]; schedule: unknown; days: BalanceHistoryDays; asOfDay?: string; onDaysChange: (value: BalanceHistoryDays) => void }) {
+function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange, historyStatus, readError }: { points: BalanceHistoryInput[]; schedule: unknown; days: BalanceHistoryDays; asOfDay?: string; onDaysChange: (value: BalanceHistoryDays) => void; historyStatus?: string; readError?: string }) {
   const overlay = useMemo(() => balanceHistoryOverlay(points, days, asOfDay), [points, days, asOfDay])
   const [requestedCurrencies, setRequestedCurrencies] = useState<string[]>([])
   const [activeDay, setActiveDay] = useState<string | null>(null)
@@ -364,7 +380,7 @@ function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange }: 
   const currencies = overlay.series.map((chart) => chart.currency)
   const selected = selectBalanceCurrencies(currencies, requestedCurrencies)
   const charts = selected.map((currency) => overlay.series.find((chart) => chart.currency === currency)!)
-  const notice = balanceHistoryNotice(charts, schedule)
+  const notice = balanceHistoryNotice(charts, schedule, historyStatus)
   const day = overlay.days.find((item) => item.day === activeDay) ?? null
   const label = (currency: string) => currency || '币种未知'
   const digits = (chart: typeof charts[number]) => moneyDigits(chart.points.map((item) => item.dailyDelta ?? undefined))
@@ -390,7 +406,7 @@ function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange }: 
   }
   return <section className="balance-change-panel balance-history-lines" data-balance-start-day={overlay.startDay} data-balance-end-day={overlay.endDay} aria-label="余额变化">
     <header>
-      <div><WalletCards size={17} /><h2>余额变化</h2><HelpTip label="余额变化" text={`按${days}日固定日历展示，每日一点，截至当天最新成功采样；${balanceScheduleCaption(schedule)}。各币种共用日期与中心零线，左右轴分别使用原币种独立刻度，不做汇率转换或相加。优先比较前日最后采样与当日最新采样；缺少前日可比较记录时可展示自当日首次采样以来的部分时段净变化，具体依据见悬停读数。只采用服务端确认可比较的同一账号集合记录，曲线只连接有效日期，不补零。`}/></div>
+      <div><WalletCards size={17} /><h2>余额变化</h2><HelpTip label="余额变化" text={`${readError ? readError + ' ' : ''}${historyStatus === 'partial_history' ? '部分旧历史暂时读取失败。' : ''}按${days}日固定日历展示，每日一点；${balanceScheduleCaption(schedule)}。各币种独立刻度，不换算、不相加。逐账号优先比较前日最后采样，无前日基线时从当日可比较基线计算日内部分时段净变化。部分账号不可用时保留已测结果，覆盖范围与成功采样时间见图内浮框。缺失不补零。页面可见时每分钟更新记录，不额外请求上游余额。`}/></div>
       <div className="balance-history-header-controls">
         <div className="balance-history-range" role="group" aria-label="余额变化区间">
           {([7, 14] as const).map((value) => <button type="button" className={days === value ? 'is-active' : ''} aria-pressed={days === value} onClick={() => changeDays(value)} key={value}>{value}日</button>)}
@@ -441,7 +457,7 @@ function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange }: 
           {day && <div className="balance-history-readout" aria-live="polite" role="status" style={{ left: `${Math.min(75, Math.max(25, day.x / 10))}%`, gridTemplateColumns: charts.length === 1 ? 'minmax(0, 1fr)' : undefined }}>
             <strong>{formatDay(day.day)}</strong>{charts.map((chart, index) => {
               const item = chart.points.find((point) => point.day === day.day)
-              return <span className={`balance-history-readout-value balance-series-${index}`} data-currency={chart.currency} data-status={item?.comparisonStatus ?? 'missing'} data-change-basis={item?.changeBasis ?? undefined} data-day={day.day} data-value={item?.dailyDelta ?? ''} key={chart.currency}><b>{label(chart.currency)} {displayDelta(item?.dailyDelta ?? null, chart.currency)}</b>{item && <span>{dailyComparisonLabel(item)}</span>}<span className="balance-history-sample-time">{formatBalanceSampleTime(item?.updatedAt ?? null)}</span></span>
+              return <span className={`balance-history-readout-value balance-series-${index}`} data-currency={chart.currency} data-status={item?.comparisonStatus ?? 'missing'} data-change-basis={item?.changeBasis ?? undefined} data-day={day.day} data-value={item?.dailyDelta ?? ''} key={chart.currency}><b>{label(chart.currency)} {displayDelta(item?.dailyDelta ?? null, chart.currency)}</b>{item && <span>{dailyComparisonLabel(item)}</span>}<span className="balance-history-sample-time">{formatBalanceComparisonTime(item)}</span></span>
             })}
           </div>}
         </div>

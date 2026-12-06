@@ -10,7 +10,9 @@ export type TaskSnapshot = {
 export type TaskItem = {
   target: TaskTarget; taskId?: string; status: TaskStatus | 'submitting' | 'unknown'
   message?: string; cancelError?: string; cancelRequested: boolean; cancelling: boolean; merged?: boolean; task?: TaskSnapshot
+  resultNotice?: { identity: string; until: number; acknowledged: boolean }
 }
+export const SITE_TASK_NOTICE_MS = 7_000
 export type TaskAPI = {
   start: (target: TaskTarget) => Promise<{ task_id: string; merged?: boolean }>
   read: (id: string, signal: AbortSignal) => Promise<TaskSnapshot>
@@ -31,11 +33,23 @@ export class SiteTaskRunner {
   private active = 0
   private listeners = new Set<() => void>()
   private view: TaskItem[] = []
+  private resultSequence = 0
 
   constructor(api: TaskAPI) { this.api = api }
   snapshot = (): TaskItem[] => this.view
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
-  private emit() { this.view = [...this.jobs.values()].map((job) => ({ ...job.item })); this.listeners.forEach((listener) => listener()) }
+  private emit() {
+    this.view = [...this.jobs.values()].map((job) => {
+      if (['failed', 'partial'].includes(job.item.status) && !job.item.resultNotice) {
+        job.item.resultNotice = {
+          identity: JSON.stringify([job.item.taskId || `local:${++this.resultSequence}`, job.item.target.key, job.item.status]),
+          until: Date.now() + SITE_TASK_NOTICE_MS, acknowledged: false,
+        }
+      }
+      return { ...job.item }
+    })
+    this.listeners.forEach((listener) => listener())
+  }
   private create(item: TaskItem): Job {
     let resolve!: (value: TaskItem) => void
     const done = new Promise<TaskItem>((r) => { resolve = r })
@@ -115,6 +129,18 @@ export class SiteTaskRunner {
     return job.cancellation
   }
   cancelAll(): Promise<void[]> { return Promise.all(this.view.filter((item) => !terminal(item.status)).map((item) => this.cancel(item.target.key))) }
+  // Acknowledge only the displayed terminal identities. A late timer/dismiss
+  // must never hide a replacement attempt or release pending/unknown work.
+  acknowledgeResults(items: readonly TaskItem[]) {
+    const identities = new Set(items.flatMap((item) => item.resultNotice ? [item.resultNotice.identity] : []))
+    let changed = false
+    for (const { item } of this.jobs.values()) {
+      if (['failed', 'partial'].includes(item.status) && item.resultNotice && !item.resultNotice.acknowledged && identities.has(item.resultNotice.identity)) {
+        item.resultNotice = { ...item.resultNotice, acknowledged: true }; changed = true
+      }
+    }
+    if (changed) this.emit()
+  }
   clearFinished() { for (const [key, job] of this.jobs) if (job.settled && terminal(job.item.status)) this.jobs.delete(key); this.emit() }
   forgetUnknown(key: string) { const job = this.jobs.get(key); if (job?.settled && job.item.status === 'unknown') { this.jobs.delete(key); this.emit() } }
 

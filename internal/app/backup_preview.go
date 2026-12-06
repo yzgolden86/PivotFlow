@@ -67,7 +67,16 @@ func (s *Server) previewBackupDocument(ctx context.Context, document *backupDocu
 	// The initial write closures are discarded after planning. Retain only the
 	// frozen input, safe items and fingerprint; application replans in its tx.
 	fingerprint, items := plan.fingerprint, plan.items
+	credentialAccountIDs := make([]int64, 0, len(plan.accountIDs))
+	for _, id := range plan.accountIDs {
+		credentialAccountIDs = append(credentialAccountIDs, id)
+	}
 	return s.newConfigPreview("backup", len(raw)+len(fingerprint), items, func(applyCtx context.Context) (*configPreviewResult, error) {
+		applyCtx, release, leaseErr := s.acquireImportCredentialLeases(applyCtx, credentialAccountIDs)
+		if leaseErr != nil {
+			return nil, leaseErr
+		}
+		defer release()
 		var result backupImportResult
 		err := storage.WithConfigurationTransaction(applyCtx, s.store, func(txCtx context.Context, txStore storage.Store) error {
 			current, loadErr := s.planBackup(txCtx, txStore, &frozen)

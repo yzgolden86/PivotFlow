@@ -146,21 +146,25 @@ func (s *Server) HandleStats(c *gin.Context) {
 	}
 
 	channelHealth := s.fillHealthTimeline(c.Request.Context(), stats, startTime, endTime, &lf, isToday)
-	balanceAsOf := time.Now()
-	balanceHistory := s.siteBalanceHistory(c.Request.Context(), startTime, balanceAsOf, params.Range)
-	balanceEnabled, balanceTime, _ := s.siteControl.dailyBalanceSettings()
-
-	RespondJSON(c, http.StatusOK, gin.H{
-		"stats":             stats,
-		"cost_summary":      costSummary,
-		"channel_health":    channelHealth,
-		"balance_history":   balanceHistory,
-		"balance_as_of_day": balanceAsOf.In(dailyBalanceLocation()).Format("2006-01-02"),
-		"balance_schedule":  gin.H{"enabled": balanceEnabled, "time": balanceTime, "timezone": "Asia/Shanghai", "interval_minutes": s.siteControl.balanceSampleInterval()},
-		"duration_seconds":  durationSeconds,
-		"rpm_stats":         rpmStats,
-		"is_today":          isToday,
-	})
+	result := gin.H{
+		"stats":            stats,
+		"cost_summary":     costSummary,
+		"channel_health":   channelHealth,
+		"duration_seconds": durationSeconds,
+		"rpm_stats":        rpmStats,
+		"is_today":         isToday,
+	}
+	// Upstream account funds and collection settings belong to the control
+	// plane. Token-scoped request statistics must neither read nor expose them.
+	if !isAPITokenWebRequest(c) {
+		balanceAsOf := time.Now()
+		history, historyStatus := s.readSiteBalanceHistory(c.Request.Context(), balanceAsOf)
+		result["balance_history"], result["balance_history_status"] = history, historyStatus
+		result["balance_as_of_day"] = balanceAsOf.In(dailyBalanceLocation()).Format("2006-01-02")
+		balanceEnabled, balanceTime, _ := s.siteControl.dailyBalanceSettings()
+		result["balance_schedule"] = gin.H{"enabled": balanceEnabled, "time": balanceTime, "timezone": "Asia/Shanghai", "interval_minutes": s.siteControl.balanceSampleInterval()}
+	}
+	RespondJSON(c, http.StatusOK, result)
 }
 
 func projectTokenStats(stats []model.StatsEntry) []model.StatsEntry {

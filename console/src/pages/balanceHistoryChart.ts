@@ -16,10 +16,14 @@ export interface BalanceChartPoint {
   balance: number | null
   accounts: number | null
   knownAccounts: number | null
+  comparedAccounts: number | null
+  staleAccounts: number | null
+  comparedAt: number | null
+  oldestComparedAt: number | null
   comparisonStatus: string
   scheduledAt: number | null
   updatedAt: number | null
-  changeBasis: 'first_sample' | 'previous_day' | null
+  changeBasis: 'first_sample' | 'previous_day' | 'account_samples' | null
   x: number
   y: number | null
   dailyDelta: number | null
@@ -127,6 +131,14 @@ export function formatBalanceSampleTime(value: unknown): string {
   return `实际采样：${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')}:${part('second')}（北京时间）`
 }
 
+export function formatBalanceComparisonTime(point?: BalanceChartPoint): string {
+  const latest = point?.comparedAt ?? point?.updatedAt
+  if (point?.oldestComparedAt && latest && point.oldestComparedAt !== latest) {
+    return `${formatBalanceSampleTime(point.oldestComparedAt)} 至 ${formatBalanceSampleTime(latest).replace('实际采样：', '')}`
+  }
+  return formatBalanceSampleTime(latest)
+}
+
 export function balanceScheduleCaption(value: unknown): string {
   if (typeof value !== 'object' || value == null || Array.isArray(value)) return '采样时间未提供'
   const schedule = value as { enabled?: unknown; time?: unknown; timezone?: unknown; interval_minutes?: unknown }
@@ -141,12 +153,13 @@ export function balanceScheduleCaption(value: unknown): string {
   return `${cadence} · 基准 ${schedule.time} · ${zone}`
 }
 
-export function balanceHistoryNotice(charts: BalanceHistoryOverlay['series'], schedule: unknown): {
+export function balanceHistoryNotice(charts: BalanceHistoryOverlay['series'], schedule: unknown, historyStatus?: string): {
   state: 'ready' | 'empty' | 'disabled' | 'baseline' | 'incomplete' | 'coverage_changed' | 'missing_previous' | 'unavailable'
   title: string
   description: string
 } {
   if (charts.some((chart) => chart.hasData)) return { state: 'ready', title: '', description: '' }
+  if (historyStatus === 'unavailable') return { state: 'unavailable', title: '余额记录暂时无法读取', description: '历史查询未成功，这不表示余额没有变化。请稍后刷新；已采集记录不会被清空。' }
   const caption = balanceScheduleCaption(schedule)
   const hasInterval = typeof schedule === 'object' && schedule != null && Object.hasOwn(schedule, 'interval_minutes')
   const interval = hasInterval ? (schedule as { interval_minutes: unknown }).interval_minutes : undefined
@@ -173,7 +186,7 @@ export function balanceHistoryNotice(charts: BalanceHistoryOverlay['series'], sc
       : `${timing} 缺少前一天的采样，不能将隔日余额直接作为单日变化。` }
   if (states.size === 1 && states.has('baseline')) return { state: 'baseline', title: '首日余额已记录',
     description: `${timing} 最新基线日期为 ${latest.map((point) => point.day).sort().at(-1)}；${daily ? '还需要下一天相同账号集合的完整记录才能生成第一笔日差额。'
-      : subdaily ? '等待下一次相同账号集合的完整采样，当天再次采样成功后即可展示自当日首次采样以来的净变化。'
+      : subdaily ? '等待下一次可比较的有效采样，当天取得后续成功记录后即可展示自当日有效基线起的净变化。'
       : '等待相同账号集合的完整可比较采样；采样间隔尚未确认。'}` }
   return { state: 'unavailable', title: '暂时没有可比较的余额记录',
     description: `${timing} 当前记录不足以计算有效日差额，未将其显示为零。` }
@@ -183,9 +196,12 @@ export function dailyComparisonLabel(point: BalanceChartPoint): string {
   if (point.comparisonStatus === 'complete' || point.comparisonStatus === 'partial') {
     if (point.dailyDelta == null) return '日差额无效'
     const direction = point.dailyDelta > 0 ? '净增加' : point.dailyDelta < 0 ? '净减少' : '无净变化'
-    const basis = point.changeBasis === 'first_sample' ? '自当日首次采样' : point.changeBasis === 'previous_day' ? '较前日最后采样'
+    const basis = point.changeBasis === 'first_sample' ? '自当日有效基线' : point.changeBasis === 'previous_day' ? '较前日最后采样'
+      : point.changeBasis === 'account_samples' ? '按账号有效采样区间'
       : point.comparisonStatus === 'partial' ? '日内部分时段' : ''
-    return basis ? `${direction}（${basis}）` : direction
+    const coverage = point.comparedAccounts != null && point.accounts != null && point.comparedAccounts < point.accounts ? ` · ${point.comparedAccounts}/${point.accounts} 个账号参与比较` : ''
+    const stale = point.staleAccounts ? ` · ${point.staleAccounts} 个账号保留最近有效采样` : ''
+    return (basis ? `${direction}（${basis}）` : direction) + coverage + stale
   }
   const labels: Record<string, string> = {
     baseline: '首日基线，暂无日差额', missing_previous: '缺少前日采样', coverage_changed: '账号范围变化，无法比较',
@@ -241,7 +257,7 @@ function dailyGroups(source: BalanceHistoryInput[]): Map<string, Map<string, Bal
     const observedAt = finite(point.updated_at) ?? 0
     const previousAt = finite(previous?.updated_at) ?? 0
     if (!previous || observedAt > previousAt) days.set(point.day, { ...point })
-    else if (observedAt === previousAt && (point.daily_delta !== previous.daily_delta || point.comparison_status !== previous.comparison_status || point.balance !== previous.balance || point.accounts !== previous.accounts || point.known_accounts !== previous.known_accounts || point.scheduled_at !== previous.scheduled_at || point.change_basis !== previous.change_basis)) {
+    else if (observedAt === previousAt && (point.daily_delta !== previous.daily_delta || point.comparison_status !== previous.comparison_status || point.balance !== previous.balance || point.accounts !== previous.accounts || point.known_accounts !== previous.known_accounts || point.scheduled_at !== previous.scheduled_at || point.change_basis !== previous.change_basis || point.compared_accounts !== previous.compared_accounts || point.stale_accounts !== previous.stale_accounts || point.compared_at !== previous.compared_at || point.oldest_compared_at !== previous.oldest_compared_at)) {
       days.set(point.day, { ...previous, daily_delta: null, comparison_status: 'incomplete' })
     }
     groups.set(currency, days)
@@ -270,7 +286,8 @@ function buildSeries(currency: string, source: BalanceHistoryInput[], start: num
       const dailyDelta = point.comparison_status === 'complete' || point.comparison_status === 'partial' ? finite(point.daily_delta) : null
       return { day: point.day, balance: finite(point.balance), accounts: accountCount(point.accounts),
         knownAccounts: accountCount(point.known_accounts), comparisonStatus: point.comparison_status ?? 'unavailable', scheduledAt: finite(point.scheduled_at),
-        updatedAt: finite(point.updated_at), changeBasis: point.change_basis === 'first_sample' || point.change_basis === 'previous_day' ? point.change_basis : null,
+        comparedAccounts: accountCount(point.compared_accounts), staleAccounts: accountCount(point.stale_accounts), comparedAt: finite(point.compared_at), oldestComparedAt: finite(point.oldest_compared_at),
+        updatedAt: finite(point.updated_at), changeBasis: point.change_basis === 'first_sample' || point.change_basis === 'previous_day' || point.change_basis === 'account_samples' ? point.change_basis : null,
         x: dateX(dayNumber(point.day)!, start, end),
         y: null, dailyDelta }
     })

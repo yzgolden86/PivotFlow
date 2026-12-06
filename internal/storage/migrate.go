@@ -81,6 +81,7 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 		schema.DefineSiteChannelBindingsTable,
 		schema.DefineSiteTasksTable,
 		schema.DefineSiteTaskLeasesTable,
+		schema.DefineSiteCredentialExchangesTable,
 		schema.DefineWebhookEndpointsTable,
 		schema.DefineWebhookEventStatesTable,
 		schema.DefineBackupSettingsTable,

@@ -395,8 +395,13 @@ func browserImportFingerprint(state *browserImportState, baseURL, siteName strin
 }
 
 func (s *Server) applyBrowserImportPlan(ctx context.Context, plan browserImportPlan) (*configPreviewResult, error) {
+	ctx, release, err := s.acquireImportCredentialLeases(ctx, []int64{plan.targetAccountID})
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	result := &browserImportApplyResult{Action: plan.action, Verified: plan.metadata.Verification.Status == "verified"}
-	err := storage.WithConfigurationTransaction(ctx, s.store, func(txCtx context.Context, txStore storage.Store) error {
+	err = storage.WithConfigurationTransaction(ctx, s.store, func(txCtx context.Context, txStore storage.Store) error {
 		if s.siteControl.locked() {
 			return previewFailure("", "credential_locked")
 		}

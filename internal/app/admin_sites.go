@@ -300,6 +300,21 @@ func (s *siteControlService) handleSiteAccountByID(c *gin.Context) {
 				RespondErrorMsg(c, http.StatusBadRequest, "credential_required")
 				return
 			}
+			leaseCtx, release, leaseErr := s.acquireCredentialLease(c.Request.Context(), account.ID)
+			if leaseErr != nil {
+				respondSiteProviderError(c, http.StatusConflict, leaseErr)
+				return
+			}
+			defer release()
+			previous := account.CredentialCiphertext
+			if err := s.reloadCredentialAccount(leaseCtx, account); err != nil {
+				respondSiteProviderError(c, http.StatusConflict, err)
+				return
+			}
+			if previous != account.CredentialCiphertext || (req.CredentialGeneration != "" && req.CredentialGeneration != siteCredentialGeneration(account)) {
+				RespondErrorMsg(c, http.StatusConflict, "credential_conflict")
+				return
+			}
 			credentialType := account.CredentialType
 			if req.CredentialType != nil {
 				credentialType = strings.TrimSpace(*req.CredentialType)
@@ -312,23 +327,23 @@ func (s *siteControlService) handleSiteAccountByID(c *gin.Context) {
 				RespondErrorMsg(c, http.StatusNotFound, "not_found")
 				return
 			}
-			preparedType, prepared, prepareErr := s.prepareAccountCredential(c.Request.Context(), site, credentialType, *req.Credential)
+			if adapter, adapterErr := s.adapter(site); adapterErr == nil && adapter.ID() == model.SitePlatformSub2API && req.CredentialGeneration == "" {
+				RespondErrorMsg(c, http.StatusConflict, "credential_conflict")
+				return
+			}
+			account.CredentialType = credentialType
+			prepareCtx := context.WithValue(leaseCtx, siteCredentialSaveContextKey{}, account)
+			preparedType, prepared, prepareErr := s.prepareAccountCredential(prepareCtx, site, credentialType, *req.Credential)
 			if prepareErr != nil {
 				respondSiteProviderError(c, http.StatusBadRequest, prepareErr)
 				return
 			}
-			sealed, sealErr := s.cipher.Seal(prepared)
-			if sealErr != nil {
-				RespondErrorMsg(c, http.StatusLocked, "credential_locked")
-				return
-			}
-			if credentialErr := s.store.UpdateSiteAccountCredential(c.Request.Context(), id, preparedType, sealed, s.cipher.Version()); credentialErr != nil {
+			account.CredentialType = preparedType
+			if credentialErr := s.persistCredentials(prepareCtx, account, prepared); credentialErr != nil {
 				RespondError(c, http.StatusBadRequest, credentialErr)
 				return
 			}
 			account.CredentialType = preparedType
-			account.CredentialCiphertext = sealed
-			account.CredentialKeyVersion = s.cipher.Version()
 			account.Status = model.SiteAccountStatusUnknown
 			account.LastError = ""
 			account.ConsecutiveFailures = 0
@@ -405,7 +420,8 @@ func (s *siteControlService) handleSiteAccountCredentialVerify(c *gin.Context) {
 	if credentialType == model.CredentialTypeAccessToken {
 		s.preserveCredentialRefresh(account, &req.Credential)
 	}
-	preparedType, prepared, err := s.prepareAccountCredential(c.Request.Context(), site, credentialType, req.Credential)
+	verifyReadCtx := context.WithValue(c.Request.Context(), siteCredentialReadOnlyContextKey{}, true)
+	preparedType, prepared, err := s.prepareAccountCredential(verifyReadCtx, site, credentialType, req.Credential)
 	if err != nil {
 		respondSiteProviderError(c, http.StatusBadRequest, err)
 		return
@@ -416,6 +432,7 @@ func (s *siteControlService) handleSiteAccountCredentialVerify(c *gin.Context) {
 		return
 	}
 	result := gin.H{
+		"credential_generation": siteCredentialGeneration(account),
 		"credential_type":       preparedType,
 		"user_id":               prepared.UserID,
 		"routing_key_available": strings.TrimSpace(prepared.APIKey) != "",

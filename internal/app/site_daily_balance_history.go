@@ -13,6 +13,11 @@ import (
 )
 
 func (s *Server) siteBalanceHistory(ctx context.Context, _ time.Time, endTime time.Time, _ string) []model.SiteBalanceHistoryPoint {
+	points, _ := s.readSiteBalanceHistory(ctx, endTime)
+	return points
+}
+
+func (s *Server) readSiteBalanceHistory(ctx context.Context, endTime time.Time) ([]model.SiteBalanceHistoryPoint, string) {
 	location := dailyBalanceLocation()
 	end := endTime.In(location)
 	endDay := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, location)
@@ -20,18 +25,24 @@ func (s *Server) siteBalanceHistory(ctx context.Context, _ time.Time, endTime ti
 	// the request/cost filters. Include one earlier day only for comparison.
 	visibleStart := endDay.AddDate(0, 0, -13)
 	samples, err := s.store.ListSiteAccountDailyBalances(ctx, visibleStart.AddDate(0, 0, -1).Format("2006-01-02"), endDay.Format("2006-01-02"))
+	status := "ready"
 	if err != nil {
 		log.Printf("[WARN] load fixed daily balance history failed")
 		samples = nil
+		status = "partial_history"
 	}
 	intervalSamples, err := s.store.ListSiteAccountBalanceSamples(ctx, visibleStart.AddDate(0, 0, -1).Format("2006-01-02"), endDay.Format("2006-01-02"))
 	if err != nil {
 		log.Printf("[WARN] load interval balance history failed")
 		// Without interval records we cannot establish which legacy dates were
 		// superseded. Do not restore an older, conflicting daily calculation.
-		return nil
+		return nil, "unavailable"
 	}
-	return mergeIntervalBalanceHistory(samples, intervalSamples, visibleStart.Format("2006-01-02"))
+	points := mergeIntervalBalanceHistory(samples, intervalSamples, visibleStart.Format("2006-01-02"))
+	if len(points) == 0 && status == "ready" {
+		status = "empty"
+	}
+	return points, status
 }
 
 type dailyBalanceGroup struct {
@@ -160,6 +171,8 @@ func aggregateDailyBalanceHistory(samples []*model.SiteAccountDailyBalance, visi
 			}
 			if point.ComparisonStatus == "complete" {
 				point.DailyDelta = finiteBalanceSum(changes)
+				point.ComparedAccounts = len(changes)
+				point.ComparedAt = point.UpdatedAt
 				if point.DailyDelta == nil {
 					point.ComparisonStatus = "overflow"
 				}

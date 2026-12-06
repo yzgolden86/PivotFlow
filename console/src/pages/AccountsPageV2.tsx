@@ -24,16 +24,7 @@ import { listWindow } from './listWindow'
 import { browserImportHref } from '../browserImport'
 import { batchNoticeTone, countBatchOutcomes, type NoticeTone } from './batchOutcome'
 import OperationDetails from '../components/OperationDetails'
-
-type CredentialForm = {
-  credential_type: CredentialType
-  credential: string
-  username: string
-  password: string
-  user_id: number
-  refresh_token: string
-  expires_at: string
-}
+import { CredentialEditorVerification, credentialConflict, credentialPayload, type CredentialForm } from './credentialEditor'
 
 type CreateAccountForm = CredentialForm & {
   site_id: number
@@ -124,6 +115,7 @@ export default function AccountsPage() {
   const [verification, setVerification] = useState<SiteCredentialVerification | null>(null)
   const [verifying, setVerifying] = useState(false)
   const [savingCredential, setSavingCredential] = useState(false)
+  const credentialVerification = useRef(new CredentialEditorVerification())
   const handledIntent = useRef('')
   const rowRefs = useRef(new Map<number, HTMLElement>())
 
@@ -246,6 +238,9 @@ export default function AccountsPage() {
   }
 
   const openCredential = useCallback((account: SiteAccount) => {
+    credentialVerification.current.invalidate()
+    setVerifying(false)
+    setSavingCredential(false)
     setCredentialAccount(account)
     const platform = siteMap.get(account.site_id)?.platform || ''
     const next = emptyCredential(normalizeCredentialType(platform, account.credential_type as CredentialType))
@@ -330,7 +325,21 @@ export default function AccountsPage() {
     }
   }
 
+  useEffect(() => () => credentialVerification.current.invalidate(), [])
+
+  const closeCredential = () => {
+    credentialVerification.current.invalidate()
+    setCredentialAccount(null)
+    setCredentialForm(emptyCredential())
+    setVerification(null)
+    setVerifying(false)
+    setSavingCredential(false)
+  }
+
   const changeCredential = (key: keyof CredentialForm, value: string | number | boolean) => {
+    if (savingCredential) return
+    credentialVerification.current.invalidate()
+    setVerifying(false)
     setCredentialForm((current) => ({ ...current, [key]: value }))
     setVerification(null)
     setCredentialError('')
@@ -338,39 +347,57 @@ export default function AccountsPage() {
 
   const verifyCredential = async () => {
     if (!credentialAccount) return
+    const editor = credentialVerification.current
+    const ticket = editor.begin(credentialAccount.id, {
+      credential_type: credentialForm.credential_type,
+      credential: credentialPayload(credentialForm, siteMap.get(credentialAccount.site_id)?.platform || ''),
+    })
     setVerifying(true)
     setCredentialError('')
     setVerification(null)
     try {
-      const result = await verifySiteAccountCredential(credentialAccount.id, {
-        credential_type: credentialForm.credential_type,
-        credential: credentialPayload(credentialForm, siteMap.get(credentialAccount.site_id)?.platform || ''),
-      })
-      setVerification(result)
+      const result = await verifySiteAccountCredential(ticket.accountId, ticket.payload)
+      if (editor.accept(ticket, result)) setVerification(result)
+      else if (editor.isCurrent(ticket)) setCredentialError('验证结果缺少凭证版本，请更新后端后重新验证')
     } catch (reason) {
-      setCredentialError(siteErrorMessage(reason))
+      if (editor.isCurrent(ticket)) setCredentialError(siteErrorMessage(reason))
     } finally {
-      setVerifying(false)
+      if (editor.isCurrent(ticket)) setVerifying(false)
     }
   }
 
   const saveCredential = async () => {
     if (!credentialAccount || !verification) return
+    const editor = credentialVerification.current
+    const payload = editor.patch(credentialAccount.id, {
+      credential_type: credentialForm.credential_type,
+      credential: credentialPayload(credentialForm, siteMap.get(credentialAccount.site_id)?.platform || ''),
+    })
+    if (!payload) { setVerification(null); setCredentialError('凭证输入已改变，请重新验证后保存'); return }
+    // Also prevent a completed save from closing a different editor.
+    const ticket = editor.begin(credentialAccount.id, payload)
     setSavingCredential(true)
     setCredentialError('')
     try {
-      await updateSiteAccount(credentialAccount.id, {
-        credential_type: credentialForm.credential_type,
-        credential: credentialPayload(credentialForm, siteMap.get(credentialAccount.site_id)?.platform || ''),
-      })
-      setCredentialAccount(null)
-      setVerification(null)
+      await updateSiteAccount(ticket.accountId, payload)
+      if (editor.isCurrent(ticket)) {
+        editor.invalidate()
+        setCredentialAccount(null)
+        setCredentialForm(emptyCredential())
+        setVerification(null)
+        setSavingCredential(false)
+      }
       setNotice('登录凭证已更新并验证')
       await load(undefined, { silent: true, force: true })
     } catch (reason) {
-      setCredentialError(siteErrorMessage(reason))
+      if (editor.isCurrent(ticket)) {
+        // A failed save may already have rotated credentials. Never replay it
+        // using the old verification, including after a lost response.
+        setVerification(null)
+        setCredentialError(credentialConflict(reason) ? '凭证已更新，请重新验证后保存' : siteErrorMessage(reason))
+      }
     } finally {
-      setSavingCredential(false)
+      if (editor.isCurrent(ticket)) setSavingCredential(false)
     }
   }
 
@@ -505,7 +532,7 @@ export default function AccountsPage() {
 
     {creating && <Modal title="添加账号" close={() => setCreating(false)}>{error && <div className="inline-error modal-error">{error}</div>}<CreateAccountFormView form={createForm} setForm={setCreateForm} sites={sites} saving={openingCreate} submit={saveCreate} /></Modal>}
     {editing && metadata && <Modal title="编辑账号" close={() => { setEditing(null); setMetadata(null) }}>{error && <div className="inline-error modal-error">{error}</div>}<MetadataFormView account={editing} site={siteMap.get(editing.site_id)} form={metadata} setForm={setMetadata} saving={savingMetadata} submit={saveMetadata} /></Modal>}
-    {credentialAccount && <Modal title={`更新凭证 · ${credentialAccount.label}`} close={() => setCredentialAccount(null)}>{credentialError && <div className="inline-error modal-error">{credentialError}</div>}<CredentialUpdateView account={credentialAccount} site={siteMap.get(credentialAccount.site_id)} form={credentialForm} change={changeCredential} verification={verification} verifying={verifying} saving={savingCredential} verify={() => void verifyCredential()} save={() => void saveCredential()} /></Modal>}
+    {credentialAccount && <Modal title={`更新凭证 · ${credentialAccount.label}`} close={closeCredential}>{credentialError && <div className="inline-error modal-error">{credentialError}</div>}<CredentialUpdateView account={credentialAccount} site={siteMap.get(credentialAccount.site_id)} form={credentialForm} change={changeCredential} verification={verification} verifying={verifying} saving={savingCredential} verify={() => void verifyCredential()} save={() => void saveCredential()} /></Modal>}
   </div>
 }
 
@@ -627,14 +654,6 @@ function CredentialFields<T extends CredentialForm>({ form, field, platform }: {
   return <section className="embedded-form-section credential-section"><label><span>凭证类型</span><select value={form.credential_type} onChange={(event) => field('credential_type', event.target.value)}>{options.map((option) => <option value={option} key={option}>{credentialLabel(option, platform)}</option>)}</select></label>{form.credential_type === 'username_password' ? <div className="form-grid"><label><span>用户名</span><input required value={form.username} onChange={(event) => field('username', event.target.value)} autoComplete="username" /></label><label><span>密码</span><SecretInput required value={form.password} change={(value) => field('password', value)} autoComplete="current-password" /></label></div> : <label><span>{credentialLabel(form.credential_type, platform)}</span><SecretInput required value={form.credential} change={(value) => field('credential', value)} placeholder={platform === 'sub2api' && form.credential_type === 'access_token' ? '填写浏览器存储中的 auth token' : '凭证将加密保存'} /></label>}{!['api_key', 'username_password'].includes(form.credential_type) && platform !== 'sub2api' && <label><span>上游用户 ID{form.credential_type === 'cookie' ? '' : '（自动识别失败时填写）'}</span><input required={form.credential_type === 'cookie'} type="number" min="1" value={form.user_id || ''} onChange={(event) => field('user_id', Number(event.target.value))} placeholder="用户个人中心显示的数字 ID" /></label>}{supportsRefresh && <><div className="form-grid"><label><span>Refresh Token（可选）</span><SecretInput value={form.refresh_token} change={(value) => field('refresh_token', value)} placeholder="用于访问令牌自动续期" /></label><label><span>访问令牌过期时间（可选）</span><input type="text" inputMode="numeric" pattern="[0-9]*" value={form.expires_at} onChange={(event) => field('expires_at', event.target.value.replace(/[^0-9]/g, ''))} placeholder="例如 1786982260314" /></label></div><div className="form-help">过期时间可留空：JWT 会自动读取到期时间；其他令牌会在上游明确返回 401/403 后使用 Refresh Token 刷新并重试一次。</div></>}{form.credential_type === 'api_key' && <div className="form-help">模型 API Key 只用于发现模型和路由，不支持余额、签到或公告。</div>}</section>
 }
 
-
-function credentialPayload(form: CredentialForm, platform: string) {
-  if (form.credential_type === 'username_password') return { username: form.username.trim(), password: form.password }
-  if (form.credential_type === 'api_key') return { api_key: form.credential }
-  if (form.credential_type === 'cookie') return { cookie: form.credential, user_id: form.user_id }
-  const expiresAt = platform === 'sub2api' && /^\d+$/.test(form.expires_at.trim()) ? Number(form.expires_at.trim()) : 0
-  return { access_token: form.credential, ...(form.user_id > 0 ? { user_id: form.user_id } : {}), ...(platform === 'sub2api' && form.refresh_token.trim() ? { refresh_token: form.refresh_token.trim() } : {}), ...(expiresAt > 0 ? { expires_at: expiresAt } : {}) }
-}
 
 function credentialComplete(form: CredentialForm): boolean {
   if (form.credential_type === 'username_password') return Boolean(form.username.trim() && form.password)

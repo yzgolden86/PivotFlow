@@ -924,8 +924,12 @@ export interface SiteBalanceHistoryPoint {
   updated_at: number
   daily_delta?: number | null
   known_accounts?: number
+  compared_accounts?: number
+  stale_accounts?: number
+  compared_at?: number
+  oldest_compared_at?: number
   comparison_status?: 'complete' | 'partial' | 'baseline' | 'missing_previous' | 'coverage_changed' | 'incomplete' | 'overflow'
-  change_basis?: 'first_sample' | 'previous_day'
+  change_basis?: 'first_sample' | 'previous_day' | 'account_samples'
   scheduled_at?: number
 }
 
@@ -936,6 +940,7 @@ export interface StatsSnapshot {
   is_today: boolean
   balance_history?: SiteBalanceHistoryPoint[]
   balance_as_of_day?: string
+  balance_history_status?: 'ready' | 'empty' | 'unavailable' | 'partial_history'
   balance_schedule?: { enabled: boolean; time: string; timezone: string; interval_minutes?: number }
   cost_summary?: CostSummary | null
 }
@@ -1036,6 +1041,7 @@ export interface SiteInventory {
 }
 
 export interface SiteCredentialVerification {
+  credential_generation: string
   credential_type: string
   user_id?: number
   username?: string

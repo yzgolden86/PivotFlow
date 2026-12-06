@@ -111,7 +111,6 @@ func TestIntervalBalanceDoesNotInventZeroAcrossFailuresCohortsOrCurrencies(t *te
 	failed.Status, failed.Balance = "failed", nil
 	for name, rows := range map[string][]*model.SiteAccountDailyBalance{
 		"failed_latest":   {base, failed},
-		"new_account":     {base, intervalObservation("2026-11-28", 9, 1, "USD", 105), intervalObservation("2026-11-28", 9, 2, "USD", 200)},
 		"currency_change": {base, intervalObservation("2026-11-28", 9, 1, "CNY", 700)},
 		"overflow":        {intervalObservation("2026-11-28", 8, 1, "USD", -math.MaxFloat64), intervalObservation("2026-11-28", 9, 1, "USD", math.MaxFloat64)},
 	} {
@@ -129,14 +128,14 @@ func TestIntervalBalanceDoesNotInventZeroAcrossFailuresCohortsOrCurrencies(t *te
 	}
 }
 
-func TestIntervalBalanceLatestUnsupportedCannotRestoreEarlierSuccess(t *testing.T) {
+func TestIntervalBalanceLatestUnsupportedRetainsExplicitlyStaleMeasuredChange(t *testing.T) {
 	first := intervalObservation("2026-11-28", 8, 1, "USD", 100)
 	second := intervalObservation("2026-11-28", 9, 1, "USD", 105)
 	unsupported := intervalObservation("2026-11-28", 10, 1, "USD", 0)
 	unsupported.Status, unsupported.ErrorCode, unsupported.Balance = "failed", provider.CodeUnsupported, nil
 	history := intervalHistory(t, first, second, unsupported)
-	if len(history) != 1 || history[0].ComparisonStatus != "incomplete" || history[0].DailyDelta != nil || history[0].UpdatedAt != unsupported.CollectedAt {
-		t.Fatalf("latest unsupported failure restored an earlier success: %+v", history)
+	if len(history) != 1 || history[0].ComparisonStatus != "partial" || history[0].DailyDelta == nil || *history[0].DailyDelta != 5 || history[0].UpdatedAt != unsupported.CollectedAt || history[0].StaleAccounts != 1 || history[0].ComparedAt != second.CollectedAt {
+		t.Fatalf("latest failure must keep only the explicitly dated prior measurement: %+v", history)
 	}
 	previous := intervalObservation("2026-11-27", 23, 1, "USD", 99)
 	history = intervalHistory(t, previous, unsupported)

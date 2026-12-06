@@ -17,6 +17,14 @@ test('a saved first baseline is distinguishable from no samples and from a measu
   assert.equal(balanceHistoryNotice(charts('complete', -3.5), schedule).state, 'ready')
 })
 
+test('failed history reads cannot be presented as waiting for a first sample', () => {
+  const notice = balanceHistoryNotice([], schedule, 'unavailable')
+  assert.equal(notice.state, 'unavailable')
+  assert.match(notice.title, /无法读取/)
+  assert.doesNotMatch(notice.title, /首次|没有变化/)
+  assert.equal(balanceHistoryNotice(charts('partial', 5), schedule, 'unavailable').state, 'ready', 'retain a known older result during read failures')
+})
+
 test('failed sampling, changed cohort and missing previous day each keep a distinct reason', () => {
   assert.equal(balanceHistoryNotice(charts('incomplete'), schedule).state, 'incomplete')
   assert.equal(balanceHistoryNotice(charts('coverage_changed'), schedule).state, 'coverage_changed')
@@ -43,6 +51,7 @@ test('subdaily baselines wait for the next sample without requiring the next day
     assert.match(notice.description, /下一次.*采样/)
     assert.match(notice.description, /当天|当日/)
     assert.doesNotMatch(notice.description, /还需要下一天|明天|连续两天/)
+    assert.doesNotMatch(notice.description, /相同账号集合的完整采样|自当日首次采样/)
   }
   assert.match(balanceHistoryNotice(charts('baseline'), { ...schedule, interval_minutes: 60 }).description, /每小时/)
 })

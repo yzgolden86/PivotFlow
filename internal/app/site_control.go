@@ -50,8 +50,9 @@ type siteControlService struct {
 	// operation (scheduled refresh/checkin/announcement, manual refresh) for
 	// the same site queues up instead of hitting CF-protected upstreams
 	// concurrently (map[int64]chan struct{}).
-	siteGates     sync.Map
-	requestBudget *provider.RequestBudget
+	siteGates          sync.Map
+	requestBudget      *provider.RequestBudget
+	pendingCredentials sync.Map // account ID -> encrypted, unacknowledged credential CAS
 
 	// History retention bookkeeping. historyPruneAt is the unix-ms timestamp of
 	// the last sweep; zero means "never run", which is why the first scheduler
@@ -394,6 +395,20 @@ func (s *siteControlService) preserveCredentialRefresh(account *model.SiteAccoun
 }
 
 func (s *siteControlService) persistCredentials(ctx context.Context, account *model.SiteAccount, creds provider.Credentials) error {
+	leaseCtx, release, err := s.acquireCredentialLease(ctx, account.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if _, pending := s.pendingCredentials.Load(account.ID); pending {
+		acknowledged := *account
+		if err := s.flushPendingCredential(leaseCtx, &acknowledged); err != nil {
+			return err
+		}
+		if account.CredentialCiphertext != acknowledged.CredentialCiphertext {
+			return errSiteCredentialConflict
+		}
+	}
 	if creds.ExpiresAt == 0 {
 		creds.ExpiresAt = creds.EffectiveExpiresAt()
 	}
@@ -401,11 +416,16 @@ func (s *siteControlService) persistCredentials(ctx context.Context, account *mo
 	if err != nil {
 		return err
 	}
-	if err := s.store.UpdateSiteAccountCredential(ctx, account.ID, account.CredentialType, sealed, s.cipher.Version()); err != nil {
+	pending := pendingSiteCredential{previous: account.CredentialCiphertext, ciphertext: sealed, kind: account.CredentialType, keyVersion: s.cipher.Version()}
+	if exchange, ok := ctx.Value(siteCredentialExchangeContextKey{}).(*model.SiteCredentialExchange); ok {
+		exchange.Status, exchange.PendingCiphertext = "pending", sealed
+		exchange.CredentialType, exchange.KeyVersion = account.CredentialType, s.cipher.Version()
+		pending.exchange = exchange
+	}
+	s.pendingCredentials.Store(account.ID, pending)
+	if err := s.saveCredentialGeneration(leaseCtx, account, pending); err != nil {
 		return err
 	}
-	account.CredentialCiphertext = sealed
-	account.CredentialKeyVersion = s.cipher.Version()
 	account.CredentialRefreshConfigured = strings.TrimSpace(creds.RefreshToken) != ""
 	account.CredentialExpiresAt = creds.EffectiveExpiresAt()
 	return nil
@@ -416,23 +436,36 @@ func credentialsChanged(before, after provider.Credentials) bool {
 }
 
 func (s *siteControlService) refreshExpiredCredentials(ctx context.Context, account *model.SiteAccount, site *model.Site, adapter provider.SiteAdapter, creds provider.Credentials) (provider.Credentials, error) {
-	refresher, ok := adapter.(provider.CredentialRefresher)
-	if !ok || strings.TrimSpace(creds.RefreshToken) == "" {
-		return provider.Credentials{}, &provider.Error{Code: provider.CodeExpired, Message: "credential refresh is unavailable"}
-	}
-	refreshCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	refreshed, err := refresher.RefreshCredentials(refreshCtx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: creds})
-	cancel()
+	leaseCtx, release, err := s.acquireCredentialLease(ctx, account.ID)
 	if err != nil {
 		return provider.Credentials{}, err
 	}
-	if err := s.persistCredentials(ctx, account, refreshed); err != nil {
+	defer release()
+	if err := s.reloadCredentialAccount(leaseCtx, account); err != nil {
 		return provider.Credentials{}, err
 	}
-	return refreshed, nil
+	current, err := s.credentials(account)
+	if err != nil {
+		return provider.Credentials{}, err
+	}
+	if current.AccessToken != creds.AccessToken || current.RefreshToken != creds.RefreshToken {
+		// Another caller already renewed/repaired this generation while we waited.
+		return current, nil
+	}
+	creds = current
+	return s.exchangeCredentialPair(leaseCtx, account, site, adapter, creds)
 }
 
 func (s *siteControlService) operationCredentials(ctx context.Context, account *model.SiteAccount, site *model.Site, adapter provider.SiteAdapter) (provider.Credentials, error) {
+	leaseCtx, release, err := s.acquireCredentialLease(ctx, account.ID)
+	if err != nil {
+		return provider.Credentials{}, err
+	}
+	defer release()
+	ctx = leaseCtx
+	if err := s.reloadCredentialAccount(ctx, account); err != nil {
+		return provider.Credentials{}, err
+	}
 	creds, err := s.credentials(account)
 	if err != nil {
 		return provider.Credentials{}, err
@@ -451,9 +484,11 @@ func (s *siteControlService) operationCredentials(ctx context.Context, account *
 	if !ok {
 		return creds, nil
 	}
-	resolveCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	resolved, err := resolver.ResolveManagementCredentials(resolveCtx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: creds})
-	cancel()
+	resolved, err := siteReadWithCredentialRecovery(ctx, s, account, site, adapter, creds, func(readCtx context.Context, current provider.Credentials) (provider.Credentials, error) {
+		resolveCtx, cancel := context.WithTimeout(readCtx, 25*time.Second)
+		defer cancel()
+		return resolver.ResolveManagementCredentials(resolveCtx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: current})
+	})
 	if err != nil {
 		return provider.Credentials{}, err
 	}
@@ -550,13 +585,14 @@ type accountCreateRequest struct {
 	Timezone       string               `json:"timezone"`
 }
 type accountPatchRequest struct {
-	Label          *string               `json:"label"`
-	CredentialType *string               `json:"credential_type"`
-	Credential     *provider.Credentials `json:"credential"`
-	Enabled        *bool                 `json:"enabled"`
-	AutoCheckin    *bool                 `json:"auto_checkin"`
-	AutoRefresh    *bool                 `json:"auto_refresh"`
-	Timezone       *string               `json:"timezone"`
+	Label                *string               `json:"label"`
+	CredentialType       *string               `json:"credential_type"`
+	Credential           *provider.Credentials `json:"credential"`
+	CredentialGeneration string                `json:"credential_generation"`
+	Enabled              *bool                 `json:"enabled"`
+	AutoCheckin          *bool                 `json:"auto_checkin"`
+	AutoRefresh          *bool                 `json:"auto_refresh"`
+	Timezone             *string               `json:"timezone"`
 }
 
 type accountCredentialVerifyRequest struct {
@@ -613,7 +649,13 @@ func (s *siteControlService) createAccount(ctx context.Context, siteID int64, re
 			}
 		}
 	}
-	credType, prepared, err := s.prepareAccountCredential(ctx, site, req.CredentialType, req.Credential)
+	prepareCtx := ctx
+	if adapter, adapterErr := s.adapter(site); adapterErr == nil && adapter.ID() == model.SitePlatformSub2API {
+		// Initial creation has no durable identity yet. Validate without rotating
+		// or discovering/revealing keys; renewal starts after the account exists.
+		prepareCtx = context.WithValue(ctx, siteCredentialReadOnlyContextKey{}, true)
+	}
+	credType, prepared, err := s.prepareAccountCredential(prepareCtx, site, req.CredentialType, req.Credential)
 	if err != nil {
 		return nil, err
 	}
@@ -674,14 +716,24 @@ func (s *siteControlService) prepareAccountCredential(ctx context.Context, site 
 	if len(capabilities.CredentialTypes) > 0 && !containsCredentialType(capabilities.CredentialTypes, credType) {
 		return "", provider.Credentials{}, &provider.Error{Code: provider.CodeUnsupported, Message: "this credential type is not supported by the selected platform"}
 	}
-	if refresher, ok := adapter.(provider.CredentialRefresher); ok && credType != model.CredentialTypeAPIKey && credentials.RefreshDue(time.Now(), credentialRefreshLead) {
-		refreshCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-		refreshed, refreshErr := refresher.RefreshCredentials(refreshCtx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: credentials})
-		cancel()
-		if refreshErr != nil {
-			return "", provider.Credentials{}, refreshErr
+	readOnly, _ := ctx.Value(siteCredentialReadOnlyContextKey{}).(bool)
+	if refresher, ok := adapter.(provider.CredentialRefresher); ok && !readOnly && credType != model.CredentialTypeAPIKey && credentials.RefreshDue(time.Now(), credentialRefreshLead) {
+		if target, hasTarget := ctx.Value(siteCredentialSaveContextKey{}).(*model.SiteAccount); hasTarget {
+			refreshed, refreshErr := s.exchangeCredentialPair(ctx, target, site, adapter, credentials)
+			if refreshErr != nil {
+				return "", provider.Credentials{}, refreshErr
+			}
+			credentials = refreshed
+		} else {
+			refreshCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+			defer cancel()
+			refreshed, refreshErr := refresher.RefreshCredentials(refreshCtx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: credentials})
+			cancel()
+			if refreshErr != nil {
+				return "", provider.Credentials{}, refreshErr
+			}
+			credentials = refreshed
 		}
-		credentials = refreshed
 	}
 	if credType == model.CredentialTypeUsernamePassword {
 		authenticator, ok := adapter.(provider.AccountAuthenticator)
@@ -727,11 +779,14 @@ func (s *siteControlService) prepareAccountCredential(ctx context.Context, site 
 	// A management session can usually enumerate its model-call keys. Store the
 	// first enabled key with the session so later channel synchronization never
 	// asks the user to paste it again.
-	if credType != model.CredentialTypeAPIKey {
+	if credType != model.CredentialTypeAPIKey && !readOnly {
 		if keyProvider, ok := adapter.(provider.RoutingKeyProvider); ok {
 			keyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			keys, keyErr := keyProvider.ListRoutingKeys(keyCtx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: credentials})
 			cancel()
+			if keyErr != nil && provider.ErrorCode(keyErr) != provider.CodeUnsupported {
+				return "", provider.Credentials{}, keyErr
+			}
 			if keyErr == nil {
 				for _, item := range keys {
 					if item.Enabled && strings.TrimSpace(item.Key) != "" {
@@ -826,6 +881,11 @@ func (s *siteControlService) refreshAccountWithOptions(ctx context.Context, task
 		code := provider.ErrorCode(err)
 		if errors.Is(err, credential.ErrCredentialLocked) {
 			code = "credential_locked"
+		}
+		attemptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if saveErr := s.store.RecordSiteCredentialRefreshAttempt(attemptCtx, account.ID, time.Now().UnixMilli(), "failed", code); saveErr != nil {
+			log.Printf("[SITE] could not persist credential attempt for account %d", account.ID)
 		}
 		s.updateTask(ctx, task, model.SiteTaskStatusFailed, "", code)
 		return
@@ -1202,6 +1262,15 @@ func routingKeyLabel(item provider.RoutingKeySnapshot, fallback string) string {
 }
 
 func (s *siteControlService) routingModels(ctx context.Context, account *model.SiteAccount, site *model.Site, adapter provider.SiteAdapter, managementCreds provider.Credentials, keys []provider.RoutingKeySnapshot) (map[string][]string, []model.SiteAccountModel, error) {
+	// Key discovery can renew and persist the session. Its caller's local copy
+	// still refers to the prior pair, so reopen the updated account here.
+	if account.CredentialCiphertext != "" {
+		current, err := s.credentials(account)
+		if err != nil {
+			return nil, nil, err
+		}
+		managementCreds = current
+	}
 	modelsByProjection := make(map[string][]string, len(keys))
 	type unresolvedKey struct {
 		projectionKey string
@@ -1428,17 +1497,41 @@ func (s *siteControlService) ensureRoutingKey(ctx context.Context, account *mode
 	if strings.TrimSpace(creds.APIKey) != "" {
 		return creds, nil
 	}
+	leaseCtx, release, err := s.acquireCredentialLease(ctx, account.ID)
+	if err != nil {
+		return creds, err
+	}
+	defer release()
+	ctx = leaseCtx
+	if err := s.reloadCredentialAccount(ctx, account); err != nil {
+		return creds, err
+	}
+	creds, err = s.credentials(account)
+	if err != nil {
+		return creds, err
+	}
+	if strings.TrimSpace(creds.APIKey) != "" {
+		return creds, nil
+	}
 	keyProvider, ok := adapter.(provider.RoutingKeyProvider)
 	if !ok {
 		return creds, &provider.Error{Code: provider.CodeRoutingKeyUnavailable, Message: "routing API key is unavailable"}
 	}
-	keyCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	keys, err := keyProvider.ListRoutingKeys(keyCtx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: creds})
-	cancel()
+	keys, err := siteReadWithCredentialRecovery(ctx, s, account, site, adapter, creds, func(readCtx context.Context, current provider.Credentials) ([]provider.RoutingKeySnapshot, error) {
+		keyCtx, cancel := context.WithTimeout(readCtx, 20*time.Second)
+		defer cancel()
+		return keyProvider.ListRoutingKeys(keyCtx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: current})
+	})
 	if err != nil {
 		if provider.ErrorCode(err) == provider.CodeUnsupported {
 			return creds, &provider.Error{Code: provider.CodeRoutingKeyUnavailable, Message: "routing API key is unavailable"}
 		}
+		return creds, err
+	}
+	// Recovery may have saved a new pair. Add the key to that generation, never
+	// to the pre-recovery local copy supplied by the caller.
+	creds, err = s.credentials(account)
+	if err != nil {
 		return creds, err
 	}
 	for _, item := range keys {
@@ -1450,15 +1543,9 @@ func (s *siteControlService) ensureRoutingKey(ctx context.Context, account *mode
 	if creds.APIKey == "" {
 		return creds, &provider.Error{Code: provider.CodeRoutingKeyUnavailable, Message: "routing API key is unavailable"}
 	}
-	sealed, err := s.cipher.Seal(creds)
-	if err != nil {
+	if err := s.persistCredentials(ctx, account, creds); err != nil {
 		return creds, err
 	}
-	if err := s.store.UpdateSiteAccountCredential(ctx, account.ID, account.CredentialType, sealed, s.cipher.Version()); err != nil {
-		return creds, err
-	}
-	account.CredentialCiphertext = sealed
-	account.CredentialKeyVersion = s.cipher.Version()
 	return creds, nil
 }
 
@@ -2031,7 +2118,11 @@ func (s *siteControlService) refreshAnnouncements(ctx context.Context, siteID in
 	}
 	request := provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site)}
 	var selectedAccount *model.SiteAccount
+	var preparationErr error
 	accounts, listErr := s.store.ListSiteAccounts(ctx, siteID, false)
+	if listErr != nil {
+		return listErr
+	}
 	if listErr == nil {
 		for _, account := range accounts {
 			if !account.Enabled {
@@ -2043,7 +2134,13 @@ func (s *siteControlService) refreshAnnouncements(ctx context.Context, siteID in
 				selectedAccount = account
 				break
 			}
+			if preparationErr == nil {
+				preparationErr = credentialErr
+			}
 		}
+	}
+	if selectedAccount == nil && preparationErr != nil {
+		return preparationErr
 	}
 	items, err := adapter.ListAnnouncements(ctx, request)
 	if provider.ErrorCode(err) == provider.CodeExpired && selectedAccount != nil {

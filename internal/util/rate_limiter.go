@@ -76,6 +76,12 @@ func (rl *LoginRateLimiter) AllowAttempt(ip string) bool {
 	if now.Before(record.lockUntil) {
 		return false
 	}
+	// An expired lock starts a fresh attempt window. Otherwise the retained
+	// over-limit count would re-lock the address before checking the password.
+	if !record.lockUntil.IsZero() {
+		record.count = 0
+		record.lockUntil = time.Time{}
+	}
 
 	// 重置计数（超过1小时）
 	if now.Sub(record.lastAttempt) > rl.resetInterval {

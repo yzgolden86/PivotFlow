@@ -34,7 +34,7 @@ INTERVAL_KEY = 'site_balance_sample_interval_minutes'
 ALLOWED_INTERVALS = ('15', '30', '60', '120', '360', '720', '1440')
 SCHEDULE = {'enabled': True, 'time': '00:05', 'timezone': 'Asia/Shanghai',
             'interval_minutes': 60}
-SCENARIOS = ('partial', 'zero', 'incomplete', 'baseline', 'coverage', 'refresh', 'settings')
+SCENARIOS = ('partial', 'zero', 'incomplete', 'baseline', 'coverage', 'refresh', 'account-failure', 'stale', 'polling', 'settings')
 READ_PATHS = frozenset((
     '/dashboard/session', '/dashboard/summary', '/admin/verify',
     '/admin/dashboard', '/admin/runtime-metrics', '/admin/settings',
@@ -59,7 +59,7 @@ def timestamp(day, clock):
 def observation_clock(fact):
     # Use the actual observation, including its 12-second fixture offset. Do
     # not share the product formatter or infer the time from scheduled_at.
-    return datetime.fromtimestamp(fact['updated_at'] / 1000, BEIJING_TIME).strftime('%H:%M:%S')
+    return datetime.fromtimestamp(fact.get('compared_at', fact['updated_at']) / 1000, BEIJING_TIME).strftime('%H:%M:%S')
 
 
 def clock_pattern(clock):
@@ -93,8 +93,17 @@ def balance_points(scenario, phase=0):
     elif scenario == 'coverage':
         # Equal counts do not establish identical account identities/currencies.
         latest = point(AS_OF_DAY, 130, None, 'coverage_changed', clock='09:05')
-    elif scenario == 'refresh' and phase:
+    elif scenario in ('refresh', 'polling') and phase:
         latest = point(AS_OF_DAY, 116.875, -3.125, 'partial', clock='10:05', basis='first_sample')
+    elif scenario == 'account-failure':
+        latest.update(balance=None, known_accounts=1, daily_delta=5,
+                      compared_accounts=1, stale_accounts=0,
+                      compared_at=latest['updated_at'], oldest_compared_at=latest['updated_at'])
+    elif scenario == 'stale':
+        latest.update(balance=None, known_accounts=1, daily_delta=5,
+                      compared_accounts=1, stale_accounts=1,
+                      compared_at=latest['updated_at'], oldest_compared_at=latest['updated_at'],
+                      updated_at=timestamp(AS_OF_DAY, '10:05') + 12_000)
     return legacy + [latest]
 
 
@@ -156,10 +165,14 @@ def runtime_types():
 
         def __init__(self, guarded_browser):
             self.guarded_browser = guarded_browser
+            self.mock_clock = False
 
         def new_context(self, **kwargs):
             kwargs['timezone_id'] = 'UTC'
-            return self.guarded_browser.new_context(**kwargs)
+            context = self.guarded_browser.new_context(**kwargs)
+            if self.mock_clock:
+                context.on('page', lambda page: page.clock.install())
+            return context
 
     class IntervalRunner(LayoutRunner):
         def __init__(self, *args):
@@ -172,6 +185,10 @@ def runtime_types():
             data.unexpected = self.events
             self.fixture_data[name] = data
             return data
+
+        def case(self, name, *args, **kwargs):
+            self.browser.mock_clock = '-polling-' in name
+            return super().case(name, *args, **kwargs)
 
     return sync_playwright, StaticHandler, IntervalRunner
 
@@ -278,7 +295,7 @@ def select_day(runner, page, day, fact=None):
                      f'{day} visible text preserves precision and sign, including a genuine zero')
     if fact and fact.get('change_basis'):
         expect(value).to_have_attribute('data-change-basis', fact['change_basis'])
-        expect(value).to_contain_text('当日首次采样' if fact['change_basis'] == 'first_sample' else '前日最后采样')
+        expect(value).to_contain_text('当日有效基线' if fact['change_basis'] == 'first_sample' else '前日最后采样')
     elif fact and fact['comparison_status'] in ('incomplete', 'baseline', 'coverage_changed'):
         patterns = {'incomplete': '不完整|未知', 'baseline': '基线|首次|首日',
                     'coverage_changed': '账号范围|覆盖|币种'}
@@ -286,7 +303,7 @@ def select_day(runner, page, day, fact=None):
     if fact and day == AS_OF_DAY:
         clock = observation_clock(fact)
         observation = value.locator('.balance-history-sample-time')
-        observation_day = datetime.fromtimestamp(fact['updated_at'] / 1000, BEIJING_TIME).strftime('%Y-%m-%d')
+        observation_day = datetime.fromtimestamp(fact.get('compared_at', fact['updated_at']) / 1000, BEIJING_TIME).strftime('%Y-%m-%d')
         expect(observation).to_have_text(f'实际采样：{observation_day} {clock}（北京时间）')
         runner.record(expected_observation_clock=clock, expected_observation_updated_at=fact['updated_at'],
                       observation_timezone='Asia/Shanghai', browser_timezone='UTC')
@@ -338,7 +355,7 @@ def balance_case(runner, page, data):
     panel = calendar(runner, page, 14)
     explanation(runner, page, panel.get_by_role('button', name='余额变化 的说明', exact=True),
                 (r'每小时|每\s*60\s*分钟', r'00:05', r'北京时间|Asia/Shanghai',
-                 r'当日首次采样', r'前日最后采样', r'部分时段|日内'), 'hourly-explanation')
+                 r'当日可比较基线', r'前日最后采样', r'部分时段|日内'), 'hourly-explanation')
     facts = balance_points(data.scenario)
     for days in (7, 14):
         panel = calendar(runner, page, days)
@@ -349,14 +366,25 @@ def balance_case(runner, page, data):
         runner.photo(page, f'today-{days}-days')
         page.keyboard.press('Escape')
         expect(panel.locator('.balance-history-crosshair')).to_have_count(0)
-    if data.scenario == 'refresh':
+    if data.scenario in ('account-failure', 'stale'):
+        value = select_day(runner, page, AS_OF_DAY, facts[-1])
+        expect(value).to_contain_text('1/2')
+        if data.scenario == 'stale':
+            expect(value).to_contain_text('保留最近有效采样')
+            expect(value.locator('.balance-history-sample-time')).not_to_contain_text('10:05:12')
+        runner.record(partial_coverage_verified=True)
+    if data.scenario in ('refresh', 'polling'):
         previous_reads = len(data.stats_reads)
         data.phase = 1
-        refresh = page.get_by_role('button', name='刷新数据面板', exact=True)
-        activate(runner, refresh, 'Same-day balance refresh')
-        expect(refresh).to_be_enabled()
+        if data.scenario == 'refresh':
+            refresh = page.get_by_role('button', name='刷新数据面板', exact=True)
+            activate(runner, refresh, 'Same-day balance refresh')
+            expect(refresh).to_be_enabled()
+        else:
+            page.clock.fast_forward(61_000)
+            expect(panel.locator('.balance-history-currency-summary')).to_contain_text('-')
         panel = calendar(runner, page, 14)
-        later = balance_points('refresh', 1)
+        later = balance_points(data.scenario, 1)
         refreshed_value = select_day(runner, page, AS_OF_DAY, later[-1])
         expect(refreshed_value).not_to_contain_text(clock_pattern(observation_clock(facts[-1])))
         runner.record(before_refresh_observation_clock=observation_clock(facts[-1]),

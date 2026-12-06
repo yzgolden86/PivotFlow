@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { HashRouter } from 'react-router-dom'
 import App from './App'
 import { applyTheme, readThemePreference } from './theme'
+import { verifyAdminSession } from './sessionBootstrap.ts'
 import './styles.css'
 import './appearancePresets.css'
 import './navigationRefinement.css'
@@ -17,7 +18,8 @@ declare global {
 const TOKEN_KEY = 'pivotflow_token'
 const EXPIRY_KEY = 'pivotflow_token_expiry'
 
-applyTheme(readThemePreference())
+// A blocked preference store must not prevent a recoverable login screen.
+try { applyTheme(readThemePreference()) } catch { /* retain the boot theme */ }
 
 function loginURL(error?: string): string {
   const redirect = `${window.location.pathname}${window.location.search}${window.location.hash}`
@@ -27,9 +29,11 @@ function loginURL(error?: string): string {
 }
 
 function clearSession(): void {
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(EXPIRY_KEY)
-  localStorage.removeItem('pivotflow_web_role')
+  try {
+    localStorage.removeItem(TOKEN_KEY)
+    localStorage.removeItem(EXPIRY_KEY)
+    localStorage.removeItem('pivotflow_web_role')
+  } catch { /* a blocked store cannot be cleared */ }
 }
 
 function redirectToLogin(error?: string): void {
@@ -44,27 +48,52 @@ function renderConsole(): void {
   )
 }
 
-async function bootstrap(): Promise<void> {
-  const token = localStorage.getItem(TOKEN_KEY)
-  const expiry = Number(localStorage.getItem(EXPIRY_KEY) || 0)
-  if (!token || (expiry > 0 && Date.now() >= expiry)) {
-    redirectToLogin()
-    return
-  }
+let booting = false
 
+function showBootstrapRetry(message: string): void {
+  const root = document.getElementById('root')!
+  const screen = document.createElement('div')
+  screen.className = 'console-boot'
+  const content = document.createElement('div')
+  content.style.flexDirection = 'column'
+  const status = document.createElement('span')
+  status.setAttribute('role', 'alert')
+  status.textContent = message
+  const retry = document.createElement('button')
+  retry.type = 'button'
+  retry.className = 'primary-button'
+  retry.textContent = '重试连接'
+  retry.addEventListener('click', () => {
+    retry.disabled = true
+    status.textContent = '正在验证登录状态…'
+    void bootstrap()
+  })
+  content.append(status, retry)
+  screen.append(content)
+  root.replaceChildren(screen)
+  retry.focus()
+}
+
+async function bootstrap(): Promise<void> {
+  if (booting) return
+  booting = true
   try {
-    const response = await fetch('/dashboard/session', { cache: 'no-store', headers: { Authorization: `Bearer ${token}` } })
-    const payload = await response.json().catch(() => null) as { success?: boolean; data?: { role?: string } } | null
-    if (!response.ok || !payload?.success || payload.data?.role !== 'admin') {
-      redirectToLogin(response.status === 403 ? '请使用管理员密码登录' : undefined)
+    const token = localStorage.getItem(TOKEN_KEY)
+    const expiry = Number(localStorage.getItem(EXPIRY_KEY) || 0)
+    if (!token || !Number.isFinite(expiry) || expiry < 0 || (expiry > 0 && Date.now() >= expiry)) {
+      redirectToLogin()
       return
     }
-    localStorage.setItem('pivotflow_web_role', 'admin')
-    renderConsole()
+    const result = await verifyAdminSession(token)
+    if (result.kind === 'invalid') redirectToLogin(result.message)
+    else if (result.kind === 'retry') showBootstrapRetry(result.message)
+    else {
+      localStorage.setItem('pivotflow_web_role', 'admin')
+      renderConsole()
+    }
   } catch (_) {
-    const root = document.getElementById('root')!
-    root.innerHTML = '<div class="console-boot" role="alert"><div><img src="/web/brand-mark.svg" alt=""><span>控制台连接失败，请刷新页面重试</span></div></div>'
-  }
+    showBootstrapRetry('无法读取浏览器登录状态，请允许本站存储后重试。')
+  } finally { booting = false }
 }
 
 if (!window.__PIVOTFLOW_AUTH_REDIRECTING__) void bootstrap()

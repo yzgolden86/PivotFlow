@@ -27,6 +27,16 @@ type SiteStore interface {
 	// Observation writes preserve management fields and never replace a newer balance.
 	UpdateSiteAccountBalance(ctx context.Context, id int64, balance float64, currency string, updatedAt int64) error
 	UpdateSiteAccountCredential(ctx context.Context, id int64, credentialType, ciphertext, keyVersion string) error
+	// CompareAndSwapSiteAccountCredential rejects stale credential generations.
+	// Ciphertext is randomized on every write; no plaintext or schema version is needed.
+	CompareAndSwapSiteAccountCredential(ctx context.Context, id int64, previousCiphertext, credentialType, ciphertext, keyVersion string) (bool, error)
+	ClaimSiteCredentialExchange(ctx context.Context, exchange *model.SiteCredentialExchange) (bool, error)
+	GetSiteCredentialExchange(ctx context.Context, accountID int64, generation string) (*model.SiteCredentialExchange, error)
+	// Candidate exchanges may use a refresh token not yet installed on the account.
+	// Only unresolved outcomes bound to the still-current ciphertext are returned.
+	ListUnresolvedSiteCredentialExchanges(ctx context.Context, accountID int64, previousCiphertext string) ([]*model.SiteCredentialExchange, error)
+	SaveSiteCredentialExchangeOutcome(ctx context.Context, exchange *model.SiteCredentialExchange) error
+	RecordSiteCredentialRefreshAttempt(ctx context.Context, id, attemptedAt int64, status, errorCode string) error
 	// RepairSiteAccountCredential replaces only authentication fields and marks
 	// the current credential status unknown. It preserves account switches,
 	// observations, histories, bindings and channels without a toggle cascade.

@@ -1,0 +1,246 @@
+/* Palette and installed font stacks mirror console theme tokens.
+   Kept independent of authenticated application layout and user custom CSS. */
+:root {
+  --font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --bg: #f4f6f8;
+  --surface-base: #ffffff;
+  --surface-muted-base: #f8fafb;
+  --text: #141d1a;
+  --text-muted: #606d67;
+  --border: #dee4e8;
+  --border-strong: #c9d2d8;
+  --green: #10865d;
+}
+
+:root[data-theme="dark"] {
+  --bg: #111513;
+  --surface-base: #191e1b;
+  --surface-muted-base: #1d2320;
+  --text: #f2f6f4;
+  --text-muted: #89948e;
+  --border: #2d3531;
+  --border-strong: #3a443f;
+  --green: #49b884;
+}
+
+:root[data-theme-preset="ocean"] {
+  --green: #14758f;
+}
+
+:root[data-theme="dark"][data-theme-preset="ocean"] {
+  --green: #55b6c8;
+}
+
+:root[data-theme-preset="coral"] {
+  --green: #b9533f;
+}
+
+:root[data-theme="dark"][data-theme-preset="coral"] {
+  --green: #ee907b;
+}
+
+:root[data-theme-preset="anthropic"] {
+  --bg: #f3f0e9;
+  --surface-base: #fbf9f5;
+  --surface-muted-base: #f0ebe3;
+  --text: #2d2925;
+  --text-muted: #6b635b;
+  --border: #ddd4c7;
+  --border-strong: #cbbdac;
+  --green: #a84c32;
+}
+
+:root[data-theme="dark"][data-theme-preset="anthropic"] {
+  --bg: #1d1b18;
+  --surface-base: #27231f;
+  --surface-muted-base: #2d2924;
+  --text: #f2ede5;
+  --text-muted: #a2988e;
+  --border: #403931;
+  --border-strong: #554a40;
+  --green: #e08a6a;
+}
+
+:root[data-theme-preset="violet"] {
+  --green: #6d4bc4;
+}
+
+:root[data-theme="dark"][data-theme-preset="violet"] {
+  --green: #a68df0;
+}
+
+:root[data-theme-preset="slate"] {
+  --green: #4a6272;
+}
+
+:root[data-theme="dark"][data-theme-preset="slate"] {
+  --green: #8fadc0;
+}
+
+:root[data-theme-preset="forest"] {
+  --green: #2f6b45;
+}
+
+:root[data-theme="dark"][data-theme-preset="forest"] {
+  --green: #6fb98a;
+}
+
+:root[data-theme-preset="plum"] {
+  --green: #9a3f6b;
+}
+
+:root[data-theme="dark"][data-theme-preset="plum"] {
+  --green: #dd85ab;
+}
+
+:root[data-theme-font="system"] {
+  --font-ui: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+}
+
+:root[data-theme-font="yahei"] {
+  --font-ui: "Inter", "Microsoft YaHei UI", "微软雅黑", "PingFang SC", "Heiti SC", sans-serif;
+}
+
+:root[data-theme-font="pingfang"] {
+  --font-ui: "Inter", "PingFang SC", "Source Han Sans SC", "Noto Sans SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", sans-serif;
+}
+
+:root[data-theme-font="dengxian"] {
+  --font-ui: "Inter", DengXian, "等线", Aptos, "Avenir Next", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+}
+
+:root[data-theme-font="harmony"] {
+  --font-ui: "Inter", "HarmonyOS Sans SC", "HarmonyOS Sans", "MiSans", "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+}
+
+:root[data-theme-font="notoserif"] {
+  --font-ui: "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
+}
+
+:root[data-theme-font="songti"] {
+  --font-ui: "Songti SC", SimSun, "Noto Serif SC", serif;
+}
+
+:root[data-theme-font="kaiti"] {
+  --font-ui: "Kaiti SC", KaiTi, STKaiti, "楷体", "Microsoft YaHei UI", serif;
+}
+
+:root[data-theme-font="segoe"] {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+}
+
+:root[data-theme-font="consolas"] {
+  --font-ui: Consolas, "SFMono-Regular", Menlo, "Microsoft YaHei UI", "PingFang SC", monospace;
+}
+
+:root[data-theme-font="cascadia"] {
+  --font-ui: "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", "Microsoft YaHei UI", monospace;
+}
+
+:root[data-theme-font="sarasa"] {
+  --font-ui: "Sarasa Mono SC", "Sarasa Gothic SC", "Noto Sans Mono CJK SC", Consolas, monospace;
+}
+
+:root {
+  --font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+}
+
+:root[data-theme-preset="sand"] {
+  --bg: #f5f2ec;
+  --surface-base: #fffdf9;
+  --surface-muted-base: #f5f0e7;
+  --text: #302d28;
+  --text-muted: #6b6157;
+  --border: #e0d8ca;
+  --border-strong: #c9bcaa;
+  --green: #896036;
+}
+
+:root[data-theme="dark"][data-theme-preset="sand"] {
+  --bg: #1d1a17;
+  --surface-base: #25211c;
+  --surface-muted-base: #2d271f;
+  --text: #f4eee5;
+  --text-muted: #a99b89;
+  --border: #40372b;
+  --border-strong: #5b4c38;
+  --green: #d5ae7d;
+}
+
+:root[data-theme-preset="ice"] {
+  --bg: #eff5f8;
+  --surface-base: #fcfeff;
+  --surface-muted-base: #edf4f9;
+  --text: #20333f;
+  --text-muted: #526976;
+  --border: #d6e3ec;
+  --border-strong: #b6cddd;
+  --green: #286d9e;
+}
+
+:root[data-theme="dark"][data-theme-preset="ice"] {
+  --bg: #121b23;
+  --surface-base: #19252e;
+  --surface-muted-base: #1d2c36;
+  --text: #edf6fc;
+  --text-muted: #8ca9bc;
+  --border: #2c414f;
+  --border-strong: #3f5a6d;
+  --green: #7dbce7;
+}
+
+:root[data-theme-preset="rose"] {
+  --bg: #f8f2f4;
+  --surface-base: #fffafb;
+  --surface-muted-base: #f7edf1;
+  --text: #392b32;
+  --text-muted: #715a66;
+  --border: #e8d8df;
+  --border-strong: #d1b8c3;
+  --green: #a74363;
+}
+
+:root[data-theme="dark"][data-theme-preset="rose"] {
+  --bg: #21181d;
+  --surface-base: #2c2027;
+  --surface-muted-base: #342630;
+  --text: #f8edf2;
+  --text-muted: #b495a5;
+  --border: #493340;
+  --border-strong: #664858;
+  --green: #e893b3;
+}
+
+:root[data-theme-preset="ink"] {
+  --bg: #f3f4f5;
+  --surface-base: #ffffff;
+  --surface-muted-base: #f2f3f4;
+  --text: #22272c;
+  --text-muted: #5c6670;
+  --border: #dcdfe3;
+  --border-strong: #bfc5cb;
+  --green: #41464d;
+}
+
+:root[data-theme="dark"][data-theme-preset="ink"] {
+  --bg: #141619;
+  --surface-base: #1d2024;
+  --surface-muted-base: #23272c;
+  --text: #f0f2f5;
+  --text-muted: #959fae;
+  --border: #343b45;
+  --border-strong: #4c5664;
+  --green: #c6ced9;
+}
+
+:root[data-theme-font="simhei"] {
+  --font-ui: SimHei, "Heiti SC", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+}
+
+:root[data-theme-font="fangsong"] {
+  --font-ui: FangSong, STFangsong, "仿宋", "Songti SC", SimSun, serif;
+}
+
+:root[data-theme-font="aptos"] {
+  --font-ui: Aptos, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+}

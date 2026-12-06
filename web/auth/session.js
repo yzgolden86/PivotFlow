@@ -8,24 +8,40 @@
   const ROLE_KEY = 'pivotflow_web_role';
   const CONSOLE_PATH = '/web/console/';
 
+  function getStorage(getter) {
+    try { return getter(); } catch (_) { return null; }
+  }
+
   function clearSession(storage) {
-    storage.removeItem(TOKEN_KEY);
-    storage.removeItem(EXPIRY_KEY);
-    storage.removeItem(ROLE_KEY);
-    storage.removeItem('pivotflow_api_token');
+    if (!storage) return false;
+    let cleared = true;
+    [TOKEN_KEY, EXPIRY_KEY, ROLE_KEY, 'pivotflow_api_token'].forEach(function (key) {
+      try { storage.removeItem(key); } catch (_) { cleared = false; }
+    });
+    return cleared;
   }
 
   function storeAdminSession(storage, data, now = Date.now()) {
     clearSession(storage);
-    storage.setItem(TOKEN_KEY, data.token);
-    storage.setItem(EXPIRY_KEY, String(now + Number(data.expiresIn || 0) * 1000));
-    storage.setItem(ROLE_KEY, 'admin');
+    try {
+      if (!storage || typeof data.token !== 'string' || !data.token || !Number.isFinite(Number(data.expiresIn)) || Number(data.expiresIn) <= 0) return false;
+      // Publish the token last, after its expiry and role have been persisted.
+      storage.setItem(EXPIRY_KEY, String(now + Number(data.expiresIn) * 1000));
+      storage.setItem(ROLE_KEY, 'admin');
+      storage.setItem(TOKEN_KEY, data.token);
+      return true;
+    } catch (_) {
+      clearSession(storage);
+      return false;
+    }
   }
 
   function hasUsableSession(storage, now = Date.now()) {
-    const token = storage.getItem(TOKEN_KEY);
-    const expiry = Number(storage.getItem(EXPIRY_KEY) || 0);
-    return Boolean(token) && (expiry <= 0 || now < expiry);
+    try {
+      const token = storage.getItem(TOKEN_KEY);
+      const expiry = Number(storage.getItem(EXPIRY_KEY) || 0);
+      return Boolean(token) && Number.isFinite(expiry) && expiry >= 0 && (expiry === 0 || now < expiry);
+    } catch (_) { return false; }
   }
 
   function getSafeConsolePath(redirect, origin) {
@@ -42,5 +58,5 @@
     }
   }
 
-  return { TOKEN_KEY, EXPIRY_KEY, ROLE_KEY, CONSOLE_PATH, clearSession, storeAdminSession, hasUsableSession, getSafeConsolePath };
+  return { TOKEN_KEY, EXPIRY_KEY, ROLE_KEY, CONSOLE_PATH, getStorage, clearSession, storeAdminSession, hasUsableSession, getSafeConsolePath };
 });

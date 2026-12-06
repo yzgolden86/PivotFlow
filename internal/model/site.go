@@ -129,6 +129,10 @@ type SiteBalanceHistoryPoint struct {
 	DailyDelta       *float64 `json:"daily_delta"`
 	Accounts         int      `json:"accounts"`
 	KnownAccounts    int      `json:"known_accounts"`
+	ComparedAccounts int      `json:"compared_accounts"`
+	StaleAccounts    int      `json:"stale_accounts"`
+	ComparedAt       int64    `json:"compared_at,omitempty"`
+	OldestComparedAt int64    `json:"oldest_compared_at,omitempty"`
 	ComparisonStatus string   `json:"comparison_status"`
 	ChangeBasis      string   `json:"change_basis,omitempty"`
 	ScheduledAt      int64    `json:"scheduled_at"`

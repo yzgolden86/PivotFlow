@@ -332,6 +332,11 @@ func (p *Sub2API) ListRoutingKeys(ctx context.Context, req AccountRequest) ([]Ro
 	for _, endpoint := range []string{"/api/v1/keys?page=1&page_size=100", "/api/v1/api-keys?page=1&page_size=100", "/api/v1/keys", "/api/v1/api-keys"} {
 		data, err := p.requestData(ctx, req, http.MethodGet, endpoint)
 		if err != nil {
+			// Only an unavailable endpoint permits compatibility fallback. Preserve
+			// authentication, rate-limit and transport errors for bounded recovery.
+			if ErrorCode(err) != CodeUnsupported {
+				return nil, err
+			}
 			continue
 		}
 		items := collectionItems(data)

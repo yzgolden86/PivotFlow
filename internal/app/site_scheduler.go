@@ -165,7 +165,7 @@ func (s *siteControlService) runSchedule(ctx context.Context, now time.Time) {
 						}
 					}
 				}
-				if account.AutoRefresh && siteRefreshDue(account, now) {
+				if s.scheduledCredentialRefreshDue(site, account, now) {
 					s.runScheduledAccountTask(ctx, sem, site, account, "refresh")
 				}
 			}

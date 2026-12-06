@@ -4,7 +4,7 @@ import OperationDetails from '../components/OperationDetails'
 import type { TaskKind } from '../siteTaskRunner'
 import { siteTaskRunner } from '../siteTasks'
 import { siteErrorMessage } from './siteShared'
-import { createSiteTaskDiscovery, routeTaskSummary, siteTaskCompletionKey, siteTaskFeedback, siteTaskLabels, siteTaskRecovery, type SiteTaskScope } from './siteTaskObservation'
+import { createSiteTaskDiscovery, routeTaskSummary, siteTaskCompletionKey, siteTaskNoticeState, siteTaskLabels, siteTaskRecovery, type SiteTaskScope } from './siteTaskObservation'
 import './maintenanceCheckins.css'
 
 const discovery = createSiteTaskDiscovery(getActiveSiteTasks, siteTaskRunner)
@@ -21,15 +21,23 @@ export default function SiteTaskObserver() {
 // recovery for unknown identities. Finished success history is never rendered.
 export function SiteTaskNotice(scope: SiteTaskScope) {
   const items = useSiteTasks()
-  const { discovering, error } = useSyncExternalStore(discovery.subscribe, discovery.snapshot)
-  const { active, unknown, failed } = siteTaskFeedback(items, scope)
-  const signature = [...unknown, ...failed].map((item) => `${item.target.key}:${item.taskId}:${item.status}:${item.message}`).join('|') + error
-  const [dismissed, setDismissed] = useState<string | null>(null)
+  const discoveryState = useSyncExternalStore(discovery.subscribe, discovery.snapshot)
+  const { discovering, error } = discoveryState
+  const { active, unknown, failed, unread, expanded, nextNoticeAt } = siteTaskNoticeState(items, scope, discoveryState)
   const [actionError, setActionError] = useState('')
   const problems = [...unknown, ...failed]
-  const current = unknown[0] || failed.at(-1)
+  const current = unknown[0] || unread.at(-1) || failed.at(-1)
   const cancelFailure = active.find((item) => item.cancelError)
-  if (!active.length && ((!current && !error) || (dismissed === signature && !unknown.length))) return null
+  useEffect(() => {
+    // Absolute deadlines belong to the result, so remounts and unrelated
+    // discovery updates cannot restart its seven-second notification window.
+    const expired = items.filter((item) => item.resultNotice && !item.resultNotice.acknowledged && item.resultNotice.until <= Date.now())
+    if (expired.length) siteTaskRunner.acknowledgeResults(expired)
+    if (nextNoticeAt === undefined) return
+    const timer = setTimeout(() => siteTaskRunner.acknowledgeResults(items.filter((item) => item.resultNotice && item.resultNotice.until <= Date.now())), Math.max(0, nextNoticeAt - Date.now()))
+    return () => clearTimeout(timer)
+  }, [items, nextNoticeAt])
+  if (!active.length && !current && !error) return null
   const act = async (operation: () => Promise<unknown>) => {
     setActionError('')
     try { await operation() } catch (reason) { setActionError(siteErrorMessage(reason)) }
@@ -42,13 +50,13 @@ export function SiteTaskNotice(scope: SiteTaskScope) {
     error ? '活动任务读取失败，请先核实活动任务。' : '',
   ].filter(Boolean).join(' ')
   const detail = actionError || (error ? siteErrorMessage(error) : cancelFailure ? `${cancelFailure.target.title} 取消未确认：${siteErrorMessage(cancelFailure.cancelError)}` : current ? `${current.target.title} · ${siteTaskLabels[current.target.kind]}${current.message ? `：${siteErrorMessage(current.message)}` : ''}` : '')
-  return <div className={`operation-notice operation-notice--${tone} maintenance-page-notice`}>
-    <span className="operation-notice__content" role={tone === 'error' ? 'alert' : 'status'} aria-live={tone === 'error' ? 'assertive' : 'polite'}>
+  return <div className={expanded ? `operation-notice operation-notice--${tone} maintenance-page-notice` : 'maintenance-results'}>
+    {expanded && <span className="operation-notice__content" role={tone === 'error' ? 'alert' : 'status'} aria-live={tone === 'error' ? 'assertive' : 'polite'}>
       <span className="maintenance-page-notice__text" title={[summary, detail].filter(Boolean).join('\n')}>
         <span>{summary}</span>{detail && <span>{detail}</span>}
       </span>
-    </span>
-    <OperationDetails label="查看结果" ariaLabel="查看逐项操作结果">
+    </span>}
+    <OperationDetails label={expanded ? '查看结果' : `查看结果（${problems.length || '活动任务读取失败'}）`} ariaLabel="查看逐项操作结果">
       <p className="operation-details-summary">{summary}</p>
         {problems.length > 0 && <ul className="maintenance-page-notice__results" aria-label="逐项操作结果">{problems.map((item) => {
           const recovery = siteTaskRecovery(item)
@@ -70,6 +78,6 @@ export function SiteTaskNotice(scope: SiteTaskScope) {
         }}>核实后解除锁定</button>}
       </div>
     </OperationDetails>
-    {!unknown.length && !active.length && <button className="secondary-button" type="button" onClick={() => setDismissed(signature)}>关闭提示</button>}
+    {expanded && !unknown.length && !active.length && <button className="secondary-button" type="button" onClick={() => { siteTaskRunner.acknowledgeResults(failed); discovery.acknowledgeError() }}>关闭提示</button>}
   </div>
 }

@@ -15,6 +15,16 @@ export function siteTaskFeedback(items: TaskItem[], scope: SiteTaskScope = {}) {
   }
 }
 
+export function siteTaskNoticeState(items: TaskItem[], scope: SiteTaskScope, discovery: { error: string; errorAcknowledged: boolean }, now = Date.now()) {
+  const feedback = siteTaskFeedback(items, scope)
+  const unread = feedback.failed.filter((item) => item.resultNotice && !item.resultNotice.acknowledged && item.resultNotice.until > now)
+  return {
+    ...feedback, unread,
+    expanded: !!(feedback.active.length || feedback.unknown.length || unread.length || (discovery.error && !discovery.errorAcknowledged)),
+    nextNoticeAt: unread.length ? Math.min(...unread.map((item) => item.resultNotice!.until)) : undefined,
+  }
+}
+
 export function siteTaskBlocker(items: TaskItem[], siteId: number, accountId: number): TaskItem | undefined {
   return items.find((item) => item.target.kind !== 'announcement_refresh' && (pending(item) || item.status === 'unknown')
     && (!item.target.siteId || item.target.siteId === siteId)
@@ -68,7 +78,7 @@ export function createSiteTaskDiscovery(
   runner: Pick<SiteTaskRunner, 'observe'>,
   visibility: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'> = document,
 ) {
-  let state = { discovering: false, error: '' }
+  let state = { discovering: false, error: '', errorAcknowledged: false }
   const listeners = new Set<() => void>()
   let mounts = 0
   let timer: ReturnType<typeof setInterval> | undefined
@@ -87,7 +97,7 @@ export function createSiteTaskDiscovery(
       try {
         const tasks = await read(current.signal)
         if (current.signal.aborted || controller !== current || !mounts) return
-        update({ discovering: false, error: '' })
+        update({ discovering: false, error: '', errorAcknowledged: false })
         for (const task of tasks) {
           if (!Object.hasOwn(siteTaskLabels, task.kind)) continue
           const kind = task.kind as TaskKind
@@ -98,7 +108,8 @@ export function createSiteTaskDiscovery(
       } catch (reason) {
         if (controller === current && mounts) {
           const error = current.signal.aborted ? current.signal.reason : reason
-          update({ discovering: false, error: error instanceof Error ? error.message : String(error) })
+          const message = error instanceof Error ? error.message : String(error)
+          update({ discovering: false, error: message, errorAcknowledged: message === state.error && state.errorAcknowledged })
         }
       } finally {
         clearTimeout(timeout)
@@ -114,6 +125,7 @@ export function createSiteTaskDiscovery(
     snapshot: () => state,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     refresh,
+    acknowledgeError: () => { if (state.error && !state.errorAcknowledged) update({ ...state, errorAcknowledged: true }) },
     mount: () => {
       if (++mounts === 1) {
         // Defer the first read so StrictMode's immediate cleanup does no I/O.

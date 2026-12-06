@@ -23,6 +23,35 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
+func TestLoginRateLimiterExpiredLockAllowsFreshAttempts(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)}
+	limiter := NewLoginRateLimiter()
+	defer limiter.Stop()
+	limiter.now = clock.Now
+	const ip = "192.0.2.42"
+	for attempt := 0; attempt < 5; attempt++ {
+		if !limiter.AllowAttempt(ip) {
+			t.Fatalf("attempt %d unexpectedly denied", attempt+1)
+		}
+	}
+	if limiter.AllowAttempt(ip) {
+		t.Fatal("sixth attempt must lock the address")
+	}
+	clock.Advance(15*time.Minute - time.Second)
+	if limiter.AllowAttempt(ip) {
+		t.Fatal("lock expired too early")
+	}
+	clock.Advance(time.Second)
+	for attempt := 0; attempt < 5; attempt++ {
+		if !limiter.AllowAttempt(ip) {
+			t.Fatalf("expired lock denied fresh attempt %d before password verification", attempt+1)
+		}
+	}
+	if limiter.AllowAttempt(ip) {
+		t.Fatal("fresh failures must still enforce a new lock")
+	}
+}
+
 // TestNewLoginRateLimiter 测试速率限制器创建
 func TestNewLoginRateLimiter(t *testing.T) {
 	limiter := NewLoginRateLimiter()
@@ -437,10 +466,21 @@ func TestLockoutExpiry(t *testing.T) {
 		t.Fatalf("锁定应已过期：lockUntil=%v now=%v", afterLockUntil, clock.Now())
 	}
 
-	// 锁定过期后，下一次尝试会因为计数仍超限而“立刻重新锁定”（这是预期行为）
+	// 锁定过期后应获得新的尝试窗口，而不是被旧的超限计数立即重新锁定。
 	allowed = limiter.AllowAttempt(ip)
-	if allowed {
-		t.Fatal("锁定过期但计数仍超限时，不应允许尝试（应触发重新锁定）")
+	if !allowed {
+		t.Fatal("锁定过期后应允许新的登录尝试")
+	}
+	if count := limiter.GetAttemptCount(ip); count != 1 {
+		t.Fatalf("新窗口首次尝试计数应为1，实际%d", count)
+	}
+	for i := 1; i < limiter.maxAttempts; i++ {
+		if !limiter.AllowAttempt(ip) {
+			t.Fatalf("新窗口第%d次尝试不应提前锁定", i+1)
+		}
+	}
+	if limiter.AllowAttempt(ip) {
+		t.Fatal("新窗口超过最大尝试次数后应重新锁定")
 	}
 
 	limiter.mu.RLock()

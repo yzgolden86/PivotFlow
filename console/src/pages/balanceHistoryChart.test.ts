@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { BalanceHistoryInput } from './balanceHistoryChart.ts'
-import { balanceHistoryCharts, balanceHistoryOverlay, balanceScheduleCaption, dailyComparisonLabel, formatBalanceAmount, formatBalanceSampleTime, formatDailyDelta, selectBalanceCurrencies } from './balanceHistoryChart.ts'
+import { balanceHistoryCharts, balanceHistoryOverlay, balanceScheduleCaption, dailyComparisonLabel, formatBalanceAmount, formatBalanceComparisonTime, formatBalanceSampleTime, formatDailyDelta, selectBalanceCurrencies } from './balanceHistoryChart.ts'
+
+test('partial coverage and stale measurements remain visible and explicitly qualified', () => {
+  const [chart] = balanceHistoryCharts([{ ...point('2026-11-28', 5, 'partial'), compared_accounts: 1, stale_accounts: 1,
+    compared_at: 1795827901000, oldest_compared_at: 1795827901000, change_basis: 'previous_day' }])
+  assert.equal(chart.latest.dailyDelta, 5)
+  assert.match(dailyComparisonLabel(chart.latest), /1\/2/)
+  assert.match(dailyComparisonLabel(chart.latest), /保留.*有效采样/)
+  assert.equal(chart.latest.comparedAt, 1795827901000)
+})
+
+test('mixed endpoint freshness exposes both actual times without claiming one shared snapshot', () => {
+  const [chart] = balanceHistoryCharts([{ ...point('2026-11-28', 5, 'partial'), compared_at: 1795831501000, oldest_compared_at: 1795827901000 }])
+  const text = formatBalanceComparisonTime(chart.latest)
+  assert.match(text, /09:05:01/)
+  assert.match(text, /10:05:01/)
+  assert.match(text, /至/)
+})
 
 type DailyPoint = BalanceHistoryInput
 
@@ -453,7 +470,7 @@ test('comparison basis is optional and unknown basis values never invent a first
 test('hover comparison labels distinguish the first same-day sample from a previous-day comparison', () => {
   const [first] = balanceHistoryCharts([{ ...point('2026-11-01', -3, 'partial'), change_basis: 'first_sample' }])
   assert.match(dailyComparisonLabel(first.latest), /净减少/)
-  assert.match(dailyComparisonLabel(first.latest), /当日首次采样/)
+  assert.match(dailyComparisonLabel(first.latest), /当日有效基线/)
   const [previous] = balanceHistoryCharts([{ ...point('2026-11-02', 4), change_basis: 'previous_day' }])
   assert.match(dailyComparisonLabel(previous.latest), /净增加/)
   assert.match(dailyComparisonLabel(previous.latest), /前日最后采样/)

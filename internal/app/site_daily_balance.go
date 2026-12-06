@@ -120,14 +120,17 @@ func (s *siteControlService) runBalanceObservation(ctx context.Context, site *mo
 			err = context.DeadlineExceeded
 		}
 		if err == nil {
-			// Exactly one read. The existing provider client enforces the shared
-			// upstream budget; this job does not discover models or call check-in.
-			callCtx, cancel := context.WithTimeout(sampleCtx, 35*time.Second)
-			snapshot, err = adapter.RefreshAccount(callCtx, provider.RefreshAccountRequest{BaseURL: currentSite.BaseURL, ProxyURL: siteProxyURL(currentSite), Credentials: creds})
-			if contextErr := callCtx.Err(); contextErr != nil {
-				err = contextErr
-			}
-			cancel()
+			// Reads may recover once from explicit authentication expiry. A timeout
+			// or rate limit never replays a refresh exchange or creates a new sample.
+			snapshot, err = siteReadWithCredentialRecovery(sampleCtx, s, latest, currentSite, adapter, creds, func(readCtx context.Context, current provider.Credentials) (provider.AccountSnapshot, error) {
+				callCtx, cancel := context.WithTimeout(readCtx, 35*time.Second)
+				defer cancel()
+				value, readErr := adapter.RefreshAccount(callCtx, provider.RefreshAccountRequest{BaseURL: currentSite.BaseURL, ProxyURL: siteProxyURL(currentSite), Credentials: current})
+				if contextErr := callCtx.Err(); contextErr != nil {
+					readErr = contextErr
+				}
+				return value, readErr
+			})
 		}
 		collectedAt := time.Now()
 		// Recheck the actual return time even if a provider ignores cancellation

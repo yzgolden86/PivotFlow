@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -501,17 +502,28 @@ func TestProjectedRoutingProtocolsKeepsRouterFamilyOnAutomaticDetection(t *testi
 }
 
 func TestCreateSub2APILegacyCookieInputStoresValidatedAccessToken(t *testing.T) {
+	var identityCalls, keyDiscoveryCalls, unexpectedCalls, nonGETCalls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("Authorization") != "Bearer sub2-jwt" {
-			t.Fatalf("authorization=%q", r.Header.Get("Authorization"))
+			t.Error("legacy cookie was not normalized into the expected bearer authorization")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodGet {
+			nonGETCalls.Add(1)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
 		}
 		switch r.URL.Path {
 		case "/api/v1/auth/me":
+			identityCalls.Add(1)
 			_, _ = w.Write([]byte(`{"code":"0","message":"ok","data":{"id":17,"username":"sub-user","balance":"8.5"}}`))
 		case "/api/v1/keys":
+			keyDiscoveryCalls.Add(1)
 			_, _ = w.Write([]byte(`{"code":"0","message":"ok","data":{"records":[{"apiKey":"sk-sub2","enabled":true}]}}`))
 		default:
+			unexpectedCalls.Add(1)
 			http.NotFound(w, r)
 		}
 	}))
@@ -537,11 +549,14 @@ func TestCreateSub2APILegacyCookieInputStoresValidatedAccessToken(t *testing.T) 
 		t.Fatal(err)
 	}
 	if account.CredentialType != model.CredentialTypeAccessToken || account.AutoCheckin {
-		t.Fatalf("account=%+v", account)
+		t.Fatal("legacy cookie account must use access-token credentials without auto-checkin")
 	}
 	stored, err := srv.siteControl.credentials(account)
-	if err != nil || stored.AccessToken != "sub2-jwt" || stored.Cookie != "" || stored.UserID != 17 || stored.APIKey != "sk-sub2" {
-		t.Fatalf("credentials=%+v err=%v", stored, err)
+	if err != nil || stored.AccessToken != "sub2-jwt" || stored.Cookie != "" || stored.UserID != 17 || stored.APIKey != "" {
+		t.Fatal("stored credentials must retain the validated normalized access token and identity without a discovered API key")
+	}
+	if identityCalls.Load() != 1 || keyDiscoveryCalls.Load() != 0 || unexpectedCalls.Load() != 0 || nonGETCalls.Load() != 0 {
+		t.Fatalf("creation requests: identity=%d key_discovery=%d unexpected=%d non_get=%d; want 1, 0, 0, 0", identityCalls.Load(), keyDiscoveryCalls.Load(), unexpectedCalls.Load(), nonGETCalls.Load())
 	}
 }
 
