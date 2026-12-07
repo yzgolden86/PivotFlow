@@ -8,12 +8,14 @@
 
 | 命令 | 范围与通过条件 |
 | --- | --- |
-| `make verify-fast` | Go internal全量、结果检查器单测、静态登录、console类型/单测/构建；任何非0均失败 |
+| `make verify-fast` | Go internal全量、结果检查器与基线工具单测、静态登录、console类型/单测/构建；任何非0均失败 |
+| `make baseline-test` | 确定性规模/关联/10万请求遍历、CLI与报告完整性 |
+| `make browser-baseline` | 四种固定规模×五页×桌面/手机×三次，记录截图/环境/资源摘要和观测时间 |
 | `make browser-smoke` | 登录、局部统计失败、慢读、失败尝试和手机详情；只用loopback与合成API，不读真实数据 |
 | `make postgres-test` | `sonic postgres_integration`及TestPostgres；真实包和所需测试必须完整通过，跳过即失败 |
 | `make mysql-test` | `sonic mysql_integration`及TestMySQL；真实包和所需测试必须完整通过，跳过即失败 |
 | `make race-fast` / `make race` | 高价值子集/全internal race；需要Go支持的C编译工具链 |
-| `make verify-extended` | 快速集、race子集、两个数据库和关键浏览器；必须全部具备环境且通过 |
+| `make verify-extended` | 快速集、race子集、两个数据库、关键浏览器与个人规模基线；必须全部具备环境且通过 |
 
 Windows PowerShell可直接执行上表目标里的Go/Node/Python命令。GNU Make通常使用POSIX shell；缺少该环境时不把shell启动失败称为产品失败。可以设置`PYTHON`、`GOTAGS`、`CI_RESULTS`和race并行度，不修改锁文件。浏览器输出目录每次使用新路径，尤其登录脚本会拒绝覆写旧证据目录。
 
@@ -28,3 +30,5 @@ Windows PowerShell可直接执行上表目标里的Go/Node/Python命令。GNU Ma
 每项修复先固定具体失败行为，再完成局部测试和整套相关测试；必要时注入超时、取消、迟到响应、并发、写失败或重启。用临时故障让检查失败、恢复后再通过，证明检查能发现问题。合成浏览器结果不代表生产数据库性能或长期稳定性；CI流程修改的本地验证与GitHub托管实际执行分别记录，未经推送不会声称已在GitHub跑过。
 
 G01实施计划：[日常验证前移](superpowers/plans/2026-12-08-development-gates-plan.md)。完整范围与进度：[个人体验总纲](superpowers/plans/2026-12-07-product-polish-master-plan.md)。最终先交付隔离数据的本地预览供用户审阅。
+
+固定输入、重放及故障索引：[个人使用验收基线](testing/personal-baseline.md)。

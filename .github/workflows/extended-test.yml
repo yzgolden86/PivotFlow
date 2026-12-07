@@ -113,6 +113,7 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: make browser-smoke
       - run: python -B scripts/console_alignment_daily_smoke.py --root . --output .tmp-ci/browser/alignment --max-seconds 600
+      - run: make browser-baseline
       - name: Preserve browser results, including failures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

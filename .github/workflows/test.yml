@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   backend:
-    name: Go unit tests and report guard
+    name: Go unit tests and verification tools
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: make backend-test ci-guard-test
+      - run: make backend-test ci-guard-test baseline-test
 
   console:
     name: Console types, unit tests and build

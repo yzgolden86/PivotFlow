@@ -43,7 +43,7 @@ LDFLAGS = -s -w \
 	-X '$(VERSION_PKG).BuildTime=$(BUILD_TIME)' \
 	-X $(VERSION_PKG).BuiltBy=$(BUILT_BY)
 
-.PHONY: backend-test ci-guard-test browser-smoke postgres-test mysql-test verify-fast verify-extended help build docker-build console-install console-build console-check web-test verify-web race-fast race www-setup www-run www-release generate-plist inject-env-vars install-service uninstall-service start stop restart status logs clean
+.PHONY: backend-test ci-guard-test baseline-test browser-baseline browser-smoke postgres-test mysql-test verify-fast verify-extended help build docker-build console-install console-build console-check web-test verify-web race-fast race www-setup www-run www-release generate-plist inject-env-vars install-service uninstall-service start stop restart status logs clean
 
 # 默认目标
 help:
@@ -59,6 +59,8 @@ help:
 	@echo "  verify-web        - 执行 web 前端验证"
 	@echo "  backend-test      - 运行后端单测"
 	@echo "  ci-guard-test     - 验证数据库测试未执行/跳过时不能假通过"
+	@echo "  baseline-test     - 检查可重放的个人规模合成数据与报告"
+	@echo "  browser-baseline  - 记录四种规模的桌面/手机浏览器基线"
 	@echo "  browser-smoke     - 运行隔离合成浏览器关键场景"
 	@echo "  postgres-test     - PostgreSQL 实测，跳过视为失败"
 	@echo "  mysql-test        - MySQL 实测，跳过视为失败"
@@ -122,6 +124,12 @@ backend-test:
 ci-guard-test:
 	@$(PYTHON) -B -m unittest discover -s scripts -p test_verify_go_test_report.py -v
 
+baseline-test:
+	@$(PYTHON) -B -m unittest discover -s scripts -p "test_personal_baseline_*.py" -v
+
+browser-baseline:
+	@$(PYTHON) -B scripts/personal_baseline_smoke.py --root . --output "$(CI_RESULTS)/browser/personal-baseline" --repeats 3 --max-seconds 600 --interactions
+
 browser-smoke:
 	@$(PYTHON) -B scripts/login_reliability_smoke.py --root . --output "$(CI_RESULTS)/browser/login"
 	@$(PYTHON) -B scripts/console_history_smoke.py --root . --output "$(CI_RESULTS)/browser/history" --case history-slow-stats --case history-stats-error --case history-attempt-visibility --case history-models-mobile
@@ -136,9 +144,9 @@ mysql-test:
 	@go test -json -tags "$(GOTAGS) mysql_integration" ./internal/storage -run "^TestMySQL$$" -count=1 > "$(CI_RESULTS)/mysql.jsonl"
 	@$(PYTHON) -B scripts/verify_go_test_report.py "$(CI_RESULTS)/mysql.jsonl" --package github.com/yzgolden86/PivotFlow/internal/storage --require-test TestMySQL
 
-verify-fast: backend-test ci-guard-test verify-web
+verify-fast: backend-test ci-guard-test baseline-test verify-web
 
-verify-extended: verify-fast race-fast postgres-test mysql-test browser-smoke
+verify-extended: verify-fast race-fast postgres-test mysql-test browser-smoke browser-baseline
 
 race-fast:
 	@echo "运行 race-fast: -p $(RACE_P) -parallel $(RACE_PARALLEL) $(RACE_FAST_PACKAGES)"

@@ -30,6 +30,7 @@
 | [故障排查](troubleshooting.md) | 常见错误和定位顺序 |
 | [2026-11-19 项目审阅与参考研究](research/2026-11-19/README.md) | 当前进展、文件清理、ccLoad / Octopus / All API Hub 最新功能、UI 与改进建议 |
 | [2026-12-07 全面产品评估](research/2026-12-07/README.md) | v0.6.6 源码与界面审查、同类产品比较、问题证据与改进方向 |
+| [个人使用验收基线](testing/personal-baseline.md) | 固定规模、100000请求、浏览器重放、性能口径与故障索引 |
 | [开发与CI验证](development-validation.md) | 本地/PR/完整检查入口、合成浏览器、数据库跳过保护与证据边界 |
 | [后续工作总纲与任务清单](superpowers/plans/2026-12-07-product-polish-master-plan.md) | 专注个人理想体验的40项主线、借鉴映射、实施顺序和验收账本；团队阶段暂缓 |
 

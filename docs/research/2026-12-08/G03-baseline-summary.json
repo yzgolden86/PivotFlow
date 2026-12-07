@@ -1,0 +1,425 @@
+{
+  "recorded_date": "2026-12-08",
+  "task": "G03",
+  "pass": true,
+  "checks": 120,
+  "metrics": 120,
+  "unexpected_events": [],
+  "server_closed": true,
+  "environment": {
+    "source_commit": "cf5ebf60754a8083aa5bdb30f0e5f65bea9c311c",
+    "source_commit_semantics": "checkout HEAD only; actual built assets and harness sources have independent hashes",
+    "baseline_sources_sha256": {
+      "account_flow_smoke.py": "7447484e84e8b94b0bb1010313c9ee3793550cf8330ee33e53a9c19261ee8585",
+      "admin_operations_smoke.py": "b1e7e4f517e3c3614cea4c89faa65447f2653a5afd419cba7a94227c73cdf8d7",
+      "analytics_ui_smoke.py": "ef703459d11e1e98ddef748660c5a00961293a0487b481ec057e91aac71ae4a6",
+      "browser_import_smoke.py": "55f3c998915649a230f84a8c2f105aafe82533b977fdc4e6120a1f9e9fd69b1b",
+      "channel_key_editor_ui_smoke.py": "af27bc9af04970a60ed57101fbf03c9ed7850467aaf7e5db331ebca4ebd9ee36",
+      "console_alignment_daily_smoke.py": "c88d49856bfc8d3d28ec14482de1c61dac81d97224b42e00f332a5ed06819aca",
+      "console_announcement_detail_check.py": "f2e41738b5e4fadc79dc0627c7e382c812cedb036cce258d96b377d453212bc3",
+      "console_followup_smoke.py": "d25034f6470d5961da692c232959a4986b16e9b6671e982ba02728dc45e46d79",
+      "console_history_smoke.py": "6ee93be8716a6d452c4e5a35216910db3f8ca4f8c243f57e7f455221ce2040a7",
+      "console_interval_balance_smoke.py": "7f8bd203d0d0e14c152507c7400268208633c11fb7dbce6670a6922cbe16892b",
+      "console_layout_smoke.py": "9f94b9cb964bd717ef406b757d1e41a15950e33cbafa934bdea37d9bb7568a9d",
+      "console_ui_polish_stage2_smoke.py": "1914acebccc22fd5f9e74fda715cb128907dd2e59ef7b6cff1e4eec4b5bac5ef",
+      "console_ui_review.py": "33a2f080d3784c8660fd355f6966007d23483ad47da48238d2c57b47bbce8b1c",
+      "console_ui_smoke.py": "5a0c75ad68956a6eab071905a6afb238f2f91037549b1d0e0bdd297e28627955",
+      "console_visual_regression.py": "35099c46c452d124348bb2300734719c0e0e1053b194b5a31cd4692efc13e5da",
+      "docs_screenshots.py": "96e11c52597863bdce56940d74a9b0c2859d56a8f0d9bc95a3d8cc65f2484dff",
+      "key_health_ui_smoke.py": "646241af5df56174c52a796fbc4d4558ce752dffc46ea52583e67da5fd5170cd",
+      "login_reliability_smoke.py": "88ff1f8515e36f6147ec09df7bfe7c163f04d45f6b0a56e43f2fe49fe5e90be3",
+      "model_routes_smoke.py": "015b8703f41bd20714062b6e6ce412c1e2a19961ad25db32d89ab04b7d88b568",
+      "oauth_usage_ui_smoke.py": "7a88351a19d3572cd7c46aa44d63fb1f6c1bb27f6d3666052da35995ec75f150",
+      "personal_baseline_api.py": "eab8cb89dced133132efc893b7fa08fffe6e5e239eddb8522c99e78fb94a847c",
+      "personal_baseline_data.py": "24621e90001d420fec94619925d4da6dc752b6fad9e488c3b21cc0079f90be03",
+      "personal_baseline_smoke.py": "1e59d51e053e197c7b26f945923a234e211d822066fd5ff6232a95b58a54226e",
+      "render_brand_icons.py": "2236c4c95023d63aa2f1bdcce205dcb50b33f9ae1525cb4fb840baff433abac3",
+      "request_cache_smoke.py": "fd5ef5cfd65b2c94e45c23113ce5c6393627ebf4d88680784ef9544ab23d8c33",
+      "seed_demo_data.py": "5afd2afcd0256426033c26ab2977f4e912ba176be34179f6dfe534902d9d5884",
+      "sites_ui_smoke.py": "f8aa9da4fe19556bd3a9b87a371eb2889eac6e4e0518493885003bdfe085089f",
+      "stats_multiplier_ui_smoke.py": "3bf7b2b96ad07028a3d8f7cd3889e5417944d0b91de2061f21dbf88de5185edf",
+      "table_layout_ui_smoke.py": "ccb00f379691359256df30e6a2ff00fc1062f48a343510e1f8342f7e1418271b",
+      "test_personal_baseline_api.py": "588f20bdb29c9427b8cc1ea997c565eeccb6c72041b9bf9846228f0fdfff7c44",
+      "test_personal_baseline_data.py": "71e86ae1eb987b7e3f613943df1c9dcee0047246bb666271c73aa9e2bc4360be",
+      "test_personal_baseline_smoke.py": "8f775aad5759570c0c8f97e75fe89aa3fa4e3f86815f2293c6ed643fcdd59866",
+      "test_verify_go_test_report.py": "82d1e0e48643bb866382d21f77b4884c66f5a1182e88ffe7e851653c20bc786a",
+      "ui_accessibility_smoke.py": "7a86c451ab354e29e3fe3e6051747d53e4d86135de8953c499175ccb1f598e41",
+      "ui_design_audit.py": "0666f71a9f8ce613c09ea2ca72a567b933156041d32a72898e34203f8d5d732f",
+      "ui_refinement_fixtures.py": "80777e1019777ed185c56b4c180b1eeb5a129e3fa46c7015e84e194ba1fce183",
+      "ui_refinement_smoke.py": "4bc4826f988731b75859ca70afe83ff1061f8d403c342600ba2e0c17cbdc1d6b",
+      "ui_review_followup_smoke.py": "6bcb58ac1e5b5c133c84d08b1d4e6ea031e99a2a666f5f7fb38542c3d444cf09",
+      "verify_go_test_report.py": "21c120435dfb22a170baf50a0aeb6411c5bbde0b00f2427b28df9df9bc683a50",
+      "verify_www.py": "dfba906734d5852ed455420e6e5d745c0c4581b775a11d7f1e3aba8731eab6ad"
+    },
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "cpu_count": 16,
+    "physical_memory_bytes": 42749259776,
+    "python": "3.14.2",
+    "node": "v22.23.4",
+    "go": "go version go1.26.10 windows/amd64",
+    "assets": {
+      "sha256": "20896528efd701ae5ea19340c3f1be001553ad7a49e976b726d5ea84d1eab1f2",
+      "file_count": 50
+    },
+    "fixture_as_of_ms": 1796616000000,
+    "network_simulated_latency_ms": 0,
+    "screenshot_timeout_ms": 15000,
+    "database": "none; deterministic in-memory synthetic APIs",
+    "browser_cache": "fresh context per sample",
+    "timing_definition": "navigation to observed usable list/empty DOM; includes harness scheduling; no database or 200ms network claim",
+    "browser": "148.0.7778.96"
+  },
+  "fixture_identities": {
+    "empty": "fa843bccab429bc8e13a52f2d001848ca6e740561aca3309f6df88fb66b19f3a",
+    "single": "8959a8cc8c78efbb584b91d9790e03ca4b1fd937efe36fa74192944a5daa3378",
+    "personal": "bc0d690a4dd51ad9e7b9a91263154a0ecbcda149636eb1addd9a461caac539c0",
+    "pagination": "9dc336fa5e931e0bbfda4873203276415186906eec7d6ebfc0e02d9c3aa8a4e5"
+  },
+  "timings": {
+    "empty/sites/1440": {
+      "samples_ms": [
+        221.69999998807907,
+        194.80000001192093,
+        260.90000000596046
+      ],
+      "sample_p95_ms": 260.90000000596046
+    },
+    "empty/sites/390": {
+      "samples_ms": [
+        238.30000001192093,
+        215.90000000596046,
+        214.09999999403954
+      ],
+      "sample_p95_ms": 238.30000001192093
+    },
+    "empty/accounts/1440": {
+      "samples_ms": [
+        294.09999999403954,
+        235,
+        220.7000000178814
+      ],
+      "sample_p95_ms": 294.09999999403954
+    },
+    "empty/accounts/390": {
+      "samples_ms": [
+        194.7999999821186,
+        203.10000002384186,
+        213.7000000178814
+      ],
+      "sample_p95_ms": 213.7000000178814
+    },
+    "empty/channels/1440": {
+      "samples_ms": [
+        288,
+        269.7000000178814,
+        222.2999999821186
+      ],
+      "sample_p95_ms": 288
+    },
+    "empty/channels/390": {
+      "samples_ms": [
+        211,
+        224.5,
+        213
+      ],
+      "sample_p95_ms": 224.5
+    },
+    "empty/routing/1440": {
+      "samples_ms": [
+        257.2000000178814,
+        263.19999998807907,
+        253.10000002384186
+      ],
+      "sample_p95_ms": 263.19999998807907
+    },
+    "empty/routing/390": {
+      "samples_ms": [
+        262,
+        300.2999999821186,
+        356.5
+      ],
+      "sample_p95_ms": 356.5
+    },
+    "empty/logs/1440": {
+      "samples_ms": [
+        355.80000001192093,
+        332.90000000596046,
+        373.89999997615814
+      ],
+      "sample_p95_ms": 373.89999997615814
+    },
+    "empty/logs/390": {
+      "samples_ms": [
+        309,
+        348.09999999403954,
+        280.59999999403954
+      ],
+      "sample_p95_ms": 348.09999999403954
+    },
+    "single/sites/1440": {
+      "samples_ms": [
+        348.69999998807907,
+        291.5,
+        291.69999998807907
+      ],
+      "sample_p95_ms": 348.69999998807907
+    },
+    "single/sites/390": {
+      "samples_ms": [
+        210.2999999821186,
+        203.30000001192093,
+        243.19999998807907
+      ],
+      "sample_p95_ms": 243.19999998807907
+    },
+    "single/accounts/1440": {
+      "samples_ms": [
+        300.09999999403954,
+        329.90000000596046,
+        330.2000000178814
+      ],
+      "sample_p95_ms": 330.2000000178814
+    },
+    "single/accounts/390": {
+      "samples_ms": [
+        300.90000000596046,
+        266.80000001192093,
+        260.09999999403954
+      ],
+      "sample_p95_ms": 300.90000000596046
+    },
+    "single/channels/1440": {
+      "samples_ms": [
+        274.2999999821186,
+        253.5,
+        273.80000001192093
+      ],
+      "sample_p95_ms": 274.2999999821186
+    },
+    "single/channels/390": {
+      "samples_ms": [
+        238.09999999403954,
+        232.90000000596046,
+        215.40000000596046
+      ],
+      "sample_p95_ms": 238.09999999403954
+    },
+    "single/routing/1440": {
+      "samples_ms": [
+        261.2000000178814,
+        298.2000000178814,
+        271.89999997615814
+      ],
+      "sample_p95_ms": 298.2000000178814
+    },
+    "single/routing/390": {
+      "samples_ms": [
+        279.69999998807907,
+        265.5,
+        255.2000000178814
+      ],
+      "sample_p95_ms": 279.69999998807907
+    },
+    "single/logs/1440": {
+      "samples_ms": [
+        382.09999999403954,
+        384.5,
+        398.90000000596046
+      ],
+      "sample_p95_ms": 398.90000000596046
+    },
+    "single/logs/390": {
+      "samples_ms": [
+        333.5,
+        290.69999998807907,
+        311.40000000596046
+      ],
+      "sample_p95_ms": 333.5
+    },
+    "personal/sites/1440": {
+      "samples_ms": [
+        314.10000002384186,
+        347.69999998807907,
+        344.59999999403954
+      ],
+      "sample_p95_ms": 347.69999998807907
+    },
+    "personal/sites/390": {
+      "samples_ms": [
+        250.40000000596046,
+        237.19999998807907,
+        242
+      ],
+      "sample_p95_ms": 250.40000000596046
+    },
+    "personal/accounts/1440": {
+      "samples_ms": [
+        387.90000000596046,
+        371.5,
+        499.89999997615814
+      ],
+      "sample_p95_ms": 499.89999997615814
+    },
+    "personal/accounts/390": {
+      "samples_ms": [
+        404.09999999403954,
+        377.40000000596046,
+        406.09999999403954
+      ],
+      "sample_p95_ms": 406.09999999403954
+    },
+    "personal/channels/1440": {
+      "samples_ms": [
+        361.59999999403954,
+        396.09999999403954,
+        385.7000000178814
+      ],
+      "sample_p95_ms": 396.09999999403954
+    },
+    "personal/channels/390": {
+      "samples_ms": [
+        323.30000001192093,
+        366.39999997615814,
+        337.59999999403954
+      ],
+      "sample_p95_ms": 366.39999997615814
+    },
+    "personal/routing/1440": {
+      "samples_ms": [
+        350.69999998807907,
+        358.59999999403954,
+        318.59999999403954
+      ],
+      "sample_p95_ms": 358.59999999403954
+    },
+    "personal/routing/390": {
+      "samples_ms": [
+        275.09999999403954,
+        294.90000000596046,
+        265.40000000596046
+      ],
+      "sample_p95_ms": 294.90000000596046
+    },
+    "personal/logs/1440": {
+      "samples_ms": [
+        421.90000000596046,
+        356.19999998807907,
+        378.5
+      ],
+      "sample_p95_ms": 421.90000000596046
+    },
+    "personal/logs/390": {
+      "samples_ms": [
+        304.2000000178814,
+        306.39999997615814,
+        315.2000000178814
+      ],
+      "sample_p95_ms": 315.2000000178814
+    },
+    "pagination/sites/1440": {
+      "samples_ms": [
+        326.7999999821186,
+        307.59999999403954,
+        322.59999999403954
+      ],
+      "sample_p95_ms": 326.7999999821186
+    },
+    "pagination/sites/390": {
+      "samples_ms": [
+        246.19999998807907,
+        254.30000001192093,
+        254.90000000596046
+      ],
+      "sample_p95_ms": 254.90000000596046
+    },
+    "pagination/accounts/1440": {
+      "samples_ms": [
+        362.10000002384186,
+        403.7000000178814,
+        377.5
+      ],
+      "sample_p95_ms": 403.7000000178814
+    },
+    "pagination/accounts/390": {
+      "samples_ms": [
+        323.7999999821186,
+        304.5,
+        302.09999999403954
+      ],
+      "sample_p95_ms": 323.7999999821186
+    },
+    "pagination/channels/1440": {
+      "samples_ms": [
+        320.90000000596046,
+        323.2000000178814,
+        318.90000000596046
+      ],
+      "sample_p95_ms": 323.2000000178814
+    },
+    "pagination/channels/390": {
+      "samples_ms": [
+        280.30000001192093,
+        258.10000002384186,
+        294
+      ],
+      "sample_p95_ms": 294
+    },
+    "pagination/routing/1440": {
+      "samples_ms": [
+        265.40000000596046,
+        272.7999999821186,
+        321.5
+      ],
+      "sample_p95_ms": 321.5
+    },
+    "pagination/routing/390": {
+      "samples_ms": [
+        351.5,
+        347,
+        368.5
+      ],
+      "sample_p95_ms": 368.5
+    },
+    "pagination/logs/1440": {
+      "samples_ms": [
+        473.5,
+        434.40000000596046,
+        428.90000000596046
+      ],
+      "sample_p95_ms": 473.5
+    },
+    "pagination/logs/390": {
+      "samples_ms": [
+        319.80000001192093,
+        342.5,
+        346
+      ],
+      "sample_p95_ms": 346
+    }
+  },
+  "usable_ms_range": [
+    194.7999999821186,
+    499.89999997615814
+  ],
+  "max_dom_nodes": 3318,
+  "interaction_checks": {
+    "baseline-empty-routing-1440-r1": [
+      "fixture-scoped-diagnostic"
+    ],
+    "baseline-single-logs-1440-r1": [
+      "request-detail-with-attempt"
+    ],
+    "baseline-personal-routing-1440-r1": [
+      "fixture-scoped-diagnostic"
+    ],
+    "baseline-personal-logs-1440-r1": [
+      "filtered-list-summary-search"
+    ],
+    "baseline-pagination-sites-1440-r1": [
+      "120-site-50/50/20-complete"
+    ]
+  },
+  "local_raw_evidence": ".superpowers/sdd/2026-12-08-personal-baseline-plan/accepted-baseline-v2-r2",
+  "raw_report_sha256": "b94a617c5a32b793ac978b6e91342d2eae9b211243ce8e6892e89442399cfabe"
+}
