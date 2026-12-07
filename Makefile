@@ -24,6 +24,8 @@ endif
 LOG_DIR = logs
 PROJECT_DIR = $(shell pwd)
 GOTAGS ?= sonic
+PYTHON ?= python
+CI_RESULTS ?= .tmp-ci
 RACE_PACKAGES ?= ./internal/...
 RACE_FAST_PACKAGES ?= ./internal/protocol/... ./internal/app ./internal/storage/sql
 RACE_P ?= $(shell sysctl -n hw.physicalcpu 2>/dev/null || nproc 2>/dev/null || echo 4)
@@ -41,7 +43,7 @@ LDFLAGS = -s -w \
 	-X '$(VERSION_PKG).BuildTime=$(BUILD_TIME)' \
 	-X $(VERSION_PKG).BuiltBy=$(BUILT_BY)
 
-.PHONY: help build docker-build console-install console-build console-check web-test verify-web race-fast race www-setup www-run www-release generate-plist inject-env-vars install-service uninstall-service start stop restart status logs clean
+.PHONY: backend-test ci-guard-test browser-smoke postgres-test mysql-test verify-fast verify-extended help build docker-build console-install console-build console-check web-test verify-web race-fast race www-setup www-run www-release generate-plist inject-env-vars install-service uninstall-service start stop restart status logs clean
 
 # 默认目标
 help:
@@ -55,6 +57,13 @@ help:
 	@echo "  console-check     - 检查并构建新管理控制台"
 	@echo "  web-test          - 运行 web 前端 node:test 测试"
 	@echo "  verify-web        - 执行 web 前端验证"
+	@echo "  backend-test      - 运行后端单测"
+	@echo "  ci-guard-test     - 验证数据库测试未执行/跳过时不能假通过"
+	@echo "  browser-smoke     - 运行隔离合成浏览器关键场景"
+	@echo "  postgres-test     - PostgreSQL 实测，跳过视为失败"
+	@echo "  mysql-test        - MySQL 实测，跳过视为失败"
+	@echo "  verify-fast       - 日常 Go/web/类型/单测/构建检查"
+	@echo "  verify-extended   - 深入 race/双数据库/浏览器检查"
 	@echo "  race-fast         - 运行高价值 race 测试子集"
 	@echo "  race              - 运行全量 race 测试（显式并行度）"
 	@echo "  www-setup         - 设置 www 介绍网站（复制共享资源）"
@@ -105,13 +114,39 @@ web-test: www-setup
 
 verify-web: web-test console-check
 
+# Daily development gates; every command must succeed. Full database/race
+# checks have separate entrypoints so missing infrastructure never looks green.
+backend-test:
+	@go test -tags "$(GOTAGS)" ./internal/... -count=1
+
+ci-guard-test:
+	@$(PYTHON) -B -m unittest discover -s scripts -p test_verify_go_test_report.py -v
+
+browser-smoke:
+	@$(PYTHON) -B scripts/login_reliability_smoke.py --root . --output "$(CI_RESULTS)/browser/login"
+	@$(PYTHON) -B scripts/console_history_smoke.py --root . --output "$(CI_RESULTS)/browser/history" --case history-slow-stats --case history-stats-error --case history-attempt-visibility --case history-models-mobile
+
+postgres-test:
+	@$(PYTHON) -c "from pathlib import Path; Path('$(CI_RESULTS)').mkdir(parents=True, exist_ok=True)"
+	@go test -json -tags "$(GOTAGS) postgres_integration" ./internal/storage -run "^TestPostgres$$" -count=1 > "$(CI_RESULTS)/postgres.jsonl"
+	@$(PYTHON) -B scripts/verify_go_test_report.py "$(CI_RESULTS)/postgres.jsonl" --package github.com/yzgolden86/PivotFlow/internal/storage --require-test TestPostgres
+
+mysql-test:
+	@$(PYTHON) -c "from pathlib import Path; Path('$(CI_RESULTS)').mkdir(parents=True, exist_ok=True)"
+	@go test -json -tags "$(GOTAGS) mysql_integration" ./internal/storage -run "^TestMySQL$$" -count=1 > "$(CI_RESULTS)/mysql.jsonl"
+	@$(PYTHON) -B scripts/verify_go_test_report.py "$(CI_RESULTS)/mysql.jsonl" --package github.com/yzgolden86/PivotFlow/internal/storage --require-test TestMySQL
+
+verify-fast: backend-test ci-guard-test verify-web
+
+verify-extended: verify-fast race-fast postgres-test mysql-test browser-smoke
+
 race-fast:
 	@echo "运行 race-fast: -p $(RACE_P) -parallel $(RACE_PARALLEL) $(RACE_FAST_PACKAGES)"
-	@go test -tags "$(GOTAGS)" -race -p "$(RACE_P)" -parallel "$(RACE_PARALLEL)" $(RACE_FAST_PACKAGES)
+	@go test -tags "$(GOTAGS)" -race -count=1 -p "$(RACE_P)" -parallel "$(RACE_PARALLEL)" $(RACE_FAST_PACKAGES)
 
 race:
 	@echo "运行全量 race: -p $(RACE_P) -parallel $(RACE_PARALLEL) $(RACE_PACKAGES)"
-	@go test -tags "$(GOTAGS)" -race -p "$(RACE_P)" -parallel "$(RACE_PARALLEL)" $(RACE_PACKAGES)
+	@go test -tags "$(GOTAGS)" -race -count=1 -p "$(RACE_P)" -parallel "$(RACE_PARALLEL)" $(RACE_PACKAGES)
 
 # 设置 www 介绍网站（复制共享资源，使其完全独立）
 www-setup:

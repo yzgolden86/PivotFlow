@@ -1,0 +1,695 @@
+[
+  {
+    "repository": "caidaoli/ccLoad",
+    "retrieved_at": "2026-12-07T05:52:33.266339+00:00",
+    "description": "Self-hosted AI API gateway for Claude Code, Codex and Gemini: pool API keys and subscription accounts behind one endpoint with failover, protocol conversion and cost tracking.",
+    "default_branch": "master",
+    "archived": false,
+    "pushed_at": "2026-12-07T03:41:41Z",
+    "license": "MIT",
+    "commits": [
+      {
+        "sha": "b2744b0eda9f7434027cccfb24e95cbc15a3a21b",
+        "date": "2026-12-07T03:38:13Z",
+        "subject": "fix(reasoning): recover borderline Gemini xhigh decisions",
+        "url": "https://github.com/caidaoli/ccLoad/commit/b2744b0eda9f7434027cccfb24e95cbc15a3a21b"
+      },
+      {
+        "sha": "2da9e27c682f4a5af4d4c7584237e7e0d7140523",
+        "date": "2026-12-05T02:23:43Z",
+        "subject": "fix(cooldown): match plain-text upstream errors",
+        "url": "https://github.com/caidaoli/ccLoad/commit/2da9e27c682f4a5af4d4c7584237e7e0d7140523"
+      },
+      {
+        "sha": "b79a0ae179b73e01dd655458985f051fa0de4700",
+        "date": "2026-12-04T02:25:49Z",
+        "subject": "chore(homebrew): update ccload to v5.1.0",
+        "url": "https://github.com/caidaoli/ccLoad/commit/b79a0ae179b73e01dd655458985f051fa0de4700"
+      },
+      {
+        "sha": "073b9fcc2f2d108edc4f883ed65407f6d498ed38",
+        "date": "2026-12-04T02:21:19Z",
+        "subject": "ci(release): dispatch Test when path filters skip the release commit",
+        "url": "https://github.com/caidaoli/ccLoad/commit/073b9fcc2f2d108edc4f883ed65407f6d498ed38"
+      },
+      {
+        "sha": "16a48fdfdeb503d75f3a9d76524dc4e67fb35cf5",
+        "date": "2026-12-04T02:15:37Z",
+        "subject": "feat(release): require an explicit version for stable major bumps",
+        "url": "https://github.com/caidaoli/ccLoad/commit/16a48fdfdeb503d75f3a9d76524dc4e67fb35cf5"
+      }
+    ],
+    "releases": [
+      {
+        "tag_name": "v5.1.1-beta.2",
+        "published_at": "2026-12-07T03:42:41Z",
+        "prerelease": true,
+        "html_url": "https://github.com/caidaoli/ccLoad/releases/tag/v5.1.1-beta.2",
+        "name": "Release v5.1.1-beta.2"
+      },
+      {
+        "tag_name": "v5.1.1-beta.1",
+        "published_at": "2026-12-05T02:28:11Z",
+        "prerelease": true,
+        "html_url": "https://github.com/caidaoli/ccLoad/releases/tag/v5.1.1-beta.1",
+        "name": "Release v5.1.1-beta.1"
+      },
+      {
+        "tag_name": "v5.1.0",
+        "published_at": "2026-12-04T02:25:39Z",
+        "prerelease": false,
+        "html_url": "https://github.com/caidaoli/ccLoad/releases/tag/v5.1.0",
+        "name": "Release v5.1.0"
+      },
+      {
+        "tag_name": "v5.0.17-beta.1",
+        "published_at": "2026-12-03T01:37:56Z",
+        "prerelease": true,
+        "html_url": "https://github.com/caidaoli/ccLoad/releases/tag/v5.0.17-beta.1",
+        "name": "Release v5.0.17-beta.1"
+      },
+      {
+        "tag_name": "v5.0.16-beta.1",
+        "published_at": "2026-12-03T01:17:26Z",
+        "prerelease": true,
+        "html_url": "https://github.com/caidaoli/ccLoad/releases/tag/v5.0.16-beta.1",
+        "name": "Release v5.0.16-beta.1"
+      },
+      {
+        "tag_name": "v5.0.15-beta.2",
+        "published_at": "2026-12-02T12:03:23Z",
+        "prerelease": true,
+        "html_url": "https://github.com/caidaoli/ccLoad/releases/tag/v5.0.15-beta.2",
+        "name": "Release v5.0.15-beta.2"
+      },
+      {
+        "tag_name": "v5.0.15-beta.1",
+        "published_at": "2026-12-01T01:45:43Z",
+        "prerelease": true,
+        "html_url": "https://github.com/caidaoli/ccLoad/releases/tag/v5.0.15-beta.1",
+        "name": "Release v5.0.15-beta.1"
+      },
+      {
+        "tag_name": "v5.0.14-beta.1",
+        "published_at": "2026-11-30T09:20:33Z",
+        "prerelease": true,
+        "html_url": "https://github.com/caidaoli/ccLoad/releases/tag/v5.0.14-beta.1",
+        "name": "Release v5.0.14-beta.1"
+      }
+    ]
+  },
+  {
+    "repository": "bestruirui/octopus",
+    "retrieved_at": "2026-12-07T05:52:33.267596+00:00",
+    "description": "One Hub All LLMs For You | 为个人打造的 LLM API 聚合网关",
+    "default_branch": "master",
+    "archived": false,
+    "pushed_at": "2026-11-23T06:11:55Z",
+    "license": "AGPL-3.0",
+    "commits": [
+      {
+        "sha": "cf8d651ac432fc6fc4de446caf614ee99e355c3c",
+        "date": "2026-11-23T06:11:22Z",
+        "subject": "docs: :memo: 赞助商信息",
+        "url": "https://github.com/bestruirui/octopus/commit/cf8d651ac432fc6fc4de446caf614ee99e355c3c"
+      },
+      {
+        "sha": "8aa58b0340ba2de58ce74fbfacd32597c44842a2",
+        "date": "2026-10-23T00:49:11Z",
+        "subject": "feat: :rotating_light: CVE-2026-111943",
+        "url": "https://github.com/bestruirui/octopus/commit/8aa58b0340ba2de58ce74fbfacd32597c44842a2"
+      },
+      {
+        "sha": "3d1ff135ec56f13417ffdb8b344bde56a1531202",
+        "date": "2026-10-14T03:19:20Z",
+        "subject": "chore: :rocket: v0.13.12",
+        "url": "https://github.com/bestruirui/octopus/commit/3d1ff135ec56f13417ffdb8b344bde56a1531202"
+      },
+      {
+        "sha": "9a66419ce7cc039d810a6870947a4efaa31748fc",
+        "date": "2026-10-14T03:18:15Z",
+        "subject": "build: :arrow_up:",
+        "url": "https://github.com/bestruirui/octopus/commit/9a66419ce7cc039d810a6870947a4efaa31748fc"
+      },
+      {
+        "sha": "baa5d65365ac2b2970fe405b0761fe5793de6915",
+        "date": "2026-10-14T03:18:04Z",
+        "subject": "fix: :bug: 请求头UA透传",
+        "url": "https://github.com/bestruirui/octopus/commit/baa5d65365ac2b2970fe405b0761fe5793de6915"
+      }
+    ],
+    "releases": [
+      {
+        "tag_name": "v0.13.13",
+        "published_at": "2026-10-23T01:03:51Z",
+        "prerelease": false,
+        "html_url": "https://github.com/bestruirui/octopus/releases/tag/v0.13.13",
+        "name": "v0.13.13"
+      },
+      {
+        "tag_name": "v0.13.12",
+        "published_at": "2026-10-14T03:33:12Z",
+        "prerelease": false,
+        "html_url": "https://github.com/bestruirui/octopus/releases/tag/v0.13.12",
+        "name": "v0.13.12"
+      },
+      {
+        "tag_name": "v0.13.11",
+        "published_at": "2026-10-13T07:25:47Z",
+        "prerelease": false,
+        "html_url": "https://github.com/bestruirui/octopus/releases/tag/v0.13.11",
+        "name": "v0.13.11"
+      },
+      {
+        "tag_name": "v0.13.10",
+        "published_at": "2026-10-07T08:50:33Z",
+        "prerelease": false,
+        "html_url": "https://github.com/bestruirui/octopus/releases/tag/v0.13.10",
+        "name": "v0.13.10"
+      },
+      {
+        "tag_name": "v0.13.9",
+        "published_at": "2026-09-30T03:12:09Z",
+        "prerelease": false,
+        "html_url": "https://github.com/bestruirui/octopus/releases/tag/v0.13.9",
+        "name": "v0.13.9"
+      },
+      {
+        "tag_name": "v0.13.8",
+        "published_at": "2026-09-23T12:58:19Z",
+        "prerelease": false,
+        "html_url": "https://github.com/bestruirui/octopus/releases/tag/v0.13.8",
+        "name": "v0.13.8"
+      },
+      {
+        "tag_name": "v0.13.7",
+        "published_at": "2026-09-23T08:17:50Z",
+        "prerelease": false,
+        "html_url": "https://github.com/bestruirui/octopus/releases/tag/v0.13.7",
+        "name": "v0.13.7"
+      },
+      {
+        "tag_name": "v0.13.6",
+        "published_at": "2026-09-20T01:22:15Z",
+        "prerelease": false,
+        "html_url": "https://github.com/bestruirui/octopus/releases/tag/v0.13.6",
+        "name": "v0.13.6"
+      }
+    ]
+  },
+  {
+    "repository": "qixing-jk/all-api-hub",
+    "retrieved_at": "2026-12-07T05:52:33.268442+00:00",
+    "description": "All-in-one New-API/Sub2API account hub: balance/usage dashboard, auto check-in, one-click keys, price comparison, health checks, plus advanced channel management | 一站式 New-API/Sub2API 等中转站账号管理：余额/用量看板、自动签到、密钥一键使用、价格对比、可用性测试，另提供高级渠道管理",
+    "default_branch": "main",
+    "archived": false,
+    "pushed_at": "2026-12-06T18:34:46Z",
+    "license": "AGPL-3.0",
+    "commits": [
+      {
+        "sha": "c1da666d74f18cb0441722ef9eea62c7f66dec9d",
+        "date": "2026-12-06T18:31:22Z",
+        "subject": "feat(account-dialog): present protocol migration summary (#2030)",
+        "url": "https://github.com/qixing-jk/all-api-hub/commit/c1da666d74f18cb0441722ef9eea62c7f66dec9d"
+      },
+      {
+        "sha": "331d4921526beef9edadce45ad31cbfaa8c5bcaa",
+        "date": "2026-12-05T06:01:59Z",
+        "subject": "feat(logging): export filtered recent logs (#2029)",
+        "url": "https://github.com/qixing-jk/all-api-hub/commit/331d4921526beef9edadce45ad31cbfaa8c5bcaa"
+      },
+      {
+        "sha": "931afcd5717affbd78d2c263a44bf1019ba8579f",
+        "date": "2026-12-04T21:54:54Z",
+        "subject": "feat(ccswitch): select and explain supported API formats (#2028)",
+        "url": "https://github.com/qixing-jk/all-api-hub/commit/931afcd5717affbd78d2c263a44bf1019ba8579f"
+      },
+      {
+        "sha": "77cd840a37c685b9dda0bf039eb5b559b940fe79",
+        "date": "2026-12-04T21:22:57Z",
+        "subject": "fix(announcements): correct account management links",
+        "url": "https://github.com/qixing-jk/all-api-hub/commit/77cd840a37c685b9dda0bf039eb5b559b940fe79"
+      },
+      {
+        "sha": "34b72aadcb6788497da136ca73959d1065554b71",
+        "date": "2026-12-04T20:22:34Z",
+        "subject": "fix(cdp): isolate worktree profiles and hide Windows WXT (#2027)",
+        "url": "https://github.com/qixing-jk/all-api-hub/commit/34b72aadcb6788497da136ca73959d1065554b71"
+      }
+    ],
+    "releases": [
+      {
+        "tag_name": "nightly",
+        "published_at": "2026-03-15T17:22:48Z",
+        "prerelease": true,
+        "html_url": "https://github.com/qixing-jk/all-api-hub/releases/tag/nightly",
+        "name": "Nightly"
+      },
+      {
+        "tag_name": "v4.13.0",
+        "published_at": "2026-12-03T21:07:38Z",
+        "prerelease": false,
+        "html_url": "https://github.com/qixing-jk/all-api-hub/releases/tag/v4.13.0",
+        "name": "v4.13.0"
+      },
+      {
+        "tag_name": "v4.12.0",
+        "published_at": "2026-11-28T21:09:53Z",
+        "prerelease": false,
+        "html_url": "https://github.com/qixing-jk/all-api-hub/releases/tag/v4.12.0",
+        "name": "v4.12.0"
+      },
+      {
+        "tag_name": "v4.11.0",
+        "published_at": "2026-11-20T16:58:15Z",
+        "prerelease": false,
+        "html_url": "https://github.com/qixing-jk/all-api-hub/releases/tag/v4.11.0",
+        "name": "v4.11.0"
+      },
+      {
+        "tag_name": "v4.10.1",
+        "published_at": "2026-11-12T05:36:32Z",
+        "prerelease": false,
+        "html_url": "https://github.com/qixing-jk/all-api-hub/releases/tag/v4.10.1",
+        "name": "v4.10.1"
+      },
+      {
+        "tag_name": "v4.10.0",
+        "published_at": "2026-11-11T17:10:14Z",
+        "prerelease": false,
+        "html_url": "https://github.com/qixing-jk/all-api-hub/releases/tag/v4.10.0",
+        "name": "v4.10.0"
+      },
+      {
+        "tag_name": "v4.9.0",
+        "published_at": "2026-11-05T13:39:19Z",
+        "prerelease": false,
+        "html_url": "https://github.com/qixing-jk/all-api-hub/releases/tag/v4.9.0",
+        "name": "v4.9.0"
+      },
+      {
+        "tag_name": "v4.8.0",
+        "published_at": "2026-11-01T20:40:02Z",
+        "prerelease": false,
+        "html_url": "https://github.com/qixing-jk/all-api-hub/releases/tag/v4.8.0",
+        "name": "v4.8.0"
+      }
+    ]
+  },
+  {
+    "repository": "cita-777/metapi",
+    "retrieved_at": "2026-12-07T05:52:36.750441+00:00",
+    "description": "把你在各处注册的 New API / One API / OneHub / DoneHub / Veloera / AnyRouter / Sub2API 等站点， 汇聚成 一个 API Key、一个入口，自动发现模型、智能路由、成本最优",
+    "default_branch": "main",
+    "archived": false,
+    "pushed_at": "2026-12-06T19:03:46Z",
+    "license": "MIT",
+    "commits": [
+      {
+        "sha": "32701babd6421af1e4b9c422224b58227fa68b81",
+        "date": "2026-12-05T08:39:09Z",
+        "subject": "Merge pull request #683 from cita-777/feature/plush-pi-motion",
+        "url": "https://github.com/cita-777/metapi/commit/32701babd6421af1e4b9c422224b58227fa68b81"
+      },
+      {
+        "sha": "4434e8e8e69745e4c885b8c5a1e0b9bae8eea96e",
+        "date": "2026-12-05T08:11:00Z",
+        "subject": "feature: 增强毛绒 π 动画并保持细节清晰",
+        "url": "https://github.com/cita-777/metapi/commit/4434e8e8e69745e4c885b8c5a1e0b9bae8eea96e"
+      },
+      {
+        "sha": "3c98bd56b15e1e890eec27f698359f64b6ffad12",
+        "date": "2026-12-05T07:38:57Z",
+        "subject": "Merge pull request #682 from cita-777/fix/deepwiki-badge",
+        "url": "https://github.com/cita-777/metapi/commit/3c98bd56b15e1e890eec27f698359f64b6ffad12"
+      },
+      {
+        "sha": "0999f438934bf8e461f2ebc5c100334a30956038",
+        "date": "2026-12-05T07:36:56Z",
+        "subject": "fix: 修复 README 徽章并调整部署与赞助展示",
+        "url": "https://github.com/cita-777/metapi/commit/0999f438934bf8e461f2ebc5c100334a30956038"
+      },
+      {
+        "sha": "ae0dadd1616e88911ae977dbcdc95b7ed6d87e71",
+        "date": "2026-12-05T07:18:24Z",
+        "subject": "Merge pull request #681 from cita-777/fix/docs-english-live-20261205",
+        "url": "https://github.com/cita-777/metapi/commit/ae0dadd1616e88911ae977dbcdc95b7ed6d87e71"
+      }
+    ],
+    "releases": [
+      {
+        "tag_name": "v1.4.0",
+        "published_at": "2026-12-04T03:20:32Z",
+        "prerelease": false,
+        "html_url": "https://github.com/cita-777/metapi/releases/tag/v1.4.0",
+        "name": "v1.4.0"
+      },
+      {
+        "tag_name": "v1.3.1",
+        "published_at": "2026-11-10T03:41:50Z",
+        "prerelease": false,
+        "html_url": "https://github.com/cita-777/metapi/releases/tag/v1.3.1",
+        "name": "v1.3.1"
+      },
+      {
+        "tag_name": "v1.3.0",
+        "published_at": "2026-04-06T07:55:55Z",
+        "prerelease": false,
+        "html_url": "https://github.com/cita-777/metapi/releases/tag/v1.3.0",
+        "name": "v1.3.0"
+      },
+      {
+        "tag_name": "v1.2.3",
+        "published_at": "2026-03-20T11:22:41Z",
+        "prerelease": false,
+        "html_url": "https://github.com/cita-777/metapi/releases/tag/v1.2.3",
+        "name": "v1.2.3"
+      },
+      {
+        "tag_name": "v1.2.2",
+        "published_at": "2026-03-10T10:33:11Z",
+        "prerelease": false,
+        "html_url": "https://github.com/cita-777/metapi/releases/tag/v1.2.2",
+        "name": "v1.2.2"
+      },
+      {
+        "tag_name": "v1.2.1",
+        "published_at": "2026-03-07T03:41:45Z",
+        "prerelease": false,
+        "html_url": "https://github.com/cita-777/metapi/releases/tag/v1.2.1",
+        "name": "v1.2.1"
+      },
+      {
+        "tag_name": "v1.2",
+        "published_at": "2026-03-03T05:47:08Z",
+        "prerelease": false,
+        "html_url": "https://github.com/cita-777/metapi/releases/tag/v1.2",
+        "name": "v1.2"
+      },
+      {
+        "tag_name": "v1.1",
+        "published_at": "2026-03-01T10:18:41Z",
+        "prerelease": false,
+        "html_url": "https://github.com/cita-777/metapi/releases/tag/v1.1",
+        "name": "v1.1"
+      }
+    ]
+  },
+  {
+    "repository": "QuantumNous/new-api",
+    "retrieved_at": "2026-12-07T05:52:36.951238+00:00",
+    "description": "Open-source AI gateway. Self-hosted LLM gateway with OpenAI-, Claude- and Gemini-compatible APIs, model routing, access control, usage tracking and cost accounting.",
+    "default_branch": "main",
+    "archived": false,
+    "pushed_at": "2026-12-06T08:18:37Z",
+    "license": "AGPL-3.0",
+    "commits": [
+      {
+        "sha": "6e40d9a639ff048ac4e0ac6634b724a8c16215cb",
+        "date": "2026-12-05T07:26:40Z",
+        "subject": "fix(web): 自定义页脚 HTML 改走 HtmlContent 消毒渲染 (#8558)",
+        "url": "https://github.com/QuantumNous/new-api/commit/6e40d9a639ff048ac4e0ac6634b724a8c16215cb"
+      },
+      {
+        "sha": "080997bf237508908ceac2f95b4721daa5c06b4e",
+        "date": "2026-12-03T10:34:34Z",
+        "subject": "fix(relay): Claude 流开始输出后不再换渠道重试，上游 error 转给客户端 (#8550)",
+        "url": "https://github.com/QuantumNous/new-api/commit/080997bf237508908ceac2f95b4721daa5c06b4e"
+      },
+      {
+        "sha": "5911c8cca84a5efc3b39d63499aaf0116cd061df",
+        "date": "2026-12-02T11:06:23Z",
+        "subject": "fix(middleware): abort canceled Redis rate-limit checks with 499 (#8512)",
+        "url": "https://github.com/QuantumNous/new-api/commit/5911c8cca84a5efc3b39d63499aaf0116cd061df"
+      },
+      {
+        "sha": "5f56c685d471ae49a6917b8930688aec27b5f3c3",
+        "date": "2026-12-02T11:03:33Z",
+        "subject": "fix(gemini): emit stream finish_reason only in dedicated terminal chunk (#8522)",
+        "url": "https://github.com/QuantumNous/new-api/commit/5f56c685d471ae49a6917b8930688aec27b5f3c3"
+      },
+      {
+        "sha": "16369071a17e9a34615d5fb6068a215ef25bd6c6",
+        "date": "2026-12-02T07:42:41Z",
+        "subject": "fix(relay): normalize /pg/ playground path for route matching (#8534)",
+        "url": "https://github.com/QuantumNous/new-api/commit/16369071a17e9a34615d5fb6068a215ef25bd6c6"
+      }
+    ],
+    "releases": [
+      {
+        "tag_name": "v1.0.0-rc.52",
+        "published_at": "2026-11-27T17:33:11Z",
+        "prerelease": false,
+        "html_url": "https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.52",
+        "name": "v1.0.0-rc.52"
+      },
+      {
+        "tag_name": "v1.0.0-rc.51",
+        "published_at": "2026-11-13T09:30:24Z",
+        "prerelease": false,
+        "html_url": "https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.51",
+        "name": "v1.0.0-rc.51"
+      },
+      {
+        "tag_name": "v1.0.0-rc.50",
+        "published_at": "2026-11-12T14:15:24Z",
+        "prerelease": false,
+        "html_url": "https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.50",
+        "name": "v1.0.0-rc.50"
+      },
+      {
+        "tag_name": "v1.0.0-rc.49",
+        "published_at": "2026-11-08T05:06:38Z",
+        "prerelease": false,
+        "html_url": "https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.49",
+        "name": "v1.0.0-rc.49"
+      },
+      {
+        "tag_name": "v1.0.0-rc.48",
+        "published_at": "2026-11-04T15:40:15Z",
+        "prerelease": false,
+        "html_url": "https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.48",
+        "name": "v1.0.0-rc.48"
+      },
+      {
+        "tag_name": "v1.0.0-rc.47",
+        "published_at": "2026-10-25T09:04:29Z",
+        "prerelease": false,
+        "html_url": "https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.47",
+        "name": "v1.0.0-rc.47"
+      },
+      {
+        "tag_name": "v1.0.0-rc.46",
+        "published_at": "2026-10-21T16:25:54Z",
+        "prerelease": false,
+        "html_url": "https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.46",
+        "name": "v1.0.0-rc.46"
+      },
+      {
+        "tag_name": "v1.0.0-rc.45",
+        "published_at": "2026-10-17T15:42:41Z",
+        "prerelease": false,
+        "html_url": "https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.45",
+        "name": "v1.0.0-rc.45"
+      }
+    ]
+  },
+  {
+    "repository": "BerriAI/litellm",
+    "retrieved_at": "2026-12-07T05:52:37.277457+00:00",
+    "description": "The fastest, litest AI Gateway. Rust core with Python SDK. Call 100+ LLM APIs in OpenAI (or native) format with cost tracking, guardrails, load balancing, and logging [Bedrock, Azure, OpenAI, Anthropic, OpenAI, VertexAI, vLLM, Nvidia NIM]",
+    "default_branch": "main",
+    "archived": false,
+    "pushed_at": "2026-12-07T05:42:41Z",
+    "license": "NOASSERTION",
+    "commits": [
+      {
+        "sha": "1b47d9144bc67f860599ef06f625506da8039ed3",
+        "date": "2026-12-06T20:14:55Z",
+        "subject": "fix(cost): keep registered flat rates when scheduled tiers apply (#56688)",
+        "url": "https://github.com/BerriAI/litellm/commit/1b47d9144bc67f860599ef06f625506da8039ed3"
+      },
+      {
+        "sha": "a5be9bf24c6311b980d77f6f9e2d21db74e661be",
+        "date": "2026-12-06T18:24:15Z",
+        "subject": "feat(gateway): serve /v1/messages deployments that set model_info.mode to chat or completion (#55457)",
+        "url": "https://github.com/BerriAI/litellm/commit/a5be9bf24c6311b980d77f6f9e2d21db74e661be"
+      },
+      {
+        "sha": "061cdc75fa9dfcb52b0aa0cc304297193543886e",
+        "date": "2026-12-06T12:31:27Z",
+        "subject": "fix(cohere): send strict_tools instead of per-tool strict and drop tool call index on v2 chat (#55254)",
+        "url": "https://github.com/BerriAI/litellm/commit/061cdc75fa9dfcb52b0aa0cc304297193543886e"
+      },
+      {
+        "sha": "096fa06a2d1be15bb1be0e80e648b7c093a00dd9",
+        "date": "2026-12-06T12:13:31Z",
+        "subject": "fix(bedrock): count bedrock/mantle models on Mantle in one request (#56414)",
+        "url": "https://github.com/BerriAI/litellm/commit/096fa06a2d1be15bb1be0e80e648b7c093a00dd9"
+      },
+      {
+        "sha": "9ab2a1fce374eb20faf7ed5532df27e671e244d9",
+        "date": "2026-12-06T12:06:32Z",
+        "subject": "fix(bedrock): stream text, finish reason and usage for Bedrock Mistral chat models on bedrock/invoke (#56670)",
+        "url": "https://github.com/BerriAI/litellm/commit/9ab2a1fce374eb20faf7ed5532df27e671e244d9"
+      }
+    ],
+    "releases": [
+      {
+        "tag_name": "v1.114.0-dev.2",
+        "published_at": "2026-12-05T20:32:59Z",
+        "prerelease": true,
+        "html_url": "https://github.com/BerriAI/litellm/releases/tag/v1.114.0-dev.2",
+        "name": "v1.114.0-dev.2"
+      },
+      {
+        "tag_name": "v1.108.26",
+        "published_at": "2026-12-05T21:03:29Z",
+        "prerelease": false,
+        "html_url": "https://github.com/BerriAI/litellm/releases/tag/v1.108.26",
+        "name": "1.108.26 (LTS)"
+      },
+      {
+        "tag_name": "v1.114.0-dev.1",
+        "published_at": "2026-12-04T02:27:47Z",
+        "prerelease": true,
+        "html_url": "https://github.com/BerriAI/litellm/releases/tag/v1.114.0-dev.1",
+        "name": "v1.114.0-dev.1"
+      },
+      {
+        "tag_name": "v1.113.0-rc.2",
+        "published_at": "2026-12-05T00:44:00Z",
+        "prerelease": true,
+        "html_url": "https://github.com/BerriAI/litellm/releases/tag/v1.113.0-rc.2",
+        "name": "v1.113.0-rc.2"
+      },
+      {
+        "tag_name": "v1.112.2",
+        "published_at": "2026-12-04T22:43:20Z",
+        "prerelease": false,
+        "html_url": "https://github.com/BerriAI/litellm/releases/tag/v1.112.2",
+        "name": "v1.112.2"
+      },
+      {
+        "tag_name": "v1.108.25",
+        "published_at": "2026-12-04T22:08:19Z",
+        "prerelease": false,
+        "html_url": "https://github.com/BerriAI/litellm/releases/tag/v1.108.25",
+        "name": "1.108.25 (LTS)"
+      },
+      {
+        "tag_name": "v1.108.24",
+        "published_at": "2026-12-03T20:29:57Z",
+        "prerelease": false,
+        "html_url": "https://github.com/BerriAI/litellm/releases/tag/v1.108.24",
+        "name": "1.108.24 (LTS)"
+      },
+      {
+        "tag_name": "v1.113.0-rc.1",
+        "published_at": "2026-12-02T08:29:46Z",
+        "prerelease": true,
+        "html_url": "https://github.com/BerriAI/litellm/releases/tag/v1.113.0-rc.1",
+        "name": "v1.113.0-rc.1"
+      }
+    ]
+  },
+  {
+    "repository": "maximhq/bifrost",
+    "retrieved_at": "2026-12-07T05:52:39.459042+00:00",
+    "description": "Open-source, high-performance AI gateway that works as your LLM gateway, MCP gateway and agent gateway. One OpenAI-compatible API for 10,000+ models, with failover, load balancing, semantic caching, virtual keys, budgets and MCP Code Mode. Works with any SDK or agent and adds under 200µs of overhead at 5k RPS.",
+    "default_branch": "dev",
+    "archived": false,
+    "pushed_at": "2026-12-07T05:49:45Z",
+    "license": "Apache-2.0",
+    "commits": [
+      {
+        "sha": "4f33e8977ecbc7a5a5fdd3a6ac714edf2edbd7fc",
+        "date": "2026-12-07T02:25:43Z",
+        "subject": "fix(examples): refuse unknown OAuth clients with a non-loopback redirect (#10899)",
+        "url": "https://github.com/maximhq/bifrost/commit/4f33e8977ecbc7a5a5fdd3a6ac714edf2edbd7fc"
+      },
+      {
+        "sha": "c60336374bdaa195165c0bfbb5ea9c30e16d46fa",
+        "date": "2026-12-07T02:21:39Z",
+        "subject": "fix(livestore): parse numeric limit holder IDs at the platform int width (#10898)",
+        "url": "https://github.com/maximhq/bifrost/commit/c60336374bdaa195165c0bfbb5ea9c30e16d46fa"
+      },
+      {
+        "sha": "e137137833464e7330911682a49a018c674ce0b0",
+        "date": "2026-12-07T02:17:39Z",
+        "subject": "fix(tests): pass file paths to test shell scripts as arguments (#10897)",
+        "url": "https://github.com/maximhq/bifrost/commit/e137137833464e7330911682a49a018c674ce0b0"
+      },
+      {
+        "sha": "4d416621a5b117165e0dfec717836605e6bf1f37",
+        "date": "2026-12-07T02:13:39Z",
+        "subject": "fix(tests): escape script-special characters in MCP harness literals (#10896)",
+        "url": "https://github.com/maximhq/bifrost/commit/4d416621a5b117165e0dfec717836605e6bf1f37"
+      },
+      {
+        "sha": "5ec5db292b5c9af17417ad96d67f3f5a0259953e",
+        "date": "2026-12-07T01:56:32Z",
+        "subject": "fixes failing tests",
+        "url": "https://github.com/maximhq/bifrost/commit/5ec5db292b5c9af17417ad96d67f3f5a0259953e"
+      }
+    ],
+    "releases": [
+      {
+        "tag_name": "transports/v2.8.0",
+        "published_at": "2026-12-02T22:18:55Z",
+        "prerelease": false,
+        "html_url": "https://github.com/maximhq/bifrost/releases/tag/transports/v2.8.0",
+        "name": "Bifrost HTTP v2.8.0"
+      },
+      {
+        "tag_name": "plugins/telemetry/v1.9.10",
+        "published_at": "2026-12-02T22:01:34Z",
+        "prerelease": false,
+        "html_url": "https://github.com/maximhq/bifrost/releases/tag/plugins/telemetry/v1.9.10",
+        "name": "Plugin telemetry v1.9.10"
+      },
+      {
+        "tag_name": "plugins/semanticcache/v1.7.10",
+        "published_at": "2026-12-02T22:01:25Z",
+        "prerelease": false,
+        "html_url": "https://github.com/maximhq/bifrost/releases/tag/plugins/semanticcache/v1.7.10",
+        "name": "Plugin semanticcache v1.7.10"
+      },
+      {
+        "tag_name": "plugins/routing/v1.4.2",
+        "published_at": "2026-12-02T22:00:22Z",
+        "prerelease": false,
+        "html_url": "https://github.com/maximhq/bifrost/releases/tag/plugins/routing/v1.4.2",
+        "name": "Plugin routing v1.4.2"
+      },
+      {
+        "tag_name": "plugins/prompts/v1.1.20",
+        "published_at": "2026-12-02T21:59:23Z",
+        "prerelease": false,
+        "html_url": "https://github.com/maximhq/bifrost/releases/tag/plugins/prompts/v1.1.20",
+        "name": "Plugin prompts v1.1.20"
+      },
+      {
+        "tag_name": "plugins/otel/v1.6.10",
+        "published_at": "2026-12-02T21:59:15Z",
+        "prerelease": false,
+        "html_url": "https://github.com/maximhq/bifrost/releases/tag/plugins/otel/v1.6.10",
+        "name": "Plugin otel v1.6.10"
+      },
+      {
+        "tag_name": "plugins/modelcatalogresolver/v1.1.20",
+        "published_at": "2026-12-02T21:59:06Z",
+        "prerelease": false,
+        "html_url": "https://github.com/maximhq/bifrost/releases/tag/plugins/modelcatalogresolver/v1.1.20",
+        "name": "Plugin modelcatalogresolver v1.1.20"
+      },
+      {
+        "tag_name": "plugins/mocker/v1.6.20",
+        "published_at": "2026-12-02T21:58:58Z",
+        "prerelease": false,
+        "html_url": "https://github.com/maximhq/bifrost/releases/tag/plugins/mocker/v1.6.20",
+        "name": "Plugin mocker v1.6.20"
+      }
+    ]
+  }
+]

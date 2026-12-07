@@ -1,0 +1,44 @@
+[
+  {
+    "file": "octopus-home.png",
+    "source": "https://raw.githubusercontent.com/bestruirui/octopus/cf8d651ac432fc6fc4de446caf614ee99e355c3c/web/public/screenshot/desktop-home.png",
+    "bytes": 257269,
+    "sha256": "b4436d49c430ff2cdd1dbcc862bb2629c29019988277d4e7b053133577de7048"
+  },
+  {
+    "file": "octopus-channel.png",
+    "source": "https://raw.githubusercontent.com/bestruirui/octopus/cf8d651ac432fc6fc4de446caf614ee99e355c3c/web/public/screenshot/desktop-channel.png",
+    "bytes": 256318,
+    "sha256": "2c9c721b9b28dbd85aee57bf59539f6354f06d0840980c5540f1c9a6beabcb9c"
+  },
+  {
+    "file": "ccload-dashboard.webp",
+    "source": "https://raw.githubusercontent.com/caidaoli/ccLoad/b2744b0eda9f7434027cccfb24e95cbc15a3a21b/images/ccload-dashboard.webp",
+    "bytes": 142236,
+    "sha256": "31b688ddf3e0431c7eaee595e304dc1290da4610d69749931d8bd89ee8b341af"
+  },
+  {
+    "file": "metapi-models.png",
+    "source": "https://raw.githubusercontent.com/cita-777/metapi/32701babd6421af1e4b9c422224b58227fa68b81/docs/screenshots/model-marketplace.png",
+    "bytes": 403587,
+    "sha256": "622d1bbd71c6dbfd52bfdd0b8f98b40790184f538bf99feda018d5c9294fffdc"
+  },
+  {
+    "file": "metapi-routes.png",
+    "source": "https://raw.githubusercontent.com/cita-777/metapi/32701babd6421af1e4b9c422224b58227fa68b81/docs/screenshots/routes.png",
+    "bytes": 429116,
+    "sha256": "1ceab334da9d06fa2ddf3bae0dfd28a6de4fe9b66fb84475510fadc543c99cac"
+  },
+  {
+    "file": "litellm-logs.png",
+    "source": "https://docs.litellm.ai/assets/ideal-img/ui_tour_logs.4cea4e9.640.png",
+    "bytes": 118527,
+    "sha256": "e640465406e46d27636223dfe4e729cc94a2f5bad61f02b7f28e4ba2b71f189c"
+  },
+  {
+    "file": "portkey-dashboard.png",
+    "source": "https://mintcdn.com/portkey-docs/nDVSDSKLH6tq-r5C/images/product/dashboard.png?fit=max&auto=format&n=nDVSDSKLH6tq-r5C&q=85&s=4c1887c4e0c98e558ff1122945363318",
+    "bytes": 50953,
+    "sha256": "a82722a6bdf8049b6aea2ab923f14d83e88e53536c7df903fec3ad20d6bae081"
+  }
+]

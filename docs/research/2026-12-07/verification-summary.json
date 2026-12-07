@@ -1,0 +1,470 @@
+{
+  "commit": "5b994f248d6551f17f09e373b3d0a5e41bd2a32d",
+  "results": {
+    "ui-current": {
+      "pass": true,
+      "checks": [
+        {
+          "case": "audit-dashboard-1440",
+          "pass": true,
+          "evidence": "audit-dashboard-1440-final.jpg",
+          "seconds": 1.415
+        },
+        {
+          "case": "audit-channels-1440",
+          "pass": true,
+          "evidence": "audit-channels-1440-final.jpg",
+          "seconds": 1.977
+        },
+        {
+          "case": "audit-routing-1440",
+          "pass": true,
+          "evidence": "audit-routing-1440-final.jpg",
+          "seconds": 1.767
+        },
+        {
+          "case": "audit-logs-1440",
+          "pass": true,
+          "evidence": "audit-logs-1440-final.jpg",
+          "seconds": 1.233
+        },
+        {
+          "case": "audit-stats-1440",
+          "pass": true,
+          "evidence": "audit-stats-1440-final.jpg",
+          "seconds": 2.006
+        },
+        {
+          "case": "audit-health-1440",
+          "pass": true,
+          "evidence": "audit-health-1440-final.jpg",
+          "seconds": 1.083
+        },
+        {
+          "case": "audit-models-1440",
+          "pass": true,
+          "evidence": "audit-models-1440-final.jpg",
+          "seconds": 3.862
+        },
+        {
+          "case": "audit-sites-1440",
+          "pass": true,
+          "evidence": "audit-sites-1440-final.jpg",
+          "seconds": 1.219
+        },
+        {
+          "case": "audit-accounts-1440",
+          "pass": true,
+          "evidence": "audit-accounts-1440-final.jpg",
+          "seconds": 1.215
+        },
+        {
+          "case": "audit-checkins-1440",
+          "pass": true,
+          "evidence": "audit-checkins-1440-final.jpg",
+          "seconds": 1.135
+        },
+        {
+          "case": "audit-tokens-1440",
+          "pass": true,
+          "evidence": "audit-tokens-1440-final.jpg",
+          "seconds": 1.11
+        },
+        {
+          "case": "audit-connect-1440",
+          "pass": true,
+          "evidence": "audit-connect-1440-final.jpg",
+          "seconds": 1.678
+        },
+        {
+          "case": "audit-settings-1440",
+          "pass": true,
+          "evidence": "audit-settings-1440-final.jpg",
+          "seconds": 1.031
+        },
+        {
+          "case": "audit-dashboard-390",
+          "pass": true,
+          "evidence": "audit-dashboard-390-final.jpg",
+          "seconds": 1.152
+        },
+        {
+          "case": "audit-channels-390",
+          "pass": true,
+          "evidence": "audit-channels-390-final.jpg",
+          "seconds": 1.127
+        },
+        {
+          "case": "audit-routing-390",
+          "pass": true,
+          "evidence": "audit-routing-390-final.jpg",
+          "seconds": 1.053
+        },
+        {
+          "case": "audit-logs-390",
+          "pass": true,
+          "evidence": "audit-logs-390-final.jpg",
+          "seconds": 1.078
+        },
+        {
+          "case": "audit-stats-390",
+          "pass": true,
+          "evidence": "audit-stats-390-final.jpg",
+          "seconds": 1.174
+        },
+        {
+          "case": "audit-health-390",
+          "pass": true,
+          "evidence": "audit-health-390-final.jpg",
+          "seconds": 1.036
+        },
+        {
+          "case": "audit-models-390",
+          "pass": true,
+          "evidence": "audit-models-390-final.jpg",
+          "seconds": 3.811
+        },
+        {
+          "case": "audit-sites-390",
+          "pass": true,
+          "evidence": "audit-sites-390-final.jpg",
+          "seconds": 1.225
+        },
+        {
+          "case": "audit-accounts-390",
+          "pass": true,
+          "evidence": "audit-accounts-390-final.jpg",
+          "seconds": 1.141
+        },
+        {
+          "case": "audit-checkins-390",
+          "pass": true,
+          "evidence": "audit-checkins-390-final.jpg",
+          "seconds": 1.091
+        },
+        {
+          "case": "audit-tokens-390",
+          "pass": true,
+          "evidence": "audit-tokens-390-final.jpg",
+          "seconds": 1.07
+        },
+        {
+          "case": "audit-connect-390",
+          "pass": true,
+          "evidence": "audit-connect-390-final.jpg",
+          "seconds": 1.631
+        },
+        {
+          "case": "audit-settings-390",
+          "pass": true,
+          "evidence": "audit-settings-390-final.jpg",
+          "seconds": 1.002
+        }
+      ],
+      "unexpected_events": [],
+      "server_closed": true,
+      "fatal_error": null
+    },
+    "ui-history": {
+      "pass": true,
+      "checks": [
+        {
+          "case": "history-slow-stats",
+          "pass": true,
+          "evidence": "history-slow-stats.jpg",
+          "seconds": 0.697
+        },
+        {
+          "case": "history-stats-error",
+          "pass": true,
+          "evidence": "history-stats-error.jpg",
+          "seconds": 1.132
+        },
+        {
+          "case": "history-models-detail",
+          "pass": true,
+          "evidence": "history-models-detail.jpg",
+          "seconds": 1.29
+        },
+        {
+          "case": "history-attempt-visibility",
+          "pass": true,
+          "evidence": "history-attempt-visibility.jpg",
+          "seconds": 1.211
+        },
+        {
+          "case": "history-attempt-visibility-mobile",
+          "pass": true,
+          "evidence": "history-attempt-visibility-mobile.jpg",
+          "seconds": 1.13
+        }
+      ],
+      "metrics": {
+        "list_ready_while_stats_pending": true
+      },
+      "unexpected_events": [],
+      "server_closed": true
+    },
+    "ui-login": {
+      "pass": true,
+      "checks": [
+        {
+          "name": "1440px no horizontal overflow",
+          "pass": true,
+          "evidence": {
+            "client": 1440,
+            "scroll": 1440,
+            "cardRight": 1274.375
+          }
+        },
+        {
+          "name": "940px no horizontal overflow",
+          "pass": true,
+          "evidence": {
+            "client": 940,
+            "scroll": 940,
+            "cardRight": 885.015625
+          }
+        },
+        {
+          "name": "390px no horizontal overflow",
+          "pass": true,
+          "evidence": {
+            "client": 390,
+            "scroll": 390,
+            "cardRight": 366
+          }
+        },
+        {
+          "name": "wrong-password categorized error",
+          "pass": true,
+          "evidence": null
+        },
+        {
+          "name": "wrong-password no automatic replay",
+          "pass": true,
+          "evidence": null
+        },
+        {
+          "name": "wrong-password restores password focus",
+          "pass": true,
+          "evidence": null
+        },
+        {
+          "name": "gateway-502 categorized error",
+          "pass": true,
+          "evidence": null
+        },
+        {
+          "name": "gateway-502 no automatic replay",
+          "pass": true,
+          "evidence": null
+        },
+        {
+          "name": "gateway-502 restores password focus",
+          "pass": true,
+          "evidence": null
+        },
+        {
+          "name": "saved appearance applied before interaction",
+          "pass": true,
+          "evidence": {
+            "theme": "dark",
+            "preset": "sand",
+            "font": "consolas",
+            "motion": "reduced",
+            "computedFont": "Consolas, SFMono-Regular, Menlo, \"Microsoft YaHei UI\", \"PingFang SC\", monospace",
+            "background": "rgb(29, 26, 23)"
+          }
+        }
+      ],
+      "server_closed": true,
+      "browser_closed": true,
+      "fatal_error_type": null,
+      "source_unchanged_during_run": true,
+      "real_auth_requests": 0,
+      "external_requests": 0
+    },
+    "ui-metrics": {
+      "checks": [
+        {
+          "name": "prefetch-resource-measurement",
+          "pass": true,
+          "seconds": 1.063
+        }
+      ],
+      "metrics": {
+        "build": {
+          "asset_files": 49,
+          "all_asset_gzip_bytes": 517214,
+          "route_chunks": {
+            "AccountsPageV2": {
+              "decoded_bytes": 32430,
+              "gzip_bytes": 10202
+            },
+            "AnnouncementsPage": {
+              "decoded_bytes": 6164,
+              "gzip_bytes": 2782
+            },
+            "BrowserImportPage": {
+              "decoded_bytes": 33487,
+              "gzip_bytes": 11594
+            },
+            "ChannelsPage": {
+              "decoded_bytes": 87150,
+              "gzip_bytes": 26236
+            },
+            "CheckinsPage": {
+              "decoded_bytes": 14479,
+              "gzip_bytes": 5190
+            },
+            "ConnectPage": {
+              "decoded_bytes": 30350,
+              "gzip_bytes": 10983
+            },
+            "DashboardPage": {
+              "decoded_bytes": 14212,
+              "gzip_bytes": 4980
+            },
+            "HealthPage": {
+              "decoded_bytes": 28785,
+              "gzip_bytes": 9213
+            },
+            "LogsPage": {
+              "decoded_bytes": 35192,
+              "gzip_bytes": 10847
+            },
+            "ModelRoutesPage": {
+              "decoded_bytes": 19448,
+              "gzip_bytes": 6655
+            },
+            "ModelTestPage": {
+              "decoded_bytes": 40579,
+              "gzip_bytes": 14919
+            },
+            "SitesPage": {
+              "decoded_bytes": 22164,
+              "gzip_bytes": 7491
+            },
+            "StatsPage": {
+              "decoded_bytes": 29378,
+              "gzip_bytes": 9736
+            },
+            "SystemSettingsPageV2": {
+              "decoded_bytes": 107613,
+              "gzip_bytes": 33403
+            },
+            "TokensPage": {
+              "decoded_bytes": 27262,
+              "gzip_bytes": 10055
+            }
+          },
+          "non_prefetched_detail": {
+            "AnnouncementDetail-Bbc1SW2v.js": {
+              "decoded_bytes": 336245,
+              "gzip_bytes": 102788
+            }
+          }
+        },
+        "session": {
+          "resources": 9,
+          "encoded_bytes": 192764,
+          "decoded_bytes": 705682,
+          "dom_nodes": 2901,
+          "page_chunks": [
+            "index-DuRnvibx.js",
+            "icons-L2IHkVbo.js",
+            "SitesPage-DYMN3PEe.js",
+            "siteCheckinMethod-CYRvBWwP.js",
+            "ResourceDetails-lTNZGEm8.js",
+            "batchOutcome-CDhjlKhK.js"
+          ]
+        },
+        "intent_preload": {
+          "trigger": "navigation_hover",
+          "page": "/accounts",
+          "loaded": true
+        }
+      },
+      "unexpected_events": [],
+      "server_closed": true
+    },
+    "ui-reproductions": {
+      "checks": [
+        {
+          "case": "channel-scope",
+          "pass": true,
+          "evidence": "channel-scope.jpg",
+          "seconds": 1.451
+        },
+        {
+          "case": "stats-options-failure",
+          "pass": true,
+          "evidence": "stats-options-failure.jpg",
+          "seconds": 1.504
+        },
+        {
+          "case": "site-deep-link",
+          "pass": true,
+          "evidence": "site-deep-link.jpg",
+          "seconds": 1.145
+        }
+      ],
+      "metrics": {
+        "channel_scope": {
+          "filter": "disabled",
+          "old_row": "合成路由渠道 201",
+          "old_row_action_enabled": true,
+          "previous_scope_selected": true,
+          "server_mutations": 0
+        },
+        "stats_options_failure": {
+          "main_stats_returned": true,
+          "options_failed": true,
+          "balance_still_loading_after_failure": true
+        },
+        "site_deep_link": {
+          "target_exists_and_visible": true,
+          "false_not_found_notice": true
+        }
+      },
+      "unexpected_events": [],
+      "server_closed": true,
+      "reproduced_all": true,
+      "audit_assertions_mean": "pass means the reported adverse behavior was reproduced"
+    },
+    "ui-design": {
+      "pages": 22,
+      "errors": [],
+      "overflow": 0,
+      "small_text_flags": 18,
+      "interpretation": "flags include icon glyphs; not all are body text defects"
+    }
+  },
+  "raw_manifest": [
+    {
+      "path": ".tmp-assessment-20261207/ui-current/result.json",
+      "sha256": "3d9a2b3ddb2cc67f0f6deea5bb170376bfa337cdcc1cd3524e1045ac4b23ffd9"
+    },
+    {
+      "path": ".tmp-assessment-20261207/ui-history/result.json",
+      "sha256": "4ac91cf6e70205285168d82dd4fb8e64ddb8d344f18702851a6ac7944521ac6a"
+    },
+    {
+      "path": ".tmp-assessment-20261207/ui-login/result.json",
+      "sha256": "779dd871d90952e036e1251e099a2436f2e588a220b8f4520859222674109310"
+    },
+    {
+      "path": ".tmp-assessment-20261207/ui-metrics/result.json",
+      "sha256": "a10e559a77c24f7d94af7aede9d9180bc368647eaf0b21a012c263e1136bab35"
+    },
+    {
+      "path": ".tmp-assessment-20261207/ui-reproductions/result.json",
+      "sha256": "1822f1f3719201d2719828166b10491f0e329e54596cb429d777c97afcb46848"
+    },
+    {
+      "path": ".tmp-assessment-20261207/ui-design/report.json",
+      "sha256": "1b149cdac2cc2ede9e1e8228e413ccd874f9f7eeb3df82edc759534b4ef398cc"
+    }
+  ]
+}

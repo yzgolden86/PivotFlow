@@ -1,0 +1,2 @@
+# Match the Chromium version used by the validated synthetic harness.
+playwright==1.60.0
