@@ -20,6 +20,7 @@ import ResourceDetails, { DetailList, DetailURL, detailDate } from './ResourceDe
 import { browserImportId } from '../browserImportTypes'
 import { applyPageSelection, countSelected, withoutSelectedIDs } from './channelSelection'
 import { batchNoticeTone, countBatchOutcomes, type NoticeTone } from './batchOutcome'
+import { beginChannelRead, channelReadKey, channelReadView, settleChannelRead, setChannelEnabledSnapshot, updateChannelRead, type ChannelReadState } from './channelReadSnapshot'
 
 const routeDiagnosticProtocols = [
   { value: 'openai', label: 'OpenAI' },
@@ -39,10 +40,6 @@ export default function ChannelsPage() {
   const focusChannelInvalid = query.has('focus_channel_id') && (!validObjectId(focusChannelValue) || !validRouteQuery(location.search) || repeatedScopeParameter(query))
   const focusChannelID = channelEditorTarget(location.search)
   const syncAccountID = /^\d+$/u.test(query.get('sync_account_id') || '') ? browserImportId(Number(query.get('sync_account_id'))) : 0
-  const initialResult = peekChannels({ search: querySearch, status: 'all', source: 'all', sort: 'priority', limit: 50, offset: 0 })
-  const [channels, setChannels] = useState<Channel[]>(() => initialResult?.data || [])
-  const [total, setTotal] = useState(() => initialResult?.count || 0)
-  const [enabledTotal, setEnabledTotal] = useState(() => initialResult?.enabled_count ?? 0)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
   const [searchDraft, setSearchDraft] = useState(querySearch)
@@ -50,7 +47,21 @@ export default function ChannelsPage() {
   const [status, setStatus] = useState('all')
   const [source, setSource] = useState('all')
   const [sort, setSort] = useState('priority')
-  const [loading, setLoading] = useState(!initialResult)
+  const filters = useMemo(() => ({ search, status, source, sort, limit: pageSize, offset: (page - 1) * pageSize }), [page, pageSize, search, sort, source, status])
+  const readKey = channelReadKey(filters)
+  const activeScope = useRef(readKey)
+  activeScope.current = readKey
+  const [readState, setReadState] = useState<ChannelReadState>(() => {
+    const cached = peekChannels(filters)
+    return { key: readKey, generation: 0, data: cached, loading: !cached, error: '' }
+  })
+  const visibleKey = searchDraft.trim() === search ? readKey : JSON.stringify([readKey, 'draft', searchDraft.trim()])
+  const snapshot = channelReadView(readState, visibleKey)
+  const channels = snapshot.data?.data || []
+  const total = snapshot.data?.count || 0
+  const enabledTotal = snapshot.data?.enabled_count
+  const readReady = Boolean(snapshot.data)
+  const loading = snapshot.loading && !readReady
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [noticeTone, setNoticeTone] = useState<NoticeTone>('success')
@@ -66,41 +77,59 @@ export default function ChannelsPage() {
   const [refreshing, setRefreshing] = useState(false)
   const importInput = useRef<HTMLInputElement>(null)
   const focusedChannelRef = useRef(0)
-  const loadedOnceRef = useRef(Boolean(initialResult))
+  const activeRead = useRef<{ controller: AbortController; timer: number } | null>(null)
   const loadSequence = useRef(0)
   useEffect(() => { if (syncAccountID) { setSyncSeed(syncAccountID); setSyncOpen(true) } }, [syncAccountID])
 
-  // 手动刷新不带 AbortSignal，切换筛选时旧请求不会被取消，因此按序号丢弃过期响应。
-  // 否则强制刷新（走网络）可能在筛选切换后落地，覆盖掉缓存命中的新筛选结果，
-  // 出现「已启用」筛选下显示全部渠道的错配。
-  const load = useCallback(async (signal?: AbortSignal, options: { silent?: boolean; force?: boolean } = {}) => {
+  // Every read and mutation refresh belongs to its complete scope. A scope
+  // projection hides old rows during render, before effects begin the next read.
+  const load = useCallback(async (signal?: AbortSignal, options: { silent?: boolean; force?: boolean; discard?: boolean } = {}) => {
+    if (signal?.aborted || activeScope.current !== readKey) return
     const sequence = ++loadSequence.current
-    const stale = () => Boolean(signal?.aborted) || sequence !== loadSequence.current
-    const filters = { search, status, source, sort, limit: pageSize, offset: (page - 1) * pageSize }
-    const cached = peekChannels(filters)
-    if (cached) {
-      setChannels(cached.data)
-      setTotal(cached.count)
-      setEnabledTotal(cached.enabled_count ?? 0)
+    if (activeRead.current) {
+      window.clearTimeout(activeRead.current.timer)
+      activeRead.current.controller.abort()
     }
-    if (!options.silent) setLoading(!cached && !loadedOnceRef.current)
+    const controller = new AbortController()
+    const aborted = () => controller.abort()
+    signal?.addEventListener('abort', aborted, { once: true })
+    setReadState((current) => beginChannelRead(options.discard ? { ...current, key: '', data: undefined } : current, readKey, sequence, options.discard ? undefined : peekChannels(filters)))
     setError('')
+    const timer = window.setTimeout(() => {
+      if (sequence === loadSequence.current && activeScope.current === readKey) {
+        setReadState((current) => settleChannelRead(current, readKey, sequence, undefined, '读取超过 12 秒，请重试当前范围。'))
+      }
+      controller.abort()
+    }, 12_000)
+    activeRead.current = { controller, timer }
     try {
-      const result = await getChannels(filters, signal, { force: options.force })
-      if (stale()) return
-      setChannels(result.data)
-      setTotal(result.count)
-      setEnabledTotal(result.enabled_count ?? 0)
-      loadedOnceRef.current = true
+      const result = await getChannels(filters, controller.signal, { force: options.force })
+      if (!controller.signal.aborted && sequence === loadSequence.current && activeScope.current === readKey) {
+        setReadState((current) => settleChannelRead(current, readKey, sequence, result))
+      }
     } catch (reason) {
-      if (!stale()) setError(reason instanceof Error ? reason.message : '渠道加载失败')
+      if (!controller.signal.aborted && sequence === loadSequence.current && activeScope.current === readKey) {
+        setReadState((current) => settleChannelRead(current, readKey, sequence, undefined, reason instanceof Error ? reason.message : '渠道加载失败'))
+      }
     } finally {
-      // 复位 loading 不看序号：被更新的 silent load 顶掉时，那一次不会碰 loading，
-      // 若这里也跳过复位，骨架屏就永久留在页面上。loading 只是 UI 标志，
-      // 提前复位最坏是短暂显示旧数据，而漏复位会卡死。数据写入仍由序号守卫把关。
-      if (!signal?.aborted && !options.silent) setLoading(false)
+      window.clearTimeout(timer)
+      signal?.removeEventListener('abort', aborted)
+      if (activeRead.current?.controller === controller) activeRead.current = null
     }
-  }, [page, pageSize, search, sort, source, status])
+  }, [filters, readKey])
+  const latestLoad = useRef(load)
+  latestLoad.current = load
+  // A write invalidates reads started before its acknowledgement, including
+  // those now observed under a different filter. Reconfirm the current scope.
+  const reloadAfterWrite = useCallback((discard = true) => latestLoad.current(undefined, { force: true, discard }), [])
+
+  useEffect(() => () => {
+    if (activeRead.current) {
+      window.clearTimeout(activeRead.current.timer)
+      activeRead.current.controller.abort()
+    }
+  }, [])
+  useEffect(() => { setSelected(new Set()) }, [search, source, status])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -117,9 +146,10 @@ export default function ChannelsPage() {
   // 分页在服务端，删完末页整页后 offset 会越界，请求返回 0 行，
   // 页面显示「没有匹配的渠道」而汇总仍写着渠道总数。回退到最后一个有效页。
   useEffect(() => {
+    if (!readReady) return
     const pages = Math.max(1, Math.ceil(total / pageSize))
     if (page > pages) setPage(pages)
-  }, [page, pageSize, total])
+  }, [page, pageSize, readReady, total])
 
   useEffect(() => { setPage(1); setSearchDraft(querySearch); setSearch(querySearch) }, [querySearch])
   useEffect(() => {
@@ -152,7 +182,9 @@ export default function ChannelsPage() {
     setError('')
     try {
       await setChannelsEnabled([channel.id], !channel.enabled)
-      setChannels((items) => items.map((item) => item.id === channel.id ? { ...item, enabled: !item.enabled } : item))
+      setSelected((current) => withoutSelectedIDs(current, [channel.id]))
+      setReadState((current) => updateChannelRead(current, readKey, (result) => setChannelEnabledSnapshot(result, channel.id, !channel.enabled, status)))
+      await reloadAfterWrite(activeScope.current !== readKey)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '渠道状态更新失败')
     } finally {
@@ -166,13 +198,14 @@ export default function ChannelsPage() {
     try {
       await deleteChannel(channel.id)
       setSelected((current) => withoutSelectedIDs(current, [channel.id]))
-      await load(undefined, { silent: true, force: true })
+      await reloadAfterWrite()
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : '渠道删除失败') }
     finally { setBusyId(null) }
   }
 
   const toggleSelected = (id: number) => setSelected((current) => {
+    if (!readReady || batchBusy || !channels.some((item) => item.id === id)) return current
     const next = new Set(current)
     if (next.has(id)) next.delete(id); else next.add(id)
     return next
@@ -180,13 +213,14 @@ export default function ChannelsPage() {
   const allPageSelected = channels.length > 0 && channels.every((channel) => selected.has(channel.id))
   const pageSelectedCount = countSelected(selected, channels.map((channel) => channel.id))
   const toggleAllPage = () => setSelected((current) => {
+    if (!readReady || batchBusy) return current
     const allSelected = channels.length > 0 && channels.every((channel) => current.has(channel.id))
     return applyPageSelection(current, channels.map((channel) => channel.id), !allSelected)
   })
 
   const runBatch = async (action: 'enable' | 'disable' | 'delete') => {
     const ids = [...selected]
-    if (!ids.length) return
+    if (!ids.length || !readReady || batchBusy) return
     if (action === 'delete' && !window.confirm(`删除选中的 ${ids.length} 个渠道？这些渠道将立即退出路由。`)) return
     setBatchBusy(true); setError(''); setNotice('')
     try {
@@ -195,7 +229,7 @@ export default function ChannelsPage() {
       setNotice(action === 'delete' ? `已删除 ${ids.length} 个渠道` : `已${action === 'enable' ? '启用' : '禁用'} ${ids.length} 个渠道`)
       setNoticeTone('success')
       setSelected(new Set())
-      await load(undefined, { silent: true, force: true })
+      await reloadAfterWrite()
     } catch (reason) { setError(reason instanceof Error ? reason.message : '批量操作失败') }
     finally { setBatchBusy(false) }
   }
@@ -208,7 +242,7 @@ export default function ChannelsPage() {
       await createChannel(payload)
       setNotice(`已复制渠道"${channel.name}"`)
       setNoticeTone('success')
-      await load(undefined, { silent: true, force: true })
+      await reloadAfterWrite()
     } catch (reason) { setError(reason instanceof Error ? reason.message : '渠道复制失败') }
     finally { setBusyId(null) }
   }
@@ -220,7 +254,7 @@ export default function ChannelsPage() {
       await restoreChannelSiteSync(channel.id)
       setNotice(`已恢复"${channel.name}"的自动同步`)
       setNoticeTone('success')
-      await load(undefined, { silent: true, force: true })
+      await reloadAfterWrite()
     } catch (reason) { setError(reason instanceof Error ? reason.message : '恢复自动同步失败') }
     finally { setBusyId(null) }
   }
@@ -235,7 +269,7 @@ export default function ChannelsPage() {
         ...Array.from({ length: (result.created || 0) + (result.skipped || 0) }, () => 'success'),
         ...Array.from({ length: result.failed || 0 }, () => 'failed'),
       ])))
-      await load(undefined, { silent: true, force: true })
+      await reloadAfterWrite()
     } catch (reason) { setError(reason instanceof Error ? reason.message : '凭证导入失败') }
     finally { if (importInput.current) importInput.current.value = '' }
   }
@@ -268,11 +302,11 @@ export default function ChannelsPage() {
       {notice && <OperationNotice tone={noticeTone} onDismiss={() => setNotice('')}>{notice}</OperationNotice>}
 
       <section className="compact-summary channels-summary" aria-label="渠道摘要">
-        <span><strong>{total}</strong>渠道总数</span><span><strong>{enabledTotal}</strong>全部启用</span><span><strong>{summary.enabled}</strong>本页启用</span><span><strong>{summary.cooldown}</strong>冷却中</span><span><strong>{summary.models}</strong>可用模型映射</span>
+        <span><strong>{readReady ? total : '—'}</strong>渠道总数</span><span><strong>{enabledTotal ?? '—'}</strong>全部启用</span><span><strong>{readReady ? summary.enabled : '—'}</strong>本页启用</span><span><strong>{readReady ? summary.cooldown : '—'}</strong>冷却中</span><span><strong>{readReady ? summary.models : '—'}</strong>可用模型映射</span>
       </section>
 
       <div className="filter-bar">
-        <label className="selection-toggle"><input type="checkbox" checked={allPageSelected} onChange={toggleAllPage} aria-label={`选择当前页全部渠道（${channels.length} 条）`} /><span>全选本页</span></label>
+        <label className="selection-toggle"><input type="checkbox" checked={allPageSelected} disabled={!readReady || batchBusy} onChange={toggleAllPage} aria-label={`选择当前页全部渠道（${channels.length} 条）`} /><span>全选本页</span></label>
         <label className="search-field"><Search size={16} /><input value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="搜索渠道名称" aria-label="搜索渠道名称" /></label>
         <select value={status} onChange={(event) => { setPage(1); setStatus(event.target.value) }} aria-label="渠道状态">
           <option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="cooldown">冷却中</option>
@@ -285,18 +319,18 @@ export default function ChannelsPage() {
         </select>
       </div>
 
-      {selected.size > 0 && <div className="batch-toolbar" aria-label="渠道批量操作"><div className="batch-selection-summary"><div><strong>已选择 {selected.size} 项</strong><span>当前页 {pageSelectedCount} 项{selected.size > pageSelectedCount ? ` · 另外 ${selected.size - pageSelectedCount} 项` : ''}</span></div><button className="text-button" type="button" onClick={() => setSelected(new Set())}>清空选择</button></div><div><button type="button" onClick={() => void runBatch('enable')} disabled={batchBusy}><Power size={14} />启用</button><button type="button" onClick={() => void runBatch('disable')} disabled={batchBusy}><Power size={14} />禁用</button><button className="danger-button" type="button" onClick={() => void runBatch('delete')} disabled={batchBusy}><Trash2 size={14} />删除</button></div></div>}
+      {selected.size > 0 && <div className="batch-toolbar" aria-label="渠道批量操作"><div className="batch-selection-summary"><div><strong>已选择 {selected.size} 项</strong><span>当前页 {pageSelectedCount} 项{selected.size > pageSelectedCount ? ` · 另外 ${selected.size - pageSelectedCount} 项` : ''}</span></div><button className="text-button" type="button" onClick={() => setSelected(new Set())}>清空选择</button></div><div><button type="button" onClick={() => void runBatch('enable')} disabled={batchBusy || !readReady}><Power size={14} />启用</button><button type="button" onClick={() => void runBatch('disable')} disabled={batchBusy || !readReady}><Power size={14} />禁用</button><button className="danger-button" type="button" onClick={() => void runBatch('delete')} disabled={batchBusy || !readReady}><Trash2 size={14} />删除</button></div></div>}
 
-      {error && channels.length > 0 && <OperationNotice tone="error">{error}</OperationNotice>}
-      {loading ? <LoadingState label="正在加载渠道" /> : error && channels.length === 0 ? <ErrorState message={error} retry={() => void load()} /> : channels.length === 0 ? <EmptyState label="没有符合条件的渠道" /> : (
+      {(error || snapshot.error) && channels.length > 0 && <OperationNotice tone="error">{error || snapshot.error}</OperationNotice>}
+      {loading ? <LoadingState label="正在加载渠道" /> : (error || snapshot.error) && channels.length === 0 ? <ErrorState message={error || snapshot.error} retry={() => void load(undefined, { force: true })} /> : channels.length === 0 ? <EmptyState label="没有符合条件的渠道" /> : (
         <div className="channel-list">
           {channels.map((channel) => <ChannelRow channel={channel} routeScope={query.has('model') || query.has('client_protocol') || query.has('token_id') ? diagnosis.scope : undefined} selected={selected.has(channel.id)} busy={busyId === channel.id || (batchBusy && selected.has(channel.id))} select={() => toggleSelected(channel.id)} toggle={() => void toggleChannel(channel)} copy={() => void copyChannel(channel)} edit={() => setEditing(channel.id)} remove={() => void removeChannel(channel)} manageKeys={() => setKeyHealthChannel(channel.id)} restoreSync={() => void restoreSiteSync(channel)} details={() => setDetails(channel)} key={channel.id} />)}
         </div>
       )}
-      <Pagination page={page} pageSize={pageSize} total={total} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />
-      {editing && !diagnosis.requested && <ChannelEditor channelId={editing === 'new' ? undefined : editing} close={() => setEditing(null)} saved={() => { setEditing(null); void load(undefined, { silent: true, force: true }) }} />}
-	      {syncOpen && <SiteSyncPreviewModal initialAccountId={syncSeed} close={() => setSyncOpen(false)} onApplied={() => void load(undefined, { silent: true, force: true })} />}
-	      {keyHealthChannel !== null && <ChannelKeysModal channelId={keyHealthChannel} close={() => setKeyHealthChannel(null)} changed={() => void load(undefined, { silent: true, force: true })} />}
+      {readReady && <Pagination page={page} pageSize={pageSize} total={total} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />}
+      {editing && !diagnosis.requested && <ChannelEditor channelId={editing === 'new' ? undefined : editing} close={() => setEditing(null)} saved={() => { setEditing(null); void reloadAfterWrite() }} />}
+	      {syncOpen && <SiteSyncPreviewModal initialAccountId={syncSeed} close={() => setSyncOpen(false)} onApplied={() => void reloadAfterWrite()} />}
+	      {keyHealthChannel !== null && <ChannelKeysModal channelId={keyHealthChannel} close={() => setKeyHealthChannel(null)} changed={() => void reloadAfterWrite()} />}
         {diagnosis.requested && <ChannelRouteDiagnosticsModal key={diagnosis.channelId} channelId={diagnosis.channelId} channel={channels.find((item) => String(item.id) === diagnosis.channelId)} scope={diagnosis.scope} scopeError={diagnosis.error} close={() => navigate(channelDiagnosisCloseURL(location.search), { replace: true })} />}
       {details && <ResourceDetails title="渠道详情" close={() => setDetails(null)} facts={[
         { label: '名称', value: details.name },

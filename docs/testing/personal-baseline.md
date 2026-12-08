@@ -53,7 +53,7 @@ python -B scripts/personal_baseline_smoke.py --root . --output .tmp-ci/baseline-
 | 兑换未知后重启不重放 | `TestCredentialLifecycleUnknownExchangeNeverReplaysAfterRestart` | 本项运行通过；R06新渠道故障另外设计 |
 | 恢复目标写入失败回滚 | `TestSyncManagerRestoreTable_DestinationWriteFailureRollsBack` | 本项运行通过；不能代替R07业务写失败与R08结算测试 |
 | 页面辅助统计慢读/503 | `console_history_smoke.py --case history-slow-stats --case history-stats-error` | G01浏览器已运行通过；R02扩大到各依赖 |
-| 跨范围旧行/快速切换/迟到读取 | R01子计划与浏览器回归 | 待R01新增失败先行证据 |
+| 跨范围旧行/快速切换/迟到读取 | `channel_read_scope_smoke.py`及[R01验收](../research/2026-12-08/R01-verification.md) | R01失败先行及21项200ms合成浏览器通过，含写交错/HTTP写失败/卸载恢复 |
 | 72小时/7日运行、现场余额观察 | R09/O08独立证据 | 尚未进行，不以短测代替 |
 
 八项Go基线可一次重放：

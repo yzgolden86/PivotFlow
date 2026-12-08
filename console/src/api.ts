@@ -250,7 +250,7 @@ export function getChannels(filters: ChannelFilters, signal?: AbortSignal, optio
   if (!options.force && cached && Date.now() - cached.fetchedAt < CHANNELS_TTL_MS) {
     return waitWithSignal(Promise.resolve(cached.value), signal)
   }
-  let request = channelsInFlight.get(key)
+  let request = options.force ? undefined : channelsInFlight.get(key)
   if (!request) {
     const generation = channelsGeneration
     request = requestEnvelope<Channel[]>(`/admin/channels?${params}`).then((payload) => {
@@ -266,7 +266,7 @@ export function getChannels(filters: ChannelFilters, signal?: AbortSignal, optio
         count: payload.count ?? payload.data.length,
         enabled_count: typeof payload.enabled_count === 'number' ? payload.enabled_count : undefined,
       }
-      if (generation === channelsGeneration) channelsCache.set(key, { value: result, fetchedAt: Date.now() })
+      if (generation === channelsGeneration && channelsInFlight.get(key) === request) channelsCache.set(key, { value: result, fetchedAt: Date.now() })
       return result
     }).finally(() => {
       // A request invalidated by a mutation may finish after its replacement.
