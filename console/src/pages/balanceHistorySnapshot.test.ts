@@ -17,3 +17,17 @@ test('a partial or failed store read retains the previously confirmed calendar a
   assert.deepEqual(recovered.balance_history, [current])
   assert.equal(recovered.balance_as_of_day, '2026-11-29')
 })
+
+test('recovery can initialize a missing snapshot with partial history without inventing earlier data', () => {
+  const next = { balance_history: [current], balance_as_of_day: '2026-11-28', balance_history_status: 'partial_history' as const }
+  const recovered = refreshedBalanceHistory(undefined, next)
+  assert.deepEqual(recovered.balance_history, [current])
+  assert.equal(recovered.balance_history_status, 'partial_history')
+})
+
+test('a failed empty first read does not block later partial recovery', () => {
+  const unavailable = refreshedBalanceHistory(undefined, { balance_history: [], balance_as_of_day: '2026-11-27', balance_history_status: 'unavailable' })
+  const recovered = refreshedBalanceHistory(unavailable, { balance_history: [current], balance_as_of_day: '2026-11-28', balance_history_status: 'partial_history' })
+  assert.deepEqual(recovered.balance_history, [current])
+  assert.equal(recovered.balance_as_of_day, '2026-11-28')
+})

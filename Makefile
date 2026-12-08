@@ -131,6 +131,7 @@ browser-baseline:
 	@$(PYTHON) -B scripts/personal_baseline_smoke.py --root . --output "$(CI_RESULTS)/browser/personal-baseline" --repeats 3 --max-seconds 600 --interactions
 
 browser-smoke:
+	@$(PYTHON) -B scripts/local_read_isolation_smoke.py --root . --output "$(CI_RESULTS)/browser/local-read-isolation"
 	@$(PYTHON) -B scripts/channel_read_scope_smoke.py --root . --output "$(CI_RESULTS)/browser/channel-read-scope"
 	@$(PYTHON) -B scripts/login_reliability_smoke.py --root . --output "$(CI_RESULTS)/browser/login"
 	@$(PYTHON) -B scripts/console_history_smoke.py --root . --output "$(CI_RESULTS)/browser/history" --case history-slow-stats --case history-stats-error --case history-attempt-visibility --case history-models-mobile

@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   APIResponse,
   Channel,
   ChannelEditorSnapshot,
@@ -66,11 +66,18 @@ const CHECKIN_ATTEMPTS_TTL_MS = 30_000
 const CHANNELS_TTL_MS = 30_000
 
 type CacheEntry<T> = { value: T; fetchedAt: number }
+type CacheFlight<T> = {
+  promise: Promise<T>
+  controller: AbortController
+  observers: number
+  settled: boolean
+  abandon: () => void
+}
 let siteInventoryCache: CacheEntry<SiteInventory> | null = null
-let siteInventoryInFlight: Promise<SiteInventory> | null = null
+let siteInventoryInFlight: CacheFlight<SiteInventory> | null = null
 let siteInventoryGeneration = 0
 const checkinAttemptsCache = new Map<number, CacheEntry<CheckinAttempt[]>>()
-const checkinAttemptsInFlight = new Map<number, Promise<CheckinAttempt[]>>()
+const checkinAttemptsInFlight = new Map<number, CacheFlight<CheckinAttempt[]>>()
 const channelsCache = new Map<string, CacheEntry<PaginatedResult<Channel>>>()
 const channelsInFlight = new Map<string, Promise<PaginatedResult<Channel>>>()
 let channelsGeneration = 0
@@ -89,6 +96,22 @@ function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T
     signal.addEventListener('abort', aborted, { once: true })
     promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', aborted))
   })
+}
+
+function observeFlight<T>(flight: CacheFlight<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) return Promise.reject(abortError())
+  flight.observers += 1
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    flight.observers -= 1
+    if (!flight.settled && flight.observers === 0) {
+      flight.controller.abort()
+      flight.abandon()
+    }
+  }
+  return waitWithSignal(flight.promise, signal).finally(release)
 }
 
 function endpointMissing(reason: unknown): boolean {
@@ -120,12 +143,16 @@ export function peekCheckinAttempts(limit = 100): CheckinAttempt[] | undefined {
 export function invalidateSiteInventory(): void {
   siteInventoryGeneration += 1
   siteInventoryCache = null
+  const flight = siteInventoryInFlight
   siteInventoryInFlight = null
+  flight?.controller.abort()
 }
 
 export function invalidateCheckinAttempts(): void {
   checkinAttemptsCache.clear()
+  const flights = [...checkinAttemptsInFlight.values()]
   checkinAttemptsInFlight.clear()
+  flights.forEach((flight) => flight.controller.abort())
 }
 
 export function invalidateChannels(): void {
@@ -526,34 +553,48 @@ export function getSiteAccounts(siteId: number, signal?: AbortSignal): Promise<S
   return apiRequest<SiteAccount[]>(`/admin/sites/${siteId}/accounts`, signal)
 }
 
-async function fetchSiteInventory(): Promise<SiteInventory> {
+async function fetchSiteInventory(signal?: AbortSignal): Promise<SiteInventory> {
   try {
-    return await apiRequest<SiteInventory>('/admin/site-inventory')
+    return await apiRequest<SiteInventory>('/admin/site-inventory', signal)
   } catch (reason) {
     if (!endpointMissing(reason)) throw reason
-    const sites = await getSites()
-    const groups = await Promise.all(sites.map((site) => getSiteAccounts(site.id)))
+    const sites = await getSites(signal)
+    const groups = await Promise.all(sites.map((site) => getSiteAccounts(site.id, signal)))
     return { sites, accounts: groups.flat() }
   }
 }
 
 export function getSiteInventory(signal?: AbortSignal, options: { force?: boolean } = {}): Promise<SiteInventory> {
+  if (signal?.aborted) return Promise.reject(abortError())
   const now = Date.now()
   if (!options.force && siteInventoryCache && now - siteInventoryCache.fetchedAt < SITE_INVENTORY_TTL_MS) {
     return waitWithSignal(Promise.resolve(siteInventoryCache.value), signal)
   }
+  if (options.force && siteInventoryInFlight) {
+    const previous = siteInventoryInFlight
+    siteInventoryInFlight = null
+    previous.controller.abort()
+  }
   if (!siteInventoryInFlight) {
     const generation = siteInventoryGeneration
-    const request = fetchSiteInventory().then((value) => {
-      if (generation === siteInventoryGeneration) siteInventoryCache = { value, fetchedAt: Date.now() }
+    const controller = new AbortController()
+    const flight = {
+      promise: undefined as unknown as Promise<SiteInventory>,
+      controller,
+      observers: 0,
+      settled: false,
+      abandon: () => { if (siteInventoryInFlight === flight) siteInventoryInFlight = null },
+    }
+    flight.promise = fetchSiteInventory(controller.signal).then((value) => {
+      if (generation === siteInventoryGeneration && siteInventoryInFlight === flight) siteInventoryCache = { value, fetchedAt: Date.now() }
       return value
+    }).finally(() => {
+      flight.settled = true
+      flight.abandon()
     })
-    const tracked = request.finally(() => {
-      if (siteInventoryInFlight === tracked) siteInventoryInFlight = null
-    })
-    siteInventoryInFlight = tracked
+    siteInventoryInFlight = flight
   }
-  return waitWithSignal(siteInventoryInFlight, signal)
+  return observeFlight(siteInventoryInFlight, signal)
 }
 
 export async function createSiteAccount(siteId: number, payload: {
@@ -676,32 +717,52 @@ export async function getCheckinAttempts(accountId: number, signal?: AbortSignal
   return apiRequest<CheckinAttempt[]>(`/admin/site-accounts/${accountId}/checkin-runs?limit=100`, signal)
 }
 
-async function fetchCheckinAttemptsBatch(limit: number): Promise<CheckinAttempt[]> {
+async function fetchCheckinAttemptsBatch(limit: number, signal?: AbortSignal): Promise<CheckinAttempt[]> {
   try {
-    return await apiRequest<CheckinAttempt[]>(`/admin/checkin-attempts?limit=${limit}`)
+    return await apiRequest<CheckinAttempt[]>(`/admin/checkin-attempts?limit=${limit}`, signal)
   } catch (reason) {
     if (!endpointMissing(reason)) throw reason
-    const inventory = await getSiteInventory()
-    const groups = await Promise.all(inventory.accounts.map((account) => getCheckinAttempts(account.id)))
+    const inventory = await getSiteInventory(signal)
+    const groups = await Promise.all(inventory.accounts.map((account) => getCheckinAttempts(account.id, signal)))
     return groups.flat()
   }
 }
 
 export function getCheckinAttemptsBatch(limit = 100, signal?: AbortSignal, options: { force?: boolean } = {}): Promise<CheckinAttempt[]> {
+  if (signal?.aborted) return Promise.reject(abortError())
   const now = Date.now()
   const cached = checkinAttemptsCache.get(limit)
   if (!options.force && cached && now - cached.fetchedAt < CHECKIN_ATTEMPTS_TTL_MS) {
     return waitWithSignal(Promise.resolve(cached.value), signal)
   }
-  let request = checkinAttemptsInFlight.get(limit)
-  if (!request) {
-    request = fetchCheckinAttemptsBatch(limit).then((value) => {
-      checkinAttemptsCache.set(limit, { value, fetchedAt: Date.now() })
-      return value
-    }).finally(() => checkinAttemptsInFlight.delete(limit))
-    checkinAttemptsInFlight.set(limit, request)
+  if (options.force) {
+    const previous = checkinAttemptsInFlight.get(limit)
+    if (previous) {
+      checkinAttemptsInFlight.delete(limit)
+      previous.controller.abort()
+    }
   }
-  return waitWithSignal(request, signal)
+  let flight = checkinAttemptsInFlight.get(limit)
+  if (!flight) {
+    const controller = new AbortController()
+    const created = {
+      promise: undefined as unknown as Promise<CheckinAttempt[]>,
+      controller,
+      observers: 0,
+      settled: false,
+      abandon: () => { if (checkinAttemptsInFlight.get(limit) === created) checkinAttemptsInFlight.delete(limit) },
+    }
+    created.promise = fetchCheckinAttemptsBatch(limit, controller.signal).then((value) => {
+      if (checkinAttemptsInFlight.get(limit) === created) checkinAttemptsCache.set(limit, { value, fetchedAt: Date.now() })
+      return value
+    }).finally(() => {
+      created.settled = true
+      created.abandon()
+    })
+    checkinAttemptsInFlight.set(limit, created)
+    flight = created
+  }
+  return observeFlight(flight, signal)
 }
 
 export async function projectSiteAccount(accountId: number, payload: {

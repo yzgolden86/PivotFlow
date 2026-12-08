@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarCheck2, ExternalLink, History, Info, Play, RefreshCw, Users } from 'lucide-react'
 import { getCheckinAttemptsBatch, getSiteInventory, peekCheckinAttempts, peekSiteInventory } from '../api'
 import type { CheckinAttempt, Site, SiteAccount } from '../types'
-import { currencySymbol, EmptyState, ErrorState, formatMoneyIn, formatNumber, formatTime, LoadingState, moneyDigits, OperationNotice, PageHeader } from './shared'
+import { currencySymbol, EmptyState, formatMoneyIn, formatNumber, formatTime, moneyDigits, OperationNotice, PageHeader } from './shared'
 import { siteErrorMessage, StatusBadge } from './siteShared'
 import { checkinActionAvailability, needsCredentialRecovery, siteCheckinMethodHint } from './siteCheckinMethod'
 import { browserTimezone, checkinScheduleDetail, checkinScheduleTitle } from './siteCheckinSchedule'
@@ -13,6 +13,9 @@ import type { TaskItem } from '../siteTaskRunner'
 import { batchNoticeTone, countBatchOutcomes, type NoticeTone } from './batchOutcome'
 import './checkinActionLayout.css'
 import OperationDetails from '../components/OperationDetails'
+import useReadSnapshot from '../components/useReadSnapshot'
+import ReadFeedback from '../components/ReadFeedback'
+import { createReadRefreshGate } from './checkinReadLifecycle'
 
 type CheckinView = 'accounts' | 'history'
 
@@ -21,12 +24,29 @@ const LOCAL_TIMEZONE = browserTimezone()
 
 
 export default function CheckinsPage() {
-  const initialInventory = peekSiteInventory()
-  const initialAttempts = peekCheckinAttempts(100)
-  const [sites, setSites] = useState<Site[]>(() => initialInventory?.sites || []); const [accounts, setAccounts] = useState<SiteAccount[]>(() => initialInventory?.accounts || []); const [attempts, setAttempts] = useState<CheckinAttempt[]>(() => initialAttempts || [])
-  const [view, setView] = useState<CheckinView>('accounts'); const [siteFilter, setSiteFilter] = useState(0); const [status, setStatus] = useState('all'); const [loading, setLoading] = useState(!initialInventory); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [noticeTone, setNoticeTone] = useState<NoticeTone>('success')
-  const [busy, setBusy] = useState<Set<number>>(new Set()); const [bulk, setBulk] = useState<{ done: number; total: number; success: number } | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
+  const [cachedInventory] = useState(peekSiteInventory)
+  const [cachedAttempts] = useState(() => peekCheckinAttempts(100))
+  const readInventory = useCallback((signal: AbortSignal) => getSiteInventory(signal, { force: true }), [])
+  const readAttempts = useCallback((signal: AbortSignal) => getCheckinAttemptsBatch(100, signal, { force: true }), [])
+  const inventoryRead = useReadSnapshot('checkin-inventory', readInventory)
+  const attemptsRead = useReadSnapshot('checkin-attempts', readAttempts)
+  const inventory = inventoryRead.data ?? cachedInventory
+  const histories = attemptsRead.data ?? cachedAttempts
+  const sites = inventory?.sites || []
+  const accounts = inventory?.accounts || []
+  const attempts = useMemo(() => [...(histories || [])].sort((a, b) => (b.finished_at || b.started_at || 0) - (a.finished_at || a.started_at || 0)), [histories])
+  const [view, setView] = useState<CheckinView>('accounts')
+  const [siteFilter, setSiteFilter] = useState(0)
+  const [status, setStatus] = useState('all')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [noticeTone, setNoticeTone] = useState<NoticeTone>('success')
+  const [busy, setBusy] = useState<Set<number>>(new Set())
+  const [bulk, setBulk] = useState<{ done: number; total: number; success: number } | null>(null)
+  const refreshing = inventoryRead.loading || attemptsRead.loading
+  const readGate = useRef(createReadRefreshGate())
+  useEffect(() => readGate.current.mount(), [])
+  const refresh = useCallback(() => readGate.current.refresh(() => { inventoryRead.refresh(); attemptsRead.refresh() }), [inventoryRead.refresh, attemptsRead.refresh])
   const maintenanceTasks = useSiteTasks()
   const taskCompletion = useSiteTaskCompletion()
   const maintenanceBusy = useMemo(() => new Set(accounts.filter((account) => {
@@ -35,25 +55,7 @@ export default function CheckinsPage() {
   }).map((account) => account.id)), [accounts, maintenanceTasks])
   const unconfirmed = useMemo(() => new Set(accounts.filter((account) => siteTaskBlocker(maintenanceTasks, account.site_id, account.id)?.status === 'unknown').map((account) => account.id)), [accounts, maintenanceTasks])
 
-  const load = useCallback(async (signal?: AbortSignal, options: { silent?: boolean; force?: boolean } = {}) => {
-    if (!options.silent && !peekSiteInventory()) setLoading(true)
-    setError('')
-    try {
-      const [inventory, histories] = await Promise.all([
-        getSiteInventory(signal, { force: options.force }),
-        getCheckinAttemptsBatch(100, signal, { force: options.force }),
-      ])
-      setSites(inventory.sites)
-      setAccounts(inventory.accounts)
-      setAttempts([...histories].sort((a, b) => (b.finished_at || b.started_at || 0) - (a.finished_at || a.started_at || 0)))
-    } catch (reason) {
-      if (!signal?.aborted) setError(siteErrorMessage(reason))
-    } finally {
-      if (!signal?.aborted && !options.silent) setLoading(false)
-    }
-  }, [])
-  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort() }, [load])
-  useEffect(() => { if (!taskCompletion) return; const timer = setTimeout(() => void load(undefined, { silent: true, force: true }), 500); return () => clearTimeout(timer) }, [taskCompletion, load])
+  useEffect(() => { if (!taskCompletion) return; const timer = setTimeout(refresh, 500); return () => clearTimeout(timer) }, [taskCompletion, refresh])
   const siteMap = useMemo(() => new Map(sites.map((site) => [site.id, site])), [sites]); const accountMap = useMemo(() => new Map(accounts.map((account) => [account.id, account])), [accounts])
   const visibleAccounts = useMemo(() => accounts.filter((account) => !siteFilter || account.site_id === siteFilter), [accounts, siteFilter])
   const visibleAttempts = useMemo(() => attempts.filter((attempt) => { const account = accountMap.get(attempt.site_account_id); return (!siteFilter || account?.site_id === siteFilter) && (status === 'all' || attempt.status === status) }), [accountMap, attempts, siteFilter, status])
@@ -93,7 +95,7 @@ export default function CheckinsPage() {
         setNotice(`${account.label}：签到结果待确认，请先核实上游结果；已阻止重复操作`)
         setNoticeTone('warning')
       }
-      await load(undefined, { silent: true, force: true })
+      refresh()
       return result.status === 'success'
     } catch (reason) { setError(`${account.label}：${checkinFailure(reason, account)}`); return false }
     finally { setBusy((current) => { const next = new Set(current); next.delete(account.id); return next }) }
@@ -107,7 +109,7 @@ export default function CheckinsPage() {
       const counts = countBatchOutcomes(results.map((item) => item.status))
       setNotice(`签到结果：成功 ${counts.success}，部分完成 ${counts.partial}，失败 ${counts.failed}，取消 ${counts.cancelled}，待确认 ${counts.unknown}${eligible.length > admitted.length ? `，跳过 ${eligible.length - admitted.length} 个进行中或待确认账号` : ''}`)
       setNoticeTone(batchNoticeTone(counts))
-      await load(undefined, { silent: true, force: true })
+      refresh()
     } catch (reason) {
       setError(`批量签到未完成：${siteErrorMessage(reason)}；请刷新后核实各账号结果`)
     } finally { setBulk(null) }
@@ -119,13 +121,17 @@ export default function CheckinsPage() {
       icon={CalendarCheck2}
       title="签到中心"
       tone="blue"
-      actions={<><button className="primary-button" type="button" disabled={Boolean(bulk) || !targets.length} onClick={() => void runBulk()}>{bulk ? <RefreshCw className="spin" size={16} /> : <Play size={16} />}{bulk ? '签到进行中' : '全部签到'}</button><button className="icon-button icon-button--surface" type="button" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await load(undefined, { silent: true, force: true }) } finally { setRefreshing(false) } }} aria-label="刷新签到数据"><RefreshCw size={17} className={refreshing ? 'spin' : undefined} /></button></>}
+      actions={<><button className="primary-button" type="button" disabled={!inventory || Boolean(bulk) || !targets.length} onClick={() => void runBulk()}>{bulk ? <RefreshCw className="spin" size={16} /> : <Play size={16} />}{bulk ? '签到进行中' : '全部签到'}</button><button className="icon-button icon-button--surface" type="button" disabled={refreshing} onClick={refresh} aria-label="刷新签到数据"><RefreshCw size={17} className={refreshing ? 'spin' : undefined} /></button></>}
     />
     <SiteTaskNotice kinds={['checkin']} siteId={siteFilter} />
-    <section className="compact-summary"><span><strong>{targets.length}</strong>可签到账号</span><span><strong>{successCount}</strong>成功记录</span><span><strong>{alreadyCount}</strong>已签到记录</span><span><strong>{attentionCount}</strong>需要处理</span></section>
-    <div className="filter-bar checkin-toolbar"><div className="segmented-control" aria-label="签到视图"><button className={view === 'accounts' ? 'is-active' : ''} type="button" onClick={() => setView('accounts')}><Users size={14} />账号</button><button className={view === 'history' ? 'is-active' : ''} type="button" onClick={() => setView('history')}><History size={14} />记录</button></div><select value={siteFilter} onChange={(event) => setSiteFilter(Number(event.target.value))} aria-label="签到站点"><option value={0}>全部站点</option>{sites.map((site) => <option value={site.id} key={site.id}>{site.name}</option>)}</select>{view === 'history' && <select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="签到状态"><option value="all">全部结果</option><option value="success">成功</option><option value="already_checked">已签到</option><option value="browser_required">需浏览器</option><option value="unsupported">不支持</option><option value="failed">失败</option></select>}<span className="filter-count"><CalendarCheck2 size={14} />{view === 'accounts' ? `${visibleAccounts.length} 个账号` : `${visibleAttempts.length} 条记录`}</span></div>
+    <section className="compact-summary"><span><strong>{inventory ? targets.length : '—'}</strong>可签到账号</span><span><strong>{histories ? successCount : '—'}</strong>成功记录</span><span><strong>{histories ? alreadyCount : '—'}</strong>已签到记录</span><span><strong>{inventory ? attentionCount : '—'}</strong>需要处理</span></section>
+    <div className="filter-bar checkin-toolbar"><div className="segmented-control" aria-label="签到视图"><button className={view === 'accounts' ? 'is-active' : ''} type="button" onClick={() => setView('accounts')}><Users size={14} />账号</button><button className={view === 'history' ? 'is-active' : ''} type="button" onClick={() => setView('history')}><History size={14} />记录</button></div><select value={siteFilter} disabled={!inventory} onChange={(event) => setSiteFilter(Number(event.target.value))} aria-label="签到站点"><option value={0}>全部站点</option>{sites.map((site) => <option value={site.id} key={site.id}>{site.name}</option>)}</select>{view === 'history' && <select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="签到状态"><option value="all">全部结果</option><option value="success">成功</option><option value="already_checked">已签到</option><option value="browser_required">需浏览器</option><option value="unsupported">不支持</option><option value="failed">失败</option></select>}<span className="filter-count"><CalendarCheck2 size={14} />{view === 'accounts' ? `${inventory ? visibleAccounts.length : '—'} 个账号` : `${histories && (!siteFilter || inventory) ? visibleAttempts.length : '—'} 条记录`}</span></div>
     {notice && <OperationNotice tone={noticeTone} persistent={noticeTone !== 'success'} onDismiss={() => setNotice('')}>{notice}</OperationNotice>}{error && accounts.length > 0 && <OperationNotice tone="error">{error}</OperationNotice>}
-    {loading ? <LoadingState label="正在加载签到数据" /> : error && !accounts.length ? <ErrorState message={error} retry={() => void load(undefined, { force: true })} /> : !accounts.length ? <EmptyState label="请先添加站点账号" /> : view === 'accounts' ? <AccountCheckinList accounts={visibleAccounts} siteMap={siteMap} busy={new Set([...busy, ...maintenanceBusy])} unconfirmed={unconfirmed} tasks={maintenanceTasks} run={(account) => void runOne(account)} /> : !visibleAttempts.length ? <EmptyState label="当前筛选条件下暂无签到记录" /> : <div className="records-panel checkin-records"><div className="record-head checkin-grid"><span>账号 / 站点</span><span>结果</span><span>日期 / 触发</span><span>状态说明</span><span>完成时间</span><span>操作</span></div>{visibleAttempts.map((attempt) => { const account = accountMap.get(attempt.site_account_id); const site = account ? siteMap.get(account.site_id) : undefined; return <CheckinRow key={attempt.id} tasks={maintenanceTasks} attempt={attempt} account={account} site={site} busy={Boolean(account && (busy.has(account.id) || maintenanceBusy.has(account.id)))} unconfirmed={Boolean(account && unconfirmed.has(account.id))} rerun={() => account && void runOne(account)} /> })}</div>}
+    <ReadFeedback label="签到账号" read={{ ...inventoryRead, data: inventory }} retryLabel="重试签到账号" showLoading={view === 'accounts'} />
+    <ReadFeedback label="签到记录" read={{ ...attemptsRead, data: histories }} retryLabel="重试签到记录" showLoading={view === 'history'} />
+    {view === 'accounts' ? inventory ? !accounts.length ? <EmptyState label="请先添加站点账号" /> : <AccountCheckinList accounts={visibleAccounts} siteMap={siteMap} busy={new Set([...busy, ...maintenanceBusy])} unconfirmed={unconfirmed} tasks={maintenanceTasks} run={(account) => void runOne(account)} /> : null
+      : !histories || (siteFilter && !inventory) ? null : !visibleAttempts.length ? <EmptyState label="当前筛选条件下暂无签到记录" /> : <div className="records-panel checkin-records"><div className="record-head checkin-grid"><span>账号 / 站点</span><span>结果</span><span>日期 / 触发</span><span>状态说明</span><span>完成时间</span><span>操作</span></div>{visibleAttempts.map((attempt) => { const account = accountMap.get(attempt.site_account_id); const site = account ? siteMap.get(account.site_id) : undefined; return <CheckinRow key={attempt.id} tasks={maintenanceTasks} attempt={attempt} account={account} site={site} busy={Boolean(account && (busy.has(account.id) || maintenanceBusy.has(account.id)))} unconfirmed={Boolean(account && unconfirmed.has(account.id))} rerun={() => account && void runOne(account)} /> })}</div>}
+
   </div>
 }
 

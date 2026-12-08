@@ -3,23 +3,21 @@ import { Activity, BarChart3, ChevronDown, CircleDollarSign, Gauge, LineChart, L
 import { getDashboard, getStats, getStatsFilterOptions, getUsageTrend } from '../api'
 import HelpTip from '../components/HelpTip'
 import useReadSnapshot from '../components/useReadSnapshot'
-import type { CostBasis, CostSource, CostStatus, DashboardRange, DashboardSnapshot, MetricPoint, StatsEntry, StatsFilterOptions, StatsSnapshot } from '../types'
+import ReadFeedback from '../components/ReadFeedback'
+import type { CostBasis, CostSource, CostStatus, DashboardRange, MetricPoint, StatsEntry, StatsSnapshot } from '../types'
 import { donutSlicePath, donutSlices } from './donutGeometry'
-import { EmptyState, ErrorState, formatMoney, formatNumber, LoadingState, PageHeader, successTone } from './shared'
+import { EmptyState, formatMoney, formatNumber, LoadingState, PageHeader, successTone } from './shared'
 import { analyzeCostSummary, COST_BASIS_FILTER_OPTIONS, COST_SOURCE_FILTER_OPTIONS, COST_STATUS_FILTER_OPTIONS } from '../costSemantics.ts'
 import { moneyDigits } from '../format.ts'
 import { balanceHistoryNotice, balanceHistoryOverlay, balanceScheduleCaption, dailyComparisonLabel, formatBalanceAmount, formatBalanceComparisonTime, formatDailyDelta, selectBalanceCurrencies } from './balanceHistoryChart.ts'
 import type { BalanceChartPoint, BalanceHistoryDays, BalanceHistoryInput } from './balanceHistoryChart.ts'
 import { startBalanceHistoryPolling } from './balanceHistoryPolling.ts'
-import { refreshedBalanceHistory } from './balanceHistorySnapshot.ts'
+import { refreshedBalanceHistory, type BalanceSnapshot } from './balanceHistorySnapshot.ts'
 import { statsDistribution } from './statsDistribution.ts'
 import type { DistributionItem, DistributionMode } from './statsDistribution.ts'
 import './statsPresentation.css'
 
 export default function StatsPage() {
-  const [snapshot, setSnapshot] = useState<StatsSnapshot | null>(null)
-  const [dashboard, setDashboard] = useState<DashboardSnapshot | null>(null)
-  const [options, setOptions] = useState<StatsFilterOptions>({ channel_names: [], models: [] })
   const [range, setRange] = useState<DashboardRange>('today')
   const [channel, setChannel] = useState('')
   const [model, setModel] = useState('')
@@ -31,53 +29,51 @@ export default function StatsPage() {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [balanceDays, setBalanceDays] = useState<BalanceHistoryDays>(14)
   const loadSequence = useRef(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [refreshing, setRefreshing] = useState(false)
+  const mainReading = useRef(false)
+  const [balance, setBalance] = useState<BalanceSnapshot>()
+  const appliedBalanceSource = useRef<StatsSnapshot>()
   const [balanceReadError, setBalanceReadError] = useState('')
+  const balancePolling = useRef<{ refresh: () => void } | null>(null)
+  const filters = useMemo(() => ({ range, channel_name: channel, model, cost_source: costSource, cost_status: costStatus, cost_basis: costBasis }), [channel, costBasis, costSource, costStatus, model, range])
+  const readStats = useCallback((signal: AbortSignal) => {
+    const version = ++loadSequence.current
+    mainReading.current = true
+    const finished = () => { if (version === loadSequence.current) mainReading.current = false }
+    signal.addEventListener('abort', finished, { once: true })
+    return getStats(filters, signal).finally(() => { signal.removeEventListener('abort', finished); finished() })
+  }, [filters])
+  const statsRead = useReadSnapshot(JSON.stringify(filters), readStats)
+  const readDashboard = useCallback((signal: AbortSignal) => getDashboard(filters, signal), [filters])
+  const dashboardRead = useReadSnapshot(JSON.stringify(filters), readDashboard)
+  const readOptions = useCallback((signal: AbortSignal) => getStatsFilterOptions(range, signal), [range])
+  const optionsRead = useReadSnapshot(range, readOptions)
+  const snapshot = statsRead.data
+  const dashboard = dashboardRead.data
+  const options = optionsRead.data
 
-  // 手动刷新不带 AbortSignal，切换区间/筛选时旧请求不会被取消，
-  // 因此按序号丢弃过期响应，避免旧区间的数字落在新筛选标签下。
-  const load = useCallback(async (signal?: AbortSignal) => {
-    const sequence = ++loadSequence.current
-    setLoading(true); setError(''); setBalanceReadError('')
-    setSnapshot(null)
-    setDashboard(null)
-    try {
-      const [data, filterOptions, dashboardData] = await Promise.all([
-        getStats({ range, channel_name: channel, model, cost_source: costSource, cost_status: costStatus, cost_basis: costBasis }, signal),
-        getStatsFilterOptions(range, signal),
-        getDashboard({ range, channel_name: channel, model, cost_source: costSource, cost_status: costStatus, cost_basis: costBasis }, signal),
-      ])
-      if (signal?.aborted || sequence !== loadSequence.current) return
-      setSnapshot(data)
-      setOptions(filterOptions)
-      setDashboard(dashboardData)
-    }
-    catch (reason) { if (!signal?.aborted && sequence === loadSequence.current) setError(reason instanceof Error ? reason.message : '数据面板加载失败') }
-    finally { if (!signal?.aborted && sequence === loadSequence.current) setLoading(false) }
-  }, [channel, costBasis, costSource, costStatus, model, range])
-
-  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort() }, [load])
   useEffect(() => {
-    const polling = startBalanceHistoryPolling(async (signal) => {
-      const sequence = loadSequence.current
-      const data = await getStats({ range, channel_name: channel, model, cost_source: costSource, cost_status: costStatus, cost_basis: costBasis }, signal)
-      return { data, sequence }
-    }, ({ data, sequence }) => {
-      if (sequence !== loadSequence.current) return
-      const degraded = data.balance_history_status === 'unavailable' || data.balance_history_status === 'partial_history'
-      setBalanceReadError(degraded ? '本次余额历史未完整读取，保留上次已确认的记录。' : '')
-      setSnapshot((previous) => previous ? { ...previous, ...refreshedBalanceHistory(previous, data) } : previous)
-    }, setBalanceReadError, { version: () => loadSequence.current })
-    return polling.stop
-  }, [channel, costBasis, costSource, costStatus, model, range])
+    if (statsRead.error) { setBalanceReadError(statsRead.error); return }
+    if (!snapshot || appliedBalanceSource.current === snapshot) return
+    appliedBalanceSource.current = snapshot
+    setBalance((previous) => refreshedBalanceHistory(previous, snapshot))
+    setBalanceReadError(snapshot.balance_history_status === 'unavailable' || snapshot.balance_history_status === 'partial_history' ? '本次余额历史未完整读取，保留已确认记录。' : '')
+  }, [snapshot, statsRead.error])
+  useEffect(() => {
+    const polling = startBalanceHistoryPolling<StatsSnapshot>((signal) => getStats({ range: 'today' }, signal), (data) => {
+      setBalance((previous) => refreshedBalanceHistory(previous, data))
+      setBalanceReadError(data.balance_history_status === 'unavailable' || data.balance_history_status === 'partial_history' ? '本次余额历史未完整读取，保留已确认记录。' : '')
+    }, setBalanceReadError, { version: () => loadSequence.current, canRead: () => !mainReading.current })
+    balancePolling.current = polling
+    return () => { polling.stop(); balancePolling.current = null }
+  }, [])
+  const retryBalance = useCallback(() => balancePolling.current?.refresh(), [])
   const trendFilters = useMemo(() => ({ range: trendRange, channel_name: channel, model, cost_source: costSource, cost_status: costStatus, cost_basis: costBasis }), [channel, costBasis, costSource, costStatus, model, trendRange])
   const readTrend = useCallback((signal: AbortSignal) => getUsageTrend(trendFilters, signal), [trendFilters])
   const trend = useReadSnapshot(JSON.stringify(trendFilters), readTrend)
+  const refreshing = statsRead.loading || dashboardRead.loading || optionsRead.loading || trend.loading
   const entries = snapshot?.stats || []
   const totals = useMemo(() => sumStats(entries), [entries])
-  const totalTokens = (dashboard?.totals.input_tokens || 0) + (dashboard?.totals.output_tokens || 0)
+  const totalTokens = dashboard ? (dashboard.totals.input_tokens || 0) + (dashboard.totals.output_tokens || 0) : undefined
   const costSummary = snapshot?.cost_summary ?? dashboard?.cost_summary ?? null
   const costMoney = [
     costSummary?.recorded_cost_usd,
@@ -89,8 +85,8 @@ export default function StatsPage() {
   const recordedDistribution = useMemo(() => statsDistribution(entries, 'model', 'cost'), [entries])
   const costAmount = costView.status === 'ready' ? costView.amountText
     : recordedDistribution.items.length ? formatMoney(recordedDistribution.total) : '—'
-  const balanceSchedule = snapshot?.balance_schedule
-  const balanceAsOf = snapshot?.balance_as_of_day || formatShanghaiDay(new Date())
+  const balanceSchedule = balance?.balance_schedule
+  const balanceAsOf = balance?.balance_as_of_day || formatShanghaiDay(new Date())
 
   return (
     <div className="workspace-page data-dashboard-page">
@@ -102,30 +98,32 @@ export default function StatsPage() {
           <div className="range-control" role="radiogroup" aria-label="数据面板时间范围">
             {([['today', '今日'], ['this_week', '本周'], ['this_month', '本月']] as const).map(([value, label]) => <button className={range === value ? 'is-active' : ''} type="button" role="radio" aria-checked={range === value} onClick={() => { setChannel(''); setModel(''); setCostSource(''); setCostStatus(''); setCostBasis(''); setRange(value) }} key={value}>{label}</button>)}
           </div>
-          <button className="icon-button icon-button--surface" type="button" disabled={refreshing} onClick={async () => { setRefreshing(true); trend.refresh(); try { await load() } finally { setRefreshing(false) } }} aria-label="刷新数据面板"><RefreshCw size={17} className={refreshing ? 'spin' : undefined} /></button>
+          <button className="icon-button icon-button--surface" type="button" disabled={refreshing} onClick={() => { statsRead.refresh(); dashboardRead.refresh(); optionsRead.refresh(); trend.refresh() }} aria-label="刷新数据面板"><RefreshCw size={17} className={refreshing ? 'spin' : undefined} /></button>
         </>}
       />
 
       <div className="filter-bar">
-        <select value={channel} onChange={(event) => setChannel(event.target.value)} aria-label="数据面板渠道"><option value="">全部渠道</option>{options.channel_names.map((item) => <option key={item}>{item}</option>)}</select>
-        <select value={model} onChange={(event) => setModel(event.target.value)} aria-label="数据面板模型"><option value="">全部模型</option>{options.models.map((item) => <option key={item}>{item}</option>)}</select>
+        <select value={channel} disabled={!options} onChange={(event) => setChannel(event.target.value)} aria-label="数据面板渠道"><option value="">全部渠道</option>{channel && !options?.channel_names.includes(channel) && <option value={channel}>{channel}</option>}{(options?.channel_names || []).map((item) => <option key={item}>{item}</option>)}</select>
+        <select value={model} disabled={!options} onChange={(event) => setModel(event.target.value)} aria-label="数据面板模型"><option value="">全部模型</option>{model && !options?.models.includes(model) && <option value={model}>{model}</option>}{(options?.models || []).map((item) => <option key={item}>{item}</option>)}</select>
         <select value={costSource} onChange={(event) => setCostSource(event.target.value as CostSource | '')} aria-label="数据面板费用估算来源">{COST_SOURCE_FILTER_OPTIONS.map((item) => <option value={item.value} key={item.value || 'all'}>{item.label}</option>)}</select>
         <select value={costStatus} onChange={(event) => setCostStatus(event.target.value as CostStatus | '')} aria-label="数据面板费用状态">{COST_STATUS_FILTER_OPTIONS.map((item) => <option value={item.value} key={item.value || 'all'}>{item.label}</option>)}</select>
         <select value={costBasis} onChange={(event) => setCostBasis(event.target.value as CostBasis | '')} aria-label="数据面板费用计费方式">{COST_BASIS_FILTER_OPTIONS.map((item) => <option value={item.value} key={item.value || 'all'}>{item.label}</option>)}</select>
         {(channel || model || costSource || costStatus || costBasis) && <button className="icon-button icon-button--surface" type="button" onClick={() => { setChannel(''); setModel(''); setCostSource(''); setCostStatus(''); setCostBasis('') }} aria-label="清除数据面板筛选" title="清除筛选"><RefreshCw size={15} /></button>}
       </div>
 
-      {snapshot && dashboard && <section className="stat-kpis">
-        <MiniKPI icon={Zap} label="请求总量" value={formatNumber(totals.total)} meta={`${formatNumber(totals.success)} 成功`} />
-        <MiniKPI icon={Gauge} label="成功率" value={totals.total ? `${(totals.success / totals.total * 100).toFixed(1)}%` : '—'} meta={`${formatNumber(totals.error)} 失败`} />
-        <MiniKPI icon={Activity} label="Token 总量" value={formatNumber(totalTokens)} meta={`${formatNumber(dashboard.totals.cache_read_tokens)} 缓存命中`} />
+      <ReadFeedback label="筛选选项" read={optionsRead} retryLabel="重试筛选选项" />
+      <section className="stat-kpis" aria-label="统计汇总">
+        <MiniKPI icon={Zap} label="请求总量" value={snapshot ? formatNumber(totals.total) : '—'} meta={snapshot ? `${formatNumber(totals.success)} 成功` : '统计暂不可用'} />
+        <MiniKPI icon={Gauge} label="成功率" value={snapshot && totals.total ? `${(totals.success / totals.total * 100).toFixed(1)}%` : '—'} meta={snapshot ? `${formatNumber(totals.error)} 失败` : '统计暂不可用'} />
+        <MiniKPI icon={Activity} label="Token 总量" value={totalTokens === undefined ? '—' : formatNumber(totalTokens)} meta={dashboard ? `${formatNumber(dashboard.totals.cache_read_tokens)} 缓存命中` : '汇总暂不可用'} />
         <article className={`stats-cost-kpi stats-cost-kpi--${costView.coverageState}`}>
           <span><CircleDollarSign size={17} /></span>
           <div>
             <small className="stats-kpi-label">已记录费用 · USD<HelpTip label="已记录费用" text={`本地记录金额，尚未与上游账单对账。${costView.coverageText}；未记录的费用不计为零。来源与金额可在下方渠道、模型明细中查看。`} /></small><strong>{costAmount}</strong>
           </div>
         </article>
-      </section>}
+      </section>
+      <ReadFeedback label="数据汇总" read={dashboardRead} retryLabel="重试数据汇总" />
 
       <div className="stats-charts-grid">
       <section className="trend-workbench data-dashboard-trend" aria-label="用量走势">
@@ -139,14 +137,15 @@ export default function StatsPage() {
             </div>
           </div>
         </header>
-        {trend.error ? <ErrorState message={trend.error} retry={trend.refresh} /> : trend.loading && !trend.data ? <LoadingState label="正在读取用量走势" /> : <CombinedTrendChart points={trend.data || []} mode={chartMode} />}
+        <ReadFeedback label="用量走势" read={trend} retryLabel="重试用量走势" />
+        {trend.data ? <CombinedTrendChart points={trend.data} mode={chartMode} /> : null}
       </section>
-      {snapshot ? <BalanceHistoryPanel points={snapshot.balance_history || []} schedule={balanceSchedule} days={balanceDays} asOfDay={balanceAsOf} onDaysChange={setBalanceDays} historyStatus={snapshot.balance_history_status} readError={balanceReadError} /> : <section className="balance-change-panel"><LoadingState label="正在读取余额变化" /></section>}
+      {balance ? <BalanceHistoryPanel points={balance.balance_history || []} schedule={balanceSchedule} days={balanceDays} asOfDay={balanceAsOf} onDaysChange={setBalanceDays} historyStatus={balance.balance_history_status} readError={balanceReadError} retry={retryBalance} retryDisabled={statsRead.loading} /> : <section className="balance-change-panel" aria-label="余额变化"><header><h2>余额变化</h2></header><ReadFeedback label="余额记录" read={{ loading: statsRead.loading, error: balanceReadError, refresh: retryBalance }} retryLabel="重试余额记录" busyLabel="等待统计读取完成。" /></section>}
       </div>
 
-      {!loading && !error && entries.length > 0 ? <StatsDistribution entries={entries} /> : null}
-
-      {loading ? <LoadingState label="正在计算数据面板" /> : error ? <ErrorState message={error} retry={() => void load()} /> : entries.length === 0 ? <EmptyState label="当前范围暂无统计数据" /> : (
+      {snapshot && entries.length > 0 ? <StatsDistribution entries={entries} /> : null}
+      <ReadFeedback label="统计数据" read={statsRead} retryLabel="重试统计数据" showLoading={false} />
+      {!snapshot ? statsRead.loading ? <LoadingState label="正在计算数据面板" /> : null : entries.length === 0 ? <EmptyState label="当前范围暂无统计数据" /> : (
         <section className={`stats-records-wrap${detailsOpen ? ' is-open' : ''}`}>
           <button className="stats-records-toggle" type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
             <span><List size={16} /><strong>渠道 / 模型明细</strong><em>{entries.length} 项</em></span>
@@ -372,7 +371,7 @@ function DistributionList({ items, mode }: { items: DistributionItem[]; mode: Di
   </div>
 }
 
-function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange, historyStatus, readError }: { points: BalanceHistoryInput[]; schedule: unknown; days: BalanceHistoryDays; asOfDay?: string; onDaysChange: (value: BalanceHistoryDays) => void; historyStatus?: string; readError?: string }) {
+function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange, historyStatus, readError, retry, retryDisabled }: { points: BalanceHistoryInput[]; schedule: unknown; days: BalanceHistoryDays; asOfDay?: string; onDaysChange: (value: BalanceHistoryDays) => void; historyStatus?: string; readError?: string; retry: () => void; retryDisabled?: boolean }) {
   const overlay = useMemo(() => balanceHistoryOverlay(points, days, asOfDay), [points, days, asOfDay])
   const [requestedCurrencies, setRequestedCurrencies] = useState<string[]>([])
   const [activeDay, setActiveDay] = useState<string | null>(null)
@@ -413,6 +412,7 @@ function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange, hi
         </div>
       </div>
     </header>
+    <ReadFeedback label="余额记录" read={{ data: points, loading: Boolean(retryDisabled), error: readError || '', refresh: retry }} retryLabel="重试余额记录" showLoading={false} busyLabel="等待统计读取完成。" />
     {charts.length ? <>
       <div className="balance-history-series-controls">
         {charts.map((chart, index) => <div className={`balance-history-currency-summary balance-series-${index}`} data-currency={chart.currency} key={index}>

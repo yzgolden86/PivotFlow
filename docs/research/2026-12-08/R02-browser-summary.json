@@ -1,0 +1,419 @@
+{
+  "report_sha256": "5d96211619ed17d76688b4ecc939b3b970536d23e81051f4ca679d7cf2fcd07a",
+  "report_relative_path": ".superpowers/sdd/2026-12-08-local-read-isolation-plan/browser-review-final-3-20261208/result.json",
+  "pass": true,
+  "checks": [
+    {
+      "case": "stats-stats-failure",
+      "pass": true,
+      "evidence": "stats-stats-failure.jpg",
+      "seconds": 1.046
+    },
+    {
+      "case": "stats-stats-timeout",
+      "pass": true,
+      "evidence": "stats-stats-timeout.jpg",
+      "seconds": 2.069
+    },
+    {
+      "case": "stats-options-failure",
+      "pass": true,
+      "evidence": "stats-options-failure.jpg",
+      "seconds": 1.28
+    },
+    {
+      "case": "stats-options-slow",
+      "pass": true,
+      "evidence": "stats-options-slow.jpg",
+      "seconds": 1.122
+    },
+    {
+      "case": "stats-options-timeout",
+      "pass": true,
+      "evidence": "stats-options-timeout.jpg",
+      "seconds": 9.632
+    },
+    {
+      "case": "stats-dashboard-failure",
+      "pass": true,
+      "evidence": "stats-dashboard-failure.jpg",
+      "seconds": 1.331
+    },
+    {
+      "case": "stats-dashboard-slow",
+      "pass": true,
+      "evidence": "stats-dashboard-slow.jpg",
+      "seconds": 1.486
+    },
+    {
+      "case": "stats-dashboard-timeout",
+      "pass": true,
+      "evidence": "stats-dashboard-timeout.jpg",
+      "seconds": 2.002
+    },
+    {
+      "case": "stats-trend-failure",
+      "pass": true,
+      "evidence": "stats-trend-failure.jpg",
+      "seconds": 1.292
+    },
+    {
+      "case": "stats-trend-slow",
+      "pass": true,
+      "evidence": "stats-trend-slow.jpg",
+      "seconds": 0.851
+    },
+    {
+      "case": "stats-trend-timeout",
+      "pass": true,
+      "evidence": "stats-trend-timeout.jpg",
+      "seconds": 1.972
+    },
+    {
+      "case": "logs-logs-failure",
+      "pass": true,
+      "evidence": "logs-logs-failure.jpg",
+      "seconds": 0.849
+    },
+    {
+      "case": "logs-logs-timeout",
+      "pass": true,
+      "evidence": "logs-logs-timeout.jpg",
+      "seconds": 1.621
+    },
+    {
+      "case": "logs-bootstrap-failure",
+      "pass": true,
+      "evidence": "logs-bootstrap-failure.jpg",
+      "seconds": 0.899
+    },
+    {
+      "case": "logs-bootstrap-slow",
+      "pass": true,
+      "evidence": "logs-bootstrap-slow.jpg",
+      "seconds": 0.626
+    },
+    {
+      "case": "logs-bootstrap-timeout",
+      "pass": true,
+      "evidence": "logs-bootstrap-timeout.jpg",
+      "seconds": 1.606
+    },
+    {
+      "case": "logs-settings-failure",
+      "pass": true,
+      "evidence": "logs-settings-failure.jpg",
+      "seconds": 0.664
+    },
+    {
+      "case": "logs-settings-slow",
+      "pass": true,
+      "evidence": "logs-settings-slow.jpg",
+      "seconds": 0.566
+    },
+    {
+      "case": "logs-settings-timeout",
+      "pass": true,
+      "evidence": "logs-settings-timeout.jpg",
+      "seconds": 1.526
+    },
+    {
+      "case": "checkins-inventory-failure",
+      "pass": true,
+      "evidence": "checkins-inventory-failure.jpg",
+      "seconds": 1.525
+    },
+    {
+      "case": "checkins-inventory-timeout",
+      "pass": true,
+      "evidence": "checkins-inventory-timeout.jpg",
+      "seconds": 1.683
+    },
+    {
+      "case": "checkins-attempts-failure",
+      "pass": true,
+      "evidence": "checkins-attempts-failure.jpg",
+      "seconds": 1.216
+    },
+    {
+      "case": "checkins-attempts-slow",
+      "pass": true,
+      "evidence": "checkins-attempts-slow.jpg",
+      "seconds": 0.72
+    },
+    {
+      "case": "checkins-attempts-timeout",
+      "pass": true,
+      "evidence": "checkins-attempts-timeout.jpg",
+      "seconds": 1.646
+    },
+    {
+      "case": "logs-active-failure",
+      "pass": true,
+      "evidence": "logs-active-failure.jpg",
+      "seconds": 0.908
+    },
+    {
+      "case": "logs-active-timeout",
+      "pass": true,
+      "evidence": "logs-active-timeout.jpg",
+      "seconds": 1.57
+    },
+    {
+      "case": "logs-debug-failure",
+      "pass": true,
+      "evidence": "logs-debug-failure.jpg",
+      "seconds": 0.856
+    },
+    {
+      "case": "logs-debug-timeout",
+      "pass": true,
+      "evidence": "logs-debug-timeout.jpg",
+      "seconds": 1.674
+    },
+    {
+      "case": "stats-stats-failure-poll-recovery",
+      "pass": true,
+      "evidence": "stats-stats-failure-poll-recovery.jpg",
+      "seconds": 0.669
+    },
+    {
+      "case": "stats-stats-failure-balance-end",
+      "pass": true,
+      "evidence": "stats-stats-failure-balance-end.jpg",
+      "seconds": 1.277
+    },
+    {
+      "case": "stats-stale-refresh",
+      "pass": true,
+      "evidence": "stats-stale-refresh.jpg",
+      "seconds": 1.201
+    },
+    {
+      "case": "stats-unmount-recovery",
+      "pass": true,
+      "evidence": "stats-unmount-recovery.jpg",
+      "seconds": 1.248
+    },
+    {
+      "case": "logs-stale-refresh",
+      "pass": true,
+      "evidence": "logs-stale-refresh.jpg",
+      "seconds": 0.662
+    },
+    {
+      "case": "logs-unmount-recovery",
+      "pass": true,
+      "evidence": "logs-unmount-recovery.jpg",
+      "seconds": 1.108
+    },
+    {
+      "case": "checkins-stale-refresh",
+      "pass": true,
+      "evidence": "checkins-stale-refresh.jpg",
+      "seconds": 0.73
+    },
+    {
+      "case": "checkins-unmount-recovery",
+      "pass": true,
+      "evidence": "checkins-unmount-recovery.jpg",
+      "seconds": 1.09
+    },
+    {
+      "case": "stats-late-success",
+      "pass": true,
+      "evidence": "stats-late-success.jpg",
+      "seconds": 0.967
+    },
+    {
+      "case": "stats-late-error",
+      "pass": true,
+      "evidence": "stats-late-error.jpg",
+      "seconds": 0.894
+    },
+    {
+      "case": "logs-late-success",
+      "pass": true,
+      "evidence": "logs-late-success.jpg",
+      "seconds": 0.547
+    },
+    {
+      "case": "logs-late-error",
+      "pass": true,
+      "evidence": "logs-late-error.jpg",
+      "seconds": 0.701
+    },
+    {
+      "case": "stats-balance-newer-snapshot",
+      "pass": true,
+      "evidence": "stats-balance-newer-snapshot.jpg",
+      "seconds": 1.025
+    },
+    {
+      "case": "stats-poll-late-success",
+      "pass": true,
+      "evidence": "stats-poll-late-success.jpg",
+      "seconds": 0.717
+    },
+    {
+      "case": "stats-poll-late-error",
+      "pass": true,
+      "evidence": "stats-poll-late-error.jpg",
+      "seconds": 0.833
+    },
+    {
+      "case": "stats-empty",
+      "pass": true,
+      "evidence": "stats-empty.jpg",
+      "seconds": 0.665
+    },
+    {
+      "case": "logs-empty",
+      "pass": true,
+      "evidence": "logs-empty.jpg",
+      "seconds": 0.422
+    },
+    {
+      "case": "checkins-empty",
+      "pass": true,
+      "evidence": "checkins-empty.jpg",
+      "seconds": 0.487
+    },
+    {
+      "case": "stats-options-failure-keyboard-persistent-390",
+      "pass": true,
+      "evidence": "stats-options-failure-keyboard-persistent-390.jpg",
+      "seconds": 5.29
+    },
+    {
+      "case": "stats-options-failure-long-390",
+      "pass": true,
+      "evidence": "stats-options-failure-long-390.jpg",
+      "seconds": 0.878
+    },
+    {
+      "case": "stats-stats-failure-1280",
+      "pass": true,
+      "evidence": "stats-stats-failure-1280.jpg",
+      "seconds": 1.042
+    },
+    {
+      "case": "stats-dashboard-failure-dark",
+      "pass": true,
+      "evidence": "stats-dashboard-failure-dark.jpg",
+      "seconds": 1.259
+    },
+    {
+      "case": "logs-bootstrap-failure-390",
+      "pass": true,
+      "evidence": "logs-bootstrap-failure-390.jpg",
+      "seconds": 0.82
+    },
+    {
+      "case": "checkins-inventory-failure-390",
+      "pass": true,
+      "evidence": "checkins-inventory-failure-390.jpg",
+      "seconds": 0.845
+    },
+    {
+      "case": "checkins-attempts-failure-1024",
+      "pass": true,
+      "evidence": "checkins-attempts-failure-1024.jpg",
+      "seconds": 1.048
+    },
+    {
+      "case": "stats-partial-recovery",
+      "pass": true,
+      "evidence": "stats-partial-recovery.jpg",
+      "seconds": 1.379
+    },
+    {
+      "case": "stats-balance-busy-retry",
+      "pass": true,
+      "evidence": "stats-balance-busy-retry.jpg",
+      "seconds": 1.535
+    },
+    {
+      "case": "checkins-completion-after-unmount",
+      "pass": true,
+      "evidence": "checkins-completion-after-unmount.jpg",
+      "seconds": 3.216
+    }
+  ],
+  "unexpected_events": [],
+  "server_closed": true,
+  "environment": {
+    "source_commit": "1eb47f5ca3fbdfb9ffad13e891481be43c417155",
+    "assets": {
+      "sha256": "479b9564eb0db56dae82179f5e863cf7283ee43c9dff6b50990a3075b75bd371",
+      "file_count": 52
+    },
+    "test_sources": {
+      "account_flow_smoke.py": "7447484e84e8b94b0bb1010313c9ee3793550cf8330ee33e53a9c19261ee8585",
+      "admin_operations_smoke.py": "b1e7e4f517e3c3614cea4c89faa65447f2653a5afd419cba7a94227c73cdf8d7",
+      "analytics_ui_smoke.py": "ef703459d11e1e98ddef748660c5a00961293a0487b481ec057e91aac71ae4a6",
+      "browser_import_smoke.py": "55f3c998915649a230f84a8c2f105aafe82533b977fdc4e6120a1f9e9fd69b1b",
+      "channel_key_editor_ui_smoke.py": "af27bc9af04970a60ed57101fbf03c9ed7850467aaf7e5db331ebca4ebd9ee36",
+      "channel_read_scope_smoke.py": "ab79be6a3c9b201dcb9aa6e49870e0aa2518ec8c88d0a40fdf95aba43b111ac6",
+      "console_alignment_daily_smoke.py": "c88d49856bfc8d3d28ec14482de1c61dac81d97224b42e00f332a5ed06819aca",
+      "console_announcement_detail_check.py": "f2e41738b5e4fadc79dc0627c7e382c812cedb036cce258d96b377d453212bc3",
+      "console_followup_smoke.py": "d25034f6470d5961da692c232959a4986b16e9b6671e982ba02728dc45e46d79",
+      "console_history_smoke.py": "6ee93be8716a6d452c4e5a35216910db3f8ca4f8c243f57e7f455221ce2040a7",
+      "console_interval_balance_smoke.py": "7f8bd203d0d0e14c152507c7400268208633c11fb7dbce6670a6922cbe16892b",
+      "console_layout_smoke.py": "9f94b9cb964bd717ef406b757d1e41a15950e33cbafa934bdea37d9bb7568a9d",
+      "console_ui_polish_stage2_smoke.py": "1914acebccc22fd5f9e74fda715cb128907dd2e59ef7b6cff1e4eec4b5bac5ef",
+      "console_ui_review.py": "33a2f080d3784c8660fd355f6966007d23483ad47da48238d2c57b47bbce8b1c",
+      "console_ui_smoke.py": "5a0c75ad68956a6eab071905a6afb238f2f91037549b1d0e0bdd297e28627955",
+      "console_visual_regression.py": "35099c46c452d124348bb2300734719c0e0e1053b194b5a31cd4692efc13e5da",
+      "docs_screenshots.py": "96e11c52597863bdce56940d74a9b0c2859d56a8f0d9bc95a3d8cc65f2484dff",
+      "key_health_ui_smoke.py": "646241af5df56174c52a796fbc4d4558ce752dffc46ea52583e67da5fd5170cd",
+      "local_read_isolation_smoke.py": "0971cef96faf6511c4ee24bbd991a73b596101d95d422851fe084792ebfd61aa",
+      "login_reliability_smoke.py": "88ff1f8515e36f6147ec09df7bfe7c163f04d45f6b0a56e43f2fe49fe5e90be3",
+      "model_routes_smoke.py": "015b8703f41bd20714062b6e6ce412c1e2a19961ad25db32d89ab04b7d88b568",
+      "oauth_usage_ui_smoke.py": "7a88351a19d3572cd7c46aa44d63fb1f6c1bb27f6d3666052da35995ec75f150",
+      "personal_baseline_api.py": "eab8cb89dced133132efc893b7fa08fffe6e5e239eddb8522c99e78fb94a847c",
+      "personal_baseline_data.py": "24621e90001d420fec94619925d4da6dc752b6fad9e488c3b21cc0079f90be03",
+      "personal_baseline_smoke.py": "1e59d51e053e197c7b26f945923a234e211d822066fd5ff6232a95b58a54226e",
+      "render_brand_icons.py": "2236c4c95023d63aa2f1bdcce205dcb50b33f9ae1525cb4fb840baff433abac3",
+      "request_cache_smoke.py": "fd5ef5cfd65b2c94e45c23113ce5c6393627ebf4d88680784ef9544ab23d8c33",
+      "seed_demo_data.py": "5afd2afcd0256426033c26ab2977f4e912ba176be34179f6dfe534902d9d5884",
+      "sites_ui_smoke.py": "f8aa9da4fe19556bd3a9b87a371eb2889eac6e4e0518493885003bdfe085089f",
+      "stats_multiplier_ui_smoke.py": "3bf7b2b96ad07028a3d8f7cd3889e5417944d0b91de2061f21dbf88de5185edf",
+      "table_layout_ui_smoke.py": "ccb00f379691359256df30e6a2ff00fc1062f48a343510e1f8342f7e1418271b",
+      "test_personal_baseline_api.py": "588f20bdb29c9427b8cc1ea997c565eeccb6c72041b9bf9846228f0fdfff7c44",
+      "test_personal_baseline_data.py": "71e86ae1eb987b7e3f613943df1c9dcee0047246bb666271c73aa9e2bc4360be",
+      "test_personal_baseline_smoke.py": "8f775aad5759570c0c8f97e75fe89aa3fa4e3f86815f2293c6ed643fcdd59866",
+      "test_verify_go_test_report.py": "82d1e0e48643bb866382d21f77b4884c66f5a1182e88ffe7e851653c20bc786a",
+      "ui_accessibility_smoke.py": "7a86c451ab354e29e3fe3e6051747d53e4d86135de8953c499175ccb1f598e41",
+      "ui_design_audit.py": "0666f71a9f8ce613c09ea2ca72a567b933156041d32a72898e34203f8d5d732f",
+      "ui_refinement_fixtures.py": "80777e1019777ed185c56b4c180b1eeb5a129e3fa46c7015e84e194ba1fce183",
+      "ui_refinement_smoke.py": "4bc4826f988731b75859ca70afe83ff1061f8d403c342600ba2e0c17cbdc1d6b",
+      "ui_review_followup_smoke.py": "6bcb58ac1e5b5c133c84d08b1d4e6ea031e99a2a666f5f7fb38542c3d444cf09",
+      "verify_go_test_report.py": "21c120435dfb22a170baf50a0aeb6411c5bbde0b00f2427b28df9df9bc683a50",
+      "verify_www.py": "dfba906734d5852ed455420e6e5d745c0c4581b775a11d7f1e3aba8731eab6ad"
+    },
+    "network_simulated_latency_ms": 0,
+    "database": "none; synthetic intercepted APIs",
+    "timeout_test_clock_ms": 800,
+    "product_sources": {
+      "console/src/api.ts": "2e6d098070467257754a66a891eeb1f6944d59aace9d15836f153478246b8bad",
+      "console/src/pages/StatsPage.tsx": "5dfcd0d17b3965996132b27d46f4b0c21bde1309187bb59f68d4d3e8a010d2b9",
+      "console/src/pages/LogsPage.tsx": "0b387f8b442a6866afb149154f0c3f0cfbda0dc6b1d65c5a39628dd98654281e",
+      "console/src/pages/CheckinsPage.tsx": "824c7f6725b159c1c0e95ab51313c524a74e5a42a42440542871059d66f5741c",
+      "console/src/pages/balanceHistorySnapshot.ts": "f276b96302556b1f4bae396f33d51995d466b0fdb1a2b1b60b889e44507840b3",
+      "console/src/pages/balanceHistoryPolling.ts": "babb7b3cdd22e7cfa39f6857c5aea741cbfa849aa2cf4125239b66797dde571c",
+      "console/src/components/ReadFeedback.tsx": "ef405e4d887ad7508372dfcf92da03979715813a446990af869daf8134d7667b",
+      "console/src/components/readFeedback.css": "2eb8e1af24ec6fdd1814fa6405d5503484034cf7b111234333c52d435555fec2"
+    }
+  },
+  "post_verification_source_formatting": {
+    "file": "console/src/api.ts",
+    "change": "remove one trailing empty line; no tokens or behavior changed",
+    "tested_sha256": "2e6d098070467257754a66a891eeb1f6944d59aace9d15836f153478246b8bad",
+    "final_sha256": "a1bfb7a9c5b6b64f441d6b4625ce098e37b3ef384ec0901aa1fdd66d8565475a",
+    "built_assets_unchanged": true
+  },
+  "additional_sources_at_closure": {
+    "console/src/pages/checkinReadLifecycle.ts": "a9b61cc952bfcc103c32adf86bda6feb1e98817497f768263c16881069a5c2ac"
+  }
+}

@@ -6,7 +6,7 @@ type Timers = { setTimeout: (fn: () => void, ms: number) => number; clearTimeout
 // any late response after timeout or unmount.
 export function startBalanceHistoryPolling<T>(
   read: (signal: AbortSignal) => Promise<T>, publish: (value: T) => void, fail: (message: string) => void,
-  options: { visibility?: Visibility; timers?: Timers; version?: () => number } = {},
+  options: { visibility?: Visibility; timers?: Timers; version?: () => number; canRead?: () => boolean } = {},
 ) {
   const visibility = options.visibility ?? document
   const timers = options.timers ?? window
@@ -19,7 +19,7 @@ export function startBalanceHistoryPolling<T>(
     if (!stopped) next = timers.setTimeout(() => { next = undefined; refresh(); if (!pending) schedule() }, 60_000)
   }
   const refresh = () => {
-    if (stopped || visibility.hidden || pending) return
+    if (stopped || visibility.hidden || pending || options.canRead?.() === false) return
     if (next !== undefined) { timers.clearTimeout(next); next = undefined }
     const controller = new AbortController()
     const current = ++generation

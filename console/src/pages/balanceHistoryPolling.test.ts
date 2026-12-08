@@ -89,3 +89,18 @@ test('manual refresh supersedes both old polling errors and old polling successe
   assert.deepEqual(values, [2])
   poll.stop()
 })
+
+// Overlapping a foreground read could publish old balance over its result.
+test('visible polling waits for a foreground read and resumes without overlapping it', async () => {
+  const env = environment()
+  let busy = true, reads = 0
+  const values: number[] = []
+  const poll = startBalanceHistoryPolling(async () => ++reads, (value) => values.push(value), () => {}, { ...env, canRead: () => !busy })
+  env.show(); env.advance(60_000); await settle()
+  assert.equal(reads, 0)
+  busy = false
+  env.show(); await settle()
+  assert.deepEqual(values, [1])
+  poll.stop()
+  assert.equal(env.pending(), 0)
+})
