@@ -270,8 +270,19 @@ export function peekChannels(filters: ChannelFilters): PaginatedResult<Channel> 
   return channelsCache.get(channelParams(filters).toString())?.value
 }
 
-export function getChannels(filters: ChannelFilters, signal?: AbortSignal, options: { force?: boolean } = {}): Promise<PaginatedResult<Channel>> {
+function channelResult(payload: APIResponse<Channel[]>): PaginatedResult<Channel> {
+  return {
+    data: payload.data.map((channel) => ({ ...channel, models: channel.models ?? [] })),
+    count: payload.count ?? payload.data.length,
+    enabled_count: typeof payload.enabled_count === 'number' ? payload.enabled_count : undefined,
+  }
+}
+
+export function getChannels(filters: ChannelFilters, signal?: AbortSignal, options: { force?: boolean; isolated?: boolean } = {}): Promise<PaginatedResult<Channel>> {
   const params = channelParams(filters)
+  // Optional observations own their transport. They neither replace another
+  // cache flight nor publish into its cache when returning late.
+  if (options.isolated) return requestEnvelope<Channel[]>(`/admin/channels?${params}`, { signal }).then(channelResult)
   const key = params.toString()
   const cached = channelsCache.get(key)
   if (!options.force && cached && Date.now() - cached.fetchedAt < CHANNELS_TTL_MS) {
@@ -281,18 +292,7 @@ export function getChannels(filters: ChannelFilters, signal?: AbortSignal, optio
   if (!request) {
     const generation = channelsGeneration
     request = requestEnvelope<Channel[]>(`/admin/channels?${params}`).then((payload) => {
-      const result = {
-        // `models` is declared as a non-optional array, but a channel with no
-        // models used to come back as JSON null and blew up the channels page
-        // inside a useMemo (see PageErrorBoundary for why that blanked every
-        // route). The backend now always emits [], and this is the belt to that
-        // braces: normalise once at the boundary so none of the ~30 call sites
-        // that read channel.models has to guard. Normalising before caching
-        // means peekChannels returns the same shape.
-        data: payload.data.map((channel) => ({ ...channel, models: channel.models ?? [] })),
-        count: payload.count ?? payload.data.length,
-        enabled_count: typeof payload.enabled_count === 'number' ? payload.enabled_count : undefined,
-      }
+      const result = channelResult(payload)
       if (generation === channelsGeneration && channelsInFlight.get(key) === request) channelsCache.set(key, { value: result, fetchedAt: Date.now() })
       return result
     }).finally(() => {
@@ -564,8 +564,9 @@ async function fetchSiteInventory(signal?: AbortSignal): Promise<SiteInventory> 
   }
 }
 
-export function getSiteInventory(signal?: AbortSignal, options: { force?: boolean } = {}): Promise<SiteInventory> {
+export function getSiteInventory(signal?: AbortSignal, options: { force?: boolean; isolated?: boolean } = {}): Promise<SiteInventory> {
   if (signal?.aborted) return Promise.reject(abortError())
+  if (options.isolated) return fetchSiteInventory(signal)
   const now = Date.now()
   if (!options.force && siteInventoryCache && now - siteInventoryCache.fetchedAt < SITE_INVENTORY_TTL_MS) {
     return waitWithSignal(Promise.resolve(siteInventoryCache.value), signal)

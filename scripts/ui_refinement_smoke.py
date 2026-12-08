@@ -430,10 +430,10 @@ def regression_cases(runner):
     def connect_invalid_config(page, data):
         guide = page.locator('.connect-guide')
         summary = guide.locator(':scope > summary')
+        summary.click()  # R04 reads optional configuration only after explicit expansion.
         expect(summary).to_contain_text('0 个可用账号')
         expect(summary).to_contain_text('0 个可用渠道')
         expect(summary).to_contain_text('0 个已知模型')
-        guide.locator(':scope > summary').click()
         expect(guide.locator('ol > li.is-ready')).to_have_count(0)
         runner.check(not any(call['method'] != 'GET' for call in data.calls), 'Inspecting readiness performed an action')
     runner.case('connect-invalid-config', connect_invalid_config, path='/connect')

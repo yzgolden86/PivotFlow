@@ -11,7 +11,7 @@
 | `make verify-fast` | Go internal全量、结果检查器与基线工具单测、静态登录、console类型/单测/构建；任何非0均失败 |
 | `make baseline-test` | 确定性规模/关联/10万请求遍历、CLI与报告完整性 |
 | `make browser-baseline` | 四种固定规模×五页×桌面/手机×三次，记录截图/环境/资源摘要和观测时间 |
-| `make browser-smoke` | 深链接定位/返回/重载、渠道范围、独立读取/局部重试/超时、登录、失败尝试和手机详情；只用loopback与合成API，不读真实数据 |
+| `make browser-smoke` | 接入令牌与条件独立读取/权限切换、深链接定位/返回/重载、渠道范围、独立读取/局部重试/超时、登录、失败尝试和手机详情；只用loopback与合成API，不读真实数据 |
 | `make postgres-test` | `sonic postgres_integration`及TestPostgres；真实包和所需测试必须完整通过，跳过即失败 |
 | `make mysql-test` | `sonic mysql_integration`及TestMySQL；真实包和所需测试必须完整通过，跳过即失败 |
 | `make race-fast` / `make race` | 高价值子集/全internal race；需要Go支持的C编译工具链 |

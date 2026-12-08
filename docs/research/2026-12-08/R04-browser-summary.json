@@ -1,0 +1,347 @@
+{
+  "pass": true,
+  "checks": [
+    {
+      "case": "normal",
+      "pass": true,
+      "evidence": "normal.jpg",
+      "seconds": 15.625
+    },
+    {
+      "case": "token-ready-with-hung-facts",
+      "pass": true,
+      "evidence": "token-ready-with-hung-facts.jpg",
+      "seconds": 1.936
+    },
+    {
+      "case": "token-failure-not-empty",
+      "pass": true,
+      "evidence": "token-failure-not-empty.jpg",
+      "seconds": 0.763
+    },
+    {
+      "case": "configuration-lazy",
+      "pass": true,
+      "evidence": "configuration-lazy.jpg",
+      "seconds": 1.056
+    },
+    {
+      "case": "token-metadata-only",
+      "pass": true,
+      "evidence": "token-metadata-only.jpg",
+      "seconds": 0.786
+    },
+    {
+      "case": "token-timeout-retry-late",
+      "pass": true,
+      "evidence": "token-timeout-retry-late.jpg",
+      "seconds": 1.689
+    },
+    {
+      "case": "token-malformed",
+      "pass": true,
+      "evidence": "token-malformed.jpg",
+      "seconds": 0.822
+    },
+    {
+      "case": "reveal-timeout-retry-late",
+      "pass": true,
+      "evidence": "reveal-timeout-retry-late.jpg",
+      "seconds": 2.799
+    },
+    {
+      "case": "reveal-token-change-late",
+      "pass": true,
+      "evidence": "reveal-token-change-late.jpg",
+      "seconds": 1.9
+    },
+    {
+      "case": "reveal-wrong-id",
+      "pass": true,
+      "evidence": "reveal-wrong-id.jpg",
+      "seconds": 1.043
+    },
+    {
+      "case": "model-protocol-late",
+      "pass": true,
+      "evidence": "model-protocol-late.jpg",
+      "seconds": 1.713
+    },
+    {
+      "case": "metadata-refresh-permission",
+      "pass": true,
+      "evidence": "metadata-refresh-permission.jpg",
+      "seconds": 3.076
+    },
+    {
+      "case": "model-failure-not-empty",
+      "pass": true,
+      "evidence": "model-failure-not-empty.jpg",
+      "seconds": 2.018
+    },
+    {
+      "case": "configuration-timeout-retry",
+      "pass": true,
+      "evidence": "configuration-timeout-retry.jpg",
+      "seconds": 1.905
+    },
+    {
+      "case": "configuration-collapse-late",
+      "pass": true,
+      "evidence": "configuration-collapse-late.jpg",
+      "seconds": 1.415
+    },
+    {
+      "case": "preferences-reload",
+      "pass": true,
+      "evidence": "preferences-reload.jpg",
+      "seconds": 3.769
+    },
+    {
+      "case": "config-inventory-failure-retry",
+      "pass": true,
+      "evidence": "config-inventory-failure-retry.jpg",
+      "seconds": 1.197
+    },
+    {
+      "case": "config-channels-failure-retry",
+      "pass": true,
+      "evidence": "config-channels-failure-retry.jpg",
+      "seconds": 1.424
+    },
+    {
+      "case": "config-facts-failure-retry",
+      "pass": true,
+      "evidence": "config-facts-failure-retry.jpg",
+      "seconds": 1.534
+    },
+    {
+      "case": "config-inventory-timeout-retry",
+      "pass": true,
+      "evidence": "config-inventory-timeout-retry.jpg",
+      "seconds": 1.922
+    },
+    {
+      "case": "config-channels-timeout-retry",
+      "pass": true,
+      "evidence": "config-channels-timeout-retry.jpg",
+      "seconds": 1.895
+    },
+    {
+      "case": "config-facts-timeout-retry",
+      "pass": true,
+      "evidence": "config-facts-timeout-retry.jpg",
+      "seconds": 1.919
+    },
+    {
+      "case": "token-empty",
+      "pass": true,
+      "evidence": "token-empty.jpg",
+      "seconds": 0.68
+    },
+    {
+      "case": "token-inactive",
+      "pass": true,
+      "evidence": "token-inactive.jpg",
+      "seconds": 0.726
+    },
+    {
+      "case": "token-budget-used",
+      "pass": true,
+      "evidence": "token-budget-used.jpg",
+      "seconds": 0.838
+    },
+    {
+      "case": "token-expired",
+      "pass": true,
+      "evidence": "token-expired.jpg",
+      "seconds": 0.765
+    },
+    {
+      "case": "model-empty",
+      "pass": true,
+      "evidence": "model-empty.jpg",
+      "seconds": 1.553
+    },
+    {
+      "case": "model-timeout-retry-late",
+      "pass": true,
+      "evidence": "model-timeout-retry-late.jpg",
+      "seconds": 2.412
+    },
+    {
+      "case": "model-unmount-late",
+      "pass": true,
+      "evidence": "model-unmount-late.jpg",
+      "seconds": 1.89
+    },
+    {
+      "case": "preferences-storage-denied",
+      "pass": true,
+      "evidence": "preferences-storage-denied.jpg",
+      "seconds": 1.215
+    },
+    {
+      "case": "preferences-missing",
+      "pass": true,
+      "evidence": "preferences-missing.jpg",
+      "seconds": 0.827
+    },
+    {
+      "case": "preferences-corrupted",
+      "pass": true,
+      "evidence": "preferences-corrupted.jpg",
+      "seconds": 1.627
+    },
+    {
+      "case": "guide-keyboard",
+      "pass": true,
+      "evidence": "guide-keyboard.jpg",
+      "seconds": 0.856
+    },
+    {
+      "case": "clipboard-failure",
+      "pass": true,
+      "evidence": "clipboard-failure.jpg",
+      "seconds": 1.739
+    },
+    {
+      "case": "export-config",
+      "pass": true,
+      "evidence": "export-config.jpg",
+      "seconds": 2.192
+    },
+    {
+      "case": "probe-explicit-once",
+      "pass": true,
+      "evidence": "probe-explicit-once.jpg",
+      "seconds": 1.947
+    },
+    {
+      "case": "probe-cancel-late",
+      "pass": true,
+      "evidence": "probe-cancel-late.jpg",
+      "seconds": 2.1
+    },
+    {
+      "case": "normal-390",
+      "pass": true,
+      "evidence": "normal-390.jpg",
+      "seconds": 1.644
+    },
+    {
+      "case": "normal-1024",
+      "pass": true,
+      "evidence": "normal-1024.jpg",
+      "seconds": 1.577
+    },
+    {
+      "case": "normal-1280",
+      "pass": true,
+      "evidence": "normal-1280.jpg",
+      "seconds": 1.617
+    },
+    {
+      "case": "normal-dark",
+      "pass": true,
+      "evidence": "normal-dark.jpg",
+      "seconds": 1.65
+    },
+    {
+      "case": "normal-long-390",
+      "pass": true,
+      "evidence": "normal-long-390.jpg",
+      "seconds": 1.615
+    },
+    {
+      "case": "create-success",
+      "pass": true,
+      "evidence": "create-success.jpg",
+      "seconds": 1.767
+    },
+    {
+      "case": "create-write-failure",
+      "pass": true,
+      "evidence": "create-write-failure.jpg",
+      "seconds": 2.239
+    },
+    {
+      "case": "create-metadata-retry",
+      "pass": true,
+      "evidence": "create-metadata-retry.jpg",
+      "seconds": 2.019
+    }
+  ],
+  "unexpected_events": [],
+  "server_closed": true,
+  "environment": {
+    "source_commit": "30c2445538f3f0750b77f585c9baad6176ae9130",
+    "assets": {
+      "sha256": "9ca786f760cbc21f0a8887f66e1350b71661c9943f8ef50c34c512b16865b5c7",
+      "file_count": 55
+    },
+    "database": "none; synthetic intercepted APIs",
+    "timeout_test_clock_ms": {
+      "timeout_cases": 800,
+      "other_cases": 12000
+    },
+    "network_simulated_latency_ms": 200,
+    "gateway_deadline_test_clock_ms": {
+      "model_timeout_case": 800,
+      "other_cases": 60000
+    },
+    "product_sources": {
+      "console/src/api.ts": "f0fc3c1545f52506417b3024e11e8f73b7dad96eaed66cde5a7955642cc992a2",
+      "console/src/pages/ConnectPage.tsx": "ba6fbb0f10fb4978acad810939977ecbe3f08be0243b543f15f7148fe80c2ea2",
+      "console/src/pages/ConnectConfigurationGuide.tsx": "728fc9f34bab233d6bbab3cef32cf5af3c3cb05a743277707260ea837dfc5d2c",
+      "console/src/pages/connectConfigurationReads.ts": "db61baf46f842ff88c81763fafe16c43941b7d23ef5d1495636362baa7fd68cb",
+      "console/src/pages/connectPresentation.ts": "653ce1358e02056bf37340b2f116dd40719afc834dc7d05c7c7e2ede05b0e428",
+      "console/src/pages/connectPreferences.ts": "55dfb140ea401869a240b137131561f0f97823ea7104f4cad04f423a57843bef"
+    },
+    "test_source_sha256": "ba0a00688789f730e67490b3232470c6bf72c56784da9d4587da15b9a07bc3fa"
+  },
+  "report_relative_path": ".superpowers/sdd/2026-12-08-connect-read-isolation-plan/browser-reviewed-final-45/result.json",
+  "report_sha256": "e455f9d012761b0a6af589d9f07b00e970ecce735039f91395114995c2527f6f",
+  "regressions": {
+    "r01-reviewed-final": {
+      "pass": true,
+      "checks": 21,
+      "unexpected_events": 0,
+      "server_closed": true,
+      "report_relative_path": ".superpowers/sdd/2026-12-08-connect-read-isolation-plan/r01-reviewed-final/result.json",
+      "report_sha256": "bad007c531f4e780b8d28fb921d05bf47ab6377f108e758c040b8f6159fc4f17"
+    },
+    "r02-reviewed-final": {
+      "pass": true,
+      "checks": 56,
+      "unexpected_events": 0,
+      "server_closed": true,
+      "report_relative_path": ".superpowers/sdd/2026-12-08-connect-read-isolation-plan/r02-reviewed-final/result.json",
+      "report_sha256": "4dad9a4ce1e9b38743fdc0cd7bf4b04cf08b73767c329413460c178d88fae94e"
+    },
+    "r03-reviewed-final": {
+      "pass": true,
+      "checks": 48,
+      "unexpected_events": 0,
+      "server_closed": true,
+      "report_relative_path": ".superpowers/sdd/2026-12-08-connect-read-isolation-plan/r03-reviewed-final/result.json",
+      "report_sha256": "32b697ff888e92291b973c9bca2f60756b3003e0a214e12962caa090cfb56fb5"
+    },
+    "old-connect-reviewed-final": {
+      "pass": true,
+      "checks": 3,
+      "unexpected_events": 0,
+      "server_closed": true,
+      "report_relative_path": ".superpowers/sdd/2026-12-08-connect-read-isolation-plan/old-connect-reviewed-final/result.json",
+      "report_sha256": "c8b74ba940cd83c7a3216f1d1364d61a3893547cbbab78188900d6dd509818eb"
+    },
+    "client-template-reviewed-final": {
+      "pass": true,
+      "checks": 2,
+      "unexpected_events": 0,
+      "server_closed": true,
+      "report_relative_path": ".superpowers/sdd/2026-12-08-connect-read-isolation-plan/client-template-reviewed-final/result.json",
+      "report_sha256": "f285cf0554d1470f1da2677517bc94be70e306876c8e033cf64385be9c29b872"
+    }
+  }
+}

@@ -212,3 +212,12 @@ test('the five-step guide keeps client generation ready without claiming a succe
   assert.equal(guide.steps[4].ready, false)
   assert.equal(guide.verification.detail.includes('单独执行'), true)
 })
+
+
+test('unknown token metadata keeps client setup unconfirmed instead of asking to create a missing token', () => {
+  const guide = buildConnectionGuide({ configuration: { sites: null, accounts: null, facts: null, channels: null }, tokens: null, configured: false, verified: false, loading: false })
+  const client = guide.steps.find((step) => step.id === 'client')!
+  assert.equal(client.state, 'unknown')
+  assert.equal(client.ready, false)
+  assert.equal(client.detail.includes('创建'), false)
+})

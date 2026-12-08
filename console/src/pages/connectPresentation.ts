@@ -40,7 +40,7 @@ function configurationState(ready: boolean, unknown: boolean): ConnectGuideStepS
 
 export function buildConnectionGuide({ configuration, tokens, configured, verified, loading }: {
   configuration: ConnectConfigurationInput
-  tokens: number
+  tokens: number | null
   configured: boolean
   verified: boolean
   loading: boolean
@@ -78,7 +78,7 @@ export function buildConnectionGuide({ configuration, tokens, configured, verifi
       label: '来源配置',
       ready: sourceReady,
       state: configurationState(sourceReady, sourceUnknown),
-      detail: sourceReady ? `可用账号 ${boundedCount(usableAccounts)} 个 / 可用渠道 ${boundedCount(usableChannels)} 个` : sourceUnknown ? '相关读取失败，未知来源未计入' : '需要启用站点账号下的当前模型事实，或配置可路由渠道',
+      detail: sourceReady ? `可用账号 ${boundedCount(usableAccounts)} 个 / 可用渠道 ${boundedCount(usableChannels)} 个` : sourceUnknown ? '部分来源尚未确认，未知来源未计入' : '需要启用站点账号下的当前模型事实，或配置可路由渠道',
       links: [['站点与账号', '#/sites?onboarding=1'], ['API Key / OAuth', '#/channels?onboarding=1']],
       scope: 'configuration',
     },
@@ -87,7 +87,7 @@ export function buildConnectionGuide({ configuration, tokens, configured, verifi
       label: '模型配置',
       ready: modelReady,
       state: configurationState(modelReady, modelUnknown),
-      detail: modelReady ? `已知可用模型 ${boundedCount(modelCount)} 个` : modelUnknown ? '模型事实或渠道读取失败，未知模型未计入' : '需要非停用、非过期的模型事实，或启用渠道模型',
+      detail: modelReady ? `已知可用模型 ${boundedCount(modelCount)} 个` : modelUnknown ? '模型事实或渠道尚未确认，未知模型未计入' : '需要非停用、非过期的模型事实，或启用渠道模型',
       links: [['刷新账号模型', '#/accounts?onboarding=1'], ['模型测试', '#/models?onboarding=1']],
       scope: 'configuration',
     },
@@ -96,7 +96,7 @@ export function buildConnectionGuide({ configuration, tokens, configured, verifi
       label: '渠道配置',
       ready: channelReady,
       state: configurationState(channelReady, channelUnknown),
-      detail: channelReady ? `已启用且具备模型、URL 与凭证来源的渠道 ${boundedCount(usableChannels)} 个` : channelUnknown ? '渠道读取失败，未知渠道未计入' : '启用至少一个具备有效模型、URL 和凭证来源的渠道',
+      detail: channelReady ? `已启用且具备模型、URL 与凭证来源的渠道 ${boundedCount(usableChannels)} 个` : channelUnknown ? '渠道状态尚未确认，未知渠道未计入' : '启用至少一个具备有效模型、URL 和凭证来源的渠道',
       links: [['检查与同步渠道', '#/channels?onboarding=1']],
       scope: 'configuration',
     },
@@ -104,8 +104,8 @@ export function buildConnectionGuide({ configuration, tokens, configured, verifi
       id: 'client',
       label: '生成客户端配置',
       ready: configured,
-      state: configured ? 'ready' : 'pending',
-      detail: configured ? '当前客户端配置模板可生成' : tokens ? '读取令牌并选择可用模型' : '先创建或选择下游令牌',
+      state: configured ? 'ready' : tokens === null ? 'unknown' : 'pending',
+      detail: configured ? '当前客户端配置模板可生成' : tokens === null ? '令牌状态尚未确认，请重试读取令牌' : tokens ? '读取令牌并选择可用模型' : '先创建或选择下游令牌',
       links: [],
       scope: 'configuration',
     },
