@@ -13,20 +13,21 @@ import (
 func (s *SQLStore) CreateWebSession(ctx context.Context, token string, session model.WebSession) error {
 	tokenHash := model.HashToken(token)
 	query := `
-		REPLACE INTO web_sessions (token_hash, role, auth_token_id, expires_at, created_at)
-		VALUES (?, ?, ?, ?, ?)`
+		REPLACE INTO web_sessions (token_hash, role, auth_token_id, admin_generation, expires_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`
 	if s.supportsONConflict() {
 		query = `
-			INSERT INTO web_sessions (token_hash, role, auth_token_id, expires_at, created_at)
-			VALUES (?, ?, ?, ?, ?)
+			INSERT INTO web_sessions (token_hash, role, auth_token_id, admin_generation, expires_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT(token_hash) DO UPDATE SET
 				role = excluded.role,
 				auth_token_id = excluded.auth_token_id,
+				admin_generation = excluded.admin_generation,
 				expires_at = excluded.expires_at,
 				created_at = excluded.created_at`
 	}
 	_, err := s.ExecContext(ctx, query,
-		tokenHash, session.Role, session.AuthTokenID, timeToUnix(session.ExpiresAt), timeToUnix(time.Now()))
+		tokenHash, session.Role, session.AuthTokenID, session.AdminGeneration, timeToUnix(session.ExpiresAt), timeToUnix(time.Now()))
 	return err
 }
 
@@ -36,10 +37,10 @@ func (s *SQLStore) GetWebSession(ctx context.Context, token string) (model.WebSe
 	var session model.WebSession
 	var expiresUnix int64
 	err := s.QueryRowContext(ctx, `
-		SELECT token_hash, role, auth_token_id, expires_at
+		SELECT token_hash, role, auth_token_id, admin_generation, expires_at
 		FROM web_sessions
 		WHERE token_hash = ?
-	`, tokenHash).Scan(&session.TokenHash, &session.Role, &session.AuthTokenID, &expiresUnix)
+	`, tokenHash).Scan(&session.TokenHash, &session.Role, &session.AuthTokenID, &session.AdminGeneration, &expiresUnix)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.WebSession{}, false, nil
 	}
@@ -71,7 +72,7 @@ func (s *SQLStore) CleanExpiredWebSessions(ctx context.Context) error {
 // LoadWebSessions loads all unexpired browser sessions keyed by token hash.
 func (s *SQLStore) LoadWebSessions(ctx context.Context) (map[string]model.WebSession, error) {
 	rows, err := s.QueryContext(ctx, `
-		SELECT token_hash, role, auth_token_id, expires_at
+		SELECT token_hash, role, auth_token_id, admin_generation, expires_at
 		FROM web_sessions
 		WHERE expires_at > ?
 	`, timeToUnix(time.Now()))
@@ -84,7 +85,7 @@ func (s *SQLStore) LoadWebSessions(ctx context.Context) (map[string]model.WebSes
 	for rows.Next() {
 		var session model.WebSession
 		var expiresUnix int64
-		if err := rows.Scan(&session.TokenHash, &session.Role, &session.AuthTokenID, &expiresUnix); err != nil {
+		if err := rows.Scan(&session.TokenHash, &session.Role, &session.AuthTokenID, &session.AdminGeneration, &expiresUnix); err != nil {
 			return nil, err
 		}
 		session.ExpiresAt = unixToTime(expiresUnix)

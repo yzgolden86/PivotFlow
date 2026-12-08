@@ -1098,6 +1098,7 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 	admin.Use(noStore)
 	admin.Use(s.authService.RequireAdminAuth())
 	{
+		admin.POST("/sessions/revoke-all", s.authService.HandleRevokeAdminSessions)
 		// 渠道管理
 		admin.GET("/channels", s.HandleChannels)
 		admin.POST("/channels", s.HandleChannels)

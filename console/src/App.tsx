@@ -33,6 +33,8 @@ import useFocusLayer from './components/useFocusLayer'
 import { applyTheme, readThemePreference, resolveTheme } from './theme'
 import type { ResolvedTheme, ThemePreference } from './theme'
 import SiteTaskObserver from './pages/SiteTaskProgress'
+import { endWebSession } from './sessionActions'
+import './sessionActions.css'
 
 const loadDashboardPage = () => import('./pages/DashboardPage')
 const loadChannelsPage = () => import('./pages/ChannelsPage')
@@ -215,18 +217,27 @@ function App() {
     [collapsed],
   )
 
+  const [logoutBusy, setLogoutBusy] = useState(false)
+  const [logoutError, setLogoutError] = useState('')
+  const logoutPending = useRef(false)
+  const logoutController = useRef<AbortController | null>(null)
+  useEffect(() => () => logoutController.current?.abort(), [])
   const logout = async () => {
-    const token = localStorage.getItem('pivotflow_token')
+    if (logoutPending.current) return
+    logoutPending.current = true
+    setMobileOpen(false)
+    setLogoutBusy(true); setLogoutError('')
+    const controller = new AbortController()
+    logoutController.current = controller
     try {
-      await fetch('/logout', {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      })
+      const result = await endWebSession('current', controller.signal)
+      if (result === 'ended') window.location.replace('/web/auth/')
+      else setLogoutError('登录会话已变化，已保留新会话。请刷新页面核对。')
+    } catch (reason) {
+      if (!controller.signal.aborted) setLogoutError(reason instanceof Error ? reason.message : '退出未完成，请重试')
     } finally {
-      localStorage.removeItem('pivotflow_token')
-      localStorage.removeItem('pivotflow_token_expiry')
-      localStorage.removeItem('pivotflow_web_role')
-      window.location.replace('/web/auth/')
+      logoutPending.current = false
+      if (!controller.signal.aborted) setLogoutBusy(false)
     }
   }
 
@@ -339,6 +350,7 @@ function App() {
               className="icon-button icon-button--dark"
               type="button"
               onClick={() => void logout()}
+              disabled={logoutBusy}
               aria-label="退出登录"
               title="退出登录"
             >
@@ -358,6 +370,7 @@ function App() {
       </aside>
 
       <main className="main-content" id="main-content" tabIndex={-1}>
+        {logoutError && <div className="session-action-error" role="alert"><span>{logoutError}</span><button className="secondary-button" type="button" disabled={logoutBusy} onClick={() => void logout()}>重试退出</button><button className="icon-button icon-button--surface" type="button" aria-label="关闭退出提示" onClick={() => setLogoutError('')}><X size={16} /></button></div>}
         <Suspense fallback={<PageLoading />}>
           <PageErrorBoundary resetKey={location.pathname}>
             {new URLSearchParams(location.search).get('onboarding') === '1' && <div className="connect-return"><PlugZap size={16} aria-hidden="true" /><span>接入引导：完成当前操作后，可继续配置客户端。</span><a href="#/connect">返回接入引导<ArrowRight size={13} /></a></div>}

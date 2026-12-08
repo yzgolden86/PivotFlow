@@ -70,6 +70,7 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 		schema.DefineSystemAccessTokensTable,
 		schema.DefineSystemSettingsTable,
 		schema.DefineWebSessionsTable,
+		schema.DefineAdminSessionStateTable,
 		schema.DefineSitesTable,
 		schema.DefineSiteAccountsTable,
 		schema.DefineSiteAccountModelsTable,
@@ -129,6 +130,12 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 		// 创建表
 		if _, err := db.ExecContext(ctx, buildDDL(tb, dialect)); err != nil {
 			return fmt.Errorf("create %s table: %w", tb.Name(), err)
+		}
+		if tb.Name() == "web_sessions" {
+			if err := ensureColumn(ctx, db, dialect, "web_sessions", "admin_generation",
+				"VARCHAR(64) NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"); err != nil {
+				return fmt.Errorf("migrate web session generation: %w", err)
+			}
 		}
 		if tb.Name() == "debug_logs" {
 			if err := ensureDebugLogsProtocolMetadata(ctx, db, dialect); err != nil {

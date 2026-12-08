@@ -17,7 +17,7 @@ func requestCacheWebSession(server *Server, name string, role model.WebRole, tok
 	value := "synthetic-cache-web-session-" + name
 	hash := model.HashToken(value)
 	server.authService.tokensMux.Lock()
-	server.authService.validTokens[hash] = model.WebSession{TokenHash: hash, Role: role, AuthTokenID: tokenID, ExpiresAt: time.Now().Add(time.Hour)}
+	server.authService.validTokens[hash] = model.WebSession{TokenHash: hash, Role: role, AdminGeneration: server.authService.adminGeneration, AuthTokenID: tokenID, ExpiresAt: time.Now().Add(time.Hour)}
 	server.authService.tokensMux.Unlock()
 	return value
 }

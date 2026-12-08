@@ -14,8 +14,16 @@ const (
 
 // WebSession is a persisted browser session. TokenHash is never sent to clients.
 type WebSession struct {
-	TokenHash   string    `json:"-"`
-	Role        WebRole   `json:"role"`
-	AuthTokenID int64     `json:"auth_token_id,omitempty"`
-	ExpiresAt   time.Time `json:"-"`
+	AdminGeneration string    `json:"-"`
+	TokenHash       string    `json:"-"`
+	Role            WebRole   `json:"role"`
+	AuthTokenID     int64     `json:"auth_token_id,omitempty"`
+	ExpiresAt       time.Time `json:"-"`
+}
+
+// AdminSessionState binds administrator sessions to a configured credential and
+// an opaque revocation generation. It is private to the session database.
+type AdminSessionState struct {
+	Generation   string `json:"-"`
+	PasswordHash string `json:"-"`
 }

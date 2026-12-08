@@ -122,14 +122,14 @@ func TestAuthService_LoginLogoutAndCleanup(t *testing.T) {
 		validHash := model.HashToken(validPlain)
 
 		svc.tokensMux.Lock()
-		svc.validTokens[expiredHash] = model.WebSession{TokenHash: expiredHash, Role: model.WebRoleAdmin, ExpiresAt: time.Now().Add(-time.Second)}
-		svc.validTokens[validHash] = model.WebSession{TokenHash: validHash, Role: model.WebRoleAdmin, ExpiresAt: time.Now().Add(time.Hour)}
+		svc.validTokens[expiredHash] = model.WebSession{TokenHash: expiredHash, Role: model.WebRoleAdmin, AdminGeneration: svc.adminGeneration, ExpiresAt: time.Now().Add(-time.Second)}
+		svc.validTokens[validHash] = model.WebSession{TokenHash: validHash, Role: model.WebRoleAdmin, AdminGeneration: svc.adminGeneration, ExpiresAt: time.Now().Add(time.Hour)}
 		svc.tokensMux.Unlock()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = store.CreateWebSession(ctx, expiredPlain, model.WebSession{Role: model.WebRoleAdmin, ExpiresAt: time.Now().Add(-time.Hour)})
-		_ = store.CreateWebSession(ctx, validPlain, model.WebSession{Role: model.WebRoleAdmin, ExpiresAt: time.Now().Add(time.Hour)})
+		_ = store.CreateWebSession(ctx, expiredPlain, model.WebSession{Role: model.WebRoleAdmin, AdminGeneration: svc.adminGeneration, ExpiresAt: time.Now().Add(-time.Hour)})
+		_ = store.CreateWebSession(ctx, validPlain, model.WebSession{Role: model.WebRoleAdmin, AdminGeneration: svc.adminGeneration, ExpiresAt: time.Now().Add(time.Hour)})
 
 		svc.CleanExpiredTokens()
 

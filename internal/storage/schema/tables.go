@@ -173,6 +173,7 @@ func DefineWebSessionsTable() *TableBuilder {
 		Column("token_hash VARCHAR(64) PRIMARY KEY").
 		Column("role VARCHAR(16) NOT NULL").
 		Column("auth_token_id BIGINT NOT NULL DEFAULT 0").
+		Column("admin_generation VARCHAR(64) NOT NULL DEFAULT ''").
 		Column("expires_at BIGINT NOT NULL").
 		Column("created_at BIGINT NOT NULL").
 		Index("idx_web_sessions_expires", "expires_at")
@@ -640,4 +641,12 @@ func DefineDebugLogsTable() *TableBuilder {
 		Column("translated_resp_headers TEXT").
 		Column("translated_resp_body LONGBLOB").
 		Index("idx_debug_logs_created_at", "created_at")
+}
+
+// DefineAdminSessionStateTable holds the singleton administrator revocation state.
+func DefineAdminSessionStateTable() *TableBuilder {
+	return NewTable("admin_session_state").
+		Column("id INT PRIMARY KEY").
+		Column("generation VARCHAR(64) NOT NULL").
+		Column("password_hash VARCHAR(128) NOT NULL")
 }

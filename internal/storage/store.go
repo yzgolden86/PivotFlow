@@ -146,6 +146,8 @@ type Store interface {
 	UpdateSystemAccessTokenLastUsed(ctx context.Context, tokenHash string, now time.Time) error
 
 	// === Web Session Management ===
+	GetAdminSessionState(ctx context.Context) (model.AdminSessionState, bool, error)
+	CompareAndSwapAdminSessionState(ctx context.Context, expectedGeneration string, state model.AdminSessionState) (bool, error)
 	CreateWebSession(ctx context.Context, token string, session model.WebSession) error
 	GetWebSession(ctx context.Context, token string) (model.WebSession, bool, error)
 	DeleteWebSession(ctx context.Context, token string) error

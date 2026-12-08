@@ -1,0 +1,35 @@
+.session-action-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--coral) 35%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--coral) 8%, var(--surface));
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.session-action-error > span { flex: 1 1 18rem; min-width: 0; }
+.admin-sessions-panel { margin-bottom: 16px; }
+.admin-sessions-panel > p { margin: 12px 0 0; color: var(--text-secondary); line-height: 1.7; }
+.admin-session-confirm { padding: 0 20px 20px; }
+.admin-session-confirm > p { margin: 8px 0 18px; line-height: 1.7; }
+.session-action-buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+@media (max-width: 600px) {
+  .admin-sessions-panel .system-access-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .admin-sessions-panel .system-access-head button { align-self: stretch; justify-content: center; }
+  .admin-session-confirm { padding: 0 16px 16px; }
+  .session-action-buttons > button { flex: 1 1 8rem; justify-content: center; }
+}
+
+.session-action-buttons .session-revoke-confirm,
+.session-action-buttons .session-revoke-confirm:hover,
+.session-action-buttons .session-revoke-confirm:disabled {
+  color: #fff;
+  background: #a23529;
+}
+.session-action-buttons .session-revoke-confirm:disabled { opacity: 1; }

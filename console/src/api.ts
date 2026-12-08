@@ -189,6 +189,7 @@ async function requestEnvelope<T>(path: string, init: RequestInit = {}): Promise
       ...init.headers,
     },
   })
+  if (localStorage.getItem(TOKEN_KEY) !== token) throw new Error('登录会话已变化，请刷新当前页面')
   if (response.status === 401) {
     clearSession()
     window.location.replace(loginURL())
@@ -196,6 +197,7 @@ async function requestEnvelope<T>(path: string, init: RequestInit = {}): Promise
   }
 
   const responseText = await response.text()
+  if (localStorage.getItem(TOKEN_KEY) !== token) throw new Error('登录会话已变化，请刷新当前页面')
   let payload: APIResponse<T>
   try {
     payload = JSON.parse(responseText) as APIResponse<T>

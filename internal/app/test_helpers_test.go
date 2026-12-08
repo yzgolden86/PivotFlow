@@ -470,6 +470,7 @@ func mustUnmarshalAPIResponseData(t testing.TB, body []byte, out any) {
 func newTestAuthService(t testing.TB) *AuthService {
 	t.Helper()
 	s := &AuthService{
+		adminGeneration:     strings.Repeat("a", 64),
 		authTokens:          make(map[string]int64),
 		authTokenIDs:        make(map[string]int64),
 		authTokenModels:     make(map[string][]string),
@@ -509,7 +510,7 @@ func injectAPIToken(svc *AuthService, token string, expiresAt int64, tokenID int
 func injectAdminToken(svc *AuthService, token string, expiry time.Time) {
 	tokenHash := model.HashToken(token)
 	svc.tokensMux.Lock()
-	svc.validTokens[tokenHash] = model.WebSession{TokenHash: tokenHash, Role: model.WebRoleAdmin, ExpiresAt: expiry}
+	svc.validTokens[tokenHash] = model.WebSession{TokenHash: tokenHash, Role: model.WebRoleAdmin, AdminGeneration: svc.adminGeneration, ExpiresAt: expiry}
 	svc.tokensMux.Unlock()
 }
 

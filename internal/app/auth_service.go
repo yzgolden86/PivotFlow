@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,10 @@ import (
 //
 // 遵循 SRP 原则：仅负责认证授权，不涉及代理、日志、管理 API
 type AuthService struct {
+	publicOrigin        string // immutable after construction
+	publicOriginInvalid bool
+	adminSessionMu      sync.Mutex // serializes login with initialization and global revocation
+	adminGeneration     string     // protected by tokensMux; empty disables administrator sessions
 	// Token 认证（管理界面使用的动态 Token）
 	// [INFO] 安全修复：存储SHA256哈希而非明文(2025-12)
 	passwordHash []byte                      // 管理员密码bcrypt哈希
@@ -111,6 +116,14 @@ func NewAuthService(
 		done:                   make(chan struct{}),
 	}
 
+	if raw := os.Getenv("PIVOTFLOW_PUBLIC_ORIGIN"); raw != "" {
+		s.publicOrigin, err = normalizedWebOrigin(raw)
+		s.publicOriginInvalid = err != nil
+		if err != nil {
+			log.Printf("[WARN] PIVOTFLOW_PUBLIC_ORIGIN 无效，浏览器会话操作已暂停")
+		}
+	}
+
 	// 启动 last_used_at 更新 worker
 	s.wg.Add(1)
 	go s.lastUsedWorker()
@@ -119,6 +132,12 @@ func NewAuthService(
 	if err := s.ReloadAuthTokens(); err != nil {
 		log.Printf("[WARN]  初始化时加载API令牌失败: %v", err)
 	}
+
+	s.adminSessionMu.Lock()
+	if err := s.ensureAdminSessionState(password); err != nil {
+		log.Printf("[WARN] 管理员会话状态未确认，管理员会话恢复已暂停")
+	}
+	s.adminSessionMu.Unlock()
 
 	// 从数据库加载 Web 会话（支持重启后保持登录）
 	if err := s.loadSessionsFromDB(); err != nil {
@@ -139,13 +158,18 @@ func (s *AuthService) loadSessionsFromDB() error {
 	}
 
 	s.tokensMux.Lock()
+	restored := 0
 	for tokenHash, session := range sessions {
+		if session.Role == model.WebRoleAdmin && (s.adminGeneration == "" || session.AdminGeneration != s.adminGeneration) {
+			continue
+		}
 		s.validTokens[tokenHash] = session
+		restored++
 	}
 	s.tokensMux.Unlock()
 
-	if len(sessions) > 0 {
-		log.Printf("[INFO] 已恢复 %d 个 Web 会话（重启后保持登录）", len(sessions))
+	if restored > 0 {
+		log.Printf("[INFO] 已恢复 %d 个 Web 会话（重启后保持登录）", restored)
 	}
 	return nil
 }
@@ -202,6 +226,7 @@ func (s *AuthService) webSession(token string) (model.WebSession, bool) {
 
 	s.tokensMux.RLock()
 	session, exists := s.validTokens[tokenHash]
+	adminGeneration := s.adminGeneration
 	s.tokensMux.RUnlock()
 
 	if !exists {
@@ -217,7 +242,7 @@ func (s *AuthService) webSession(token string) (model.WebSession, bool) {
 		return model.WebSession{}, false
 	}
 
-	validIdentity := session.Role == model.WebRoleAdmin && session.AuthTokenID == 0
+	validIdentity := session.Role == model.WebRoleAdmin && session.AuthTokenID == 0 && adminGeneration != "" && session.AdminGeneration == adminGeneration
 	if session.Role == model.WebRoleAPIToken {
 		validIdentity = s.isActiveAuthTokenID(session.AuthTokenID)
 	}
@@ -549,6 +574,13 @@ func (s *AuthService) RequireAPIAuth() gin.HandlerFunc {
 // HandleLogin 处理登录请求
 // 集成登录速率限制，防暴力破解
 func (s *AuthService) HandleLogin(c *gin.Context) {
+	if !s.allowWebSessionAction(c) {
+		return
+	}
+	if c.ContentType() != "application/json" {
+		RespondErrorMsg(c, http.StatusUnsupportedMediaType, "登录请求必须使用JSON")
+		return
+	}
 	clientIP := c.ClientIP()
 
 	var req struct {
@@ -580,7 +612,16 @@ func (s *AuthService) HandleLogin(c *gin.Context) {
 			RespondErrorMsg(c, http.StatusUnauthorized, "Invalid credentials")
 			return
 		}
+		s.adminSessionMu.Lock()
+		defer s.adminSessionMu.Unlock()
+		if err := s.ensureAdminSessionState(req.Password); err != nil {
+			RespondErrorMsg(c, http.StatusServiceUnavailable, "管理员会话状态暂不可用，请稍后重试")
+			return
+		}
 		s.loginRateLimiter.RecordSuccess(adminRateKey)
+		s.tokensMux.RLock()
+		session.AdminGeneration = s.adminGeneration
+		s.tokensMux.RUnlock()
 		session.Role = model.WebRoleAdmin
 	case model.WebRoleAPIToken:
 		_, expiresAt, tokenID, exists := s.resolveAuthToken(strings.TrimSpace(req.Token))
@@ -618,22 +659,18 @@ func (s *AuthService) HandleLogin(c *gin.Context) {
 	// [INFO] 安全修复：存储tokenHash而非明文(2025-12)
 	tokenHash := model.HashToken(token)
 
-	// 存储TokenHash到内存
-	s.tokensMux.Lock()
-	session.TokenHash = tokenHash
-	s.validTokens[tokenHash] = session
-	s.tokensMux.Unlock()
-
-	// [INFO] 修复：同步写入数据库（SQLite本地写入极快，微秒级，无需异步）
-	// 原因：异步goroutine未受控，关机时可能写入已关闭的连接
-	// [FIX] P0-4: 使用 defer cancel() 防止 context 泄漏
+	// Publish authorization only after the session write was acknowledged.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-
+	session.TokenHash = tokenHash
 	if err := s.store.CreateWebSession(ctx, token, session); err != nil {
-		log.Printf("[WARN] 保存 Web 会话到数据库失败: %v", err)
-		// 注意：内存中的token仍然有效，下次重启会丢失此会话
+		log.Printf("[WARN] Web会话未确认保存，登录未完成")
+		RespondErrorMsg(c, http.StatusServiceUnavailable, "登录会话未能保存，请稍后重试")
+		return
 	}
+	s.tokensMux.Lock()
+	s.validTokens[tokenHash] = session
+	s.tokensMux.Unlock()
 
 	log.Printf("[INFO] 登录成功: IP=%s", clientIP)
 
@@ -647,32 +684,32 @@ func (s *AuthService) HandleLogin(c *gin.Context) {
 
 // HandleLogout 处理登出请求
 func (s *AuthService) HandleLogout(c *gin.Context) {
-	// 从Authorization头提取Token
-	authHeader := c.GetHeader("Authorization")
-	const prefix = "Bearer "
-	if after, ok := strings.CutPrefix(authHeader, prefix); ok {
-		token := after
-
-		// [INFO] 安全修复：计算tokenHash删除(2025-12)
-		tokenHash := model.HashToken(token)
-
-		// 删除内存中的TokenHash
-		s.tokensMux.Lock()
-		delete(s.validTokens, tokenHash)
-		s.tokensMux.Unlock()
-
-		// [INFO] 修复：同步删除数据库中的会话（SQLite本地删除极快，微秒级，无需异步）
-		// 原因：异步goroutine未受控，关机时可能写入已关闭的连接
-		// [FIX] P0-4: 使用 defer cancel() 防止 context 泄漏
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-
-		if err := s.store.DeleteWebSession(ctx, token); err != nil {
-			log.Printf("[WARN]  删除数据库会话失败: %v", err)
+	if !s.allowWebSessionAction(c) {
+		return
+	}
+	token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if !ok || strings.TrimSpace(token) == "" {
+		RespondErrorMsg(c, http.StatusBadRequest, "缺少要退出的会话")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	err := s.store.DeleteWebSession(ctx, token)
+	cancel()
+	if err != nil {
+		// A transport error may follow a committed delete. Only a separate,
+		// bounded read of the session store can confirm that durable outcome.
+		ctx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
+		_, exists, readErr := s.store.GetWebSession(ctx, token)
+		cancel()
+		if readErr != nil || exists {
+			RespondErrorMsg(c, http.StatusServiceUnavailable, "退出未完成：服务器未能确认保存撤销结果，请重试")
+			return
 		}
 	}
-
-	RespondJSON(c, http.StatusOK, gin.H{"message": "已登出"})
+	s.tokensMux.Lock()
+	delete(s.validTokens, model.HashToken(token))
+	s.tokensMux.Unlock()
+	RespondJSON(c, http.StatusOK, gin.H{"message": "已登出", "revoked": true})
 }
 
 // ============================================================================

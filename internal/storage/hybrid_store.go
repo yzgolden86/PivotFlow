@@ -1511,3 +1511,12 @@ func (h *HybridStore) Close() error {
 	})
 	return err
 }
+
+// Administrator revocation state must share the local session store, never a
+// delayed configuration read replica or an exported system setting.
+func (h *HybridStore) GetAdminSessionState(ctx context.Context) (model.AdminSessionState, bool, error) {
+	return h.sqlite.GetAdminSessionState(ctx)
+}
+func (h *HybridStore) CompareAndSwapAdminSessionState(ctx context.Context, expected string, state model.AdminSessionState) (bool, error) {
+	return h.sqlite.CompareAndSwapAdminSessionState(ctx, expected, state)
+}

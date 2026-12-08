@@ -131,6 +131,7 @@ browser-baseline:
 	@$(PYTHON) -B scripts/personal_baseline_smoke.py --root . --output "$(CI_RESULTS)/browser/personal-baseline" --repeats 3 --max-seconds 600 --interactions
 
 browser-smoke:
+	@$(PYTHON) -B scripts/admin_session_revocation_smoke.py --root . --output "$(CI_RESULTS)/browser/admin-session-revocation"
 	@$(PYTHON) -B scripts/connect_read_isolation_smoke.py --root . --output "$(CI_RESULTS)/browser/connect-read-isolation"
 	@$(PYTHON) -B scripts/resource_navigation_smoke.py --root . --output "$(CI_RESULTS)/browser/resource-navigation"
 	@$(PYTHON) -B scripts/local_read_isolation_smoke.py --root . --output "$(CI_RESULTS)/browser/local-read-isolation"

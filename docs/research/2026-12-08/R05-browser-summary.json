@@ -1,0 +1,75 @@
+{
+  "task": "R05",
+  "base": "fe4029c",
+  "final_assets": {
+    "sha256": "cf4590eded8f8542b8084a9cb97548d3bb3a2f1949f8273d04fbbbf08bd15e40",
+    "file_count": 55
+  },
+  "identity_checks": {
+    "console/src/main.tsx": true,
+    "console/src/sessionBootstrap.ts": true,
+    "web/auth/loginRequest.js": true,
+    "console/src/api.ts": true,
+    "console/src/App.tsx": true,
+    "console/src/sessionActions.ts": true,
+    "console/src/sessionActions.css": true,
+    "console/src/pages/AdminSessionsPanel.tsx": true,
+    "console/src/pages/SystemSettingsPageV2.tsx": true,
+    "assets": true,
+    "harness": true
+  },
+  "go_counts": {
+    "pass_test": 5804,
+    "skip_test": 6,
+    "pass_package": 35,
+    "skip_package": 5
+  },
+  "go_explicit_test_skips": [
+    "TestJournalSetsPrivatePermissions",
+    "TestJournalPreservesExistingParentPermissions",
+    "TestIsValidGeminiThoughtSignature_AgyNativeSamples",
+    "TestInspectGrokEncryptedContent_NativeSamples",
+    "TestInspectGrokEncryptedContent_RejectsAgyGeminiThoughtSignatures",
+    "TestAllTablesMySQLIntegration"
+  ],
+  "R05_pass_outcomes": 47,
+  "binary_sha256": "267547ed3b3abdbe4d0d183b4a8b27cad3e4d1ca33aa9c71154a3b6882278acf",
+  "browser_reports": {
+    "browser-reviewed-final-29": {
+      "pass": true,
+      "checks": 29,
+      "report_sha256": "64a9f8efd45289fad2050d52eb950545d1f963cd908a56afdddd7a3237260752",
+      "server_closed": true
+    },
+    "login-reviewed-final": {
+      "pass": true,
+      "checks": 53,
+      "report_sha256": "d3ff23811b0ef69f9428621d5abd1c9aeb9c81f538ce56eb3ea354111e3ddc10",
+      "server_closed": true
+    },
+    "r04-reviewed-final-rerun": {
+      "pass": true,
+      "checks": 45,
+      "report_sha256": "d7e5066609f75b8f5bc98859b118f39630158177c7b2874f3de8970733a24b11",
+      "server_closed": true
+    },
+    "r03-reviewed-final-rerun": {
+      "pass": true,
+      "checks": 48,
+      "report_sha256": "3e63002d180b43ba96161f4cce14aa028cc622739a83ae6540dd8c64863e6cdb",
+      "server_closed": true
+    },
+    "r02-reviewed-final-rerun": {
+      "pass": true,
+      "checks": 56,
+      "report_sha256": "cb3c736b4403b6b8a59fe3d35badfd1b8c54bb5702ef18f90443852fef423262",
+      "server_closed": true
+    },
+    "r01-reviewed-final-rerun": {
+      "pass": true,
+      "checks": 21,
+      "report_sha256": "c39601e30634ad6e8a1edec77ac7ced5d912c84f2e9c00e8cf9cddaad327eaea",
+      "server_closed": true
+    }
+  }
+}

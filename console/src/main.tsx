@@ -78,19 +78,26 @@ async function bootstrap(): Promise<void> {
   if (booting) return
   booting = true
   try {
-    const token = localStorage.getItem(TOKEN_KEY)
-    const expiry = Number(localStorage.getItem(EXPIRY_KEY) || 0)
-    if (!token || !Number.isFinite(expiry) || expiry < 0 || (expiry > 0 && Date.now() >= expiry)) {
-      redirectToLogin()
+    // Rechecking can overlap a new login in a different window. Neither an old
+    // rejection nor an old successful role may decide the new identity's state.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const token = localStorage.getItem(TOKEN_KEY)
+      const expiry = Number(localStorage.getItem(EXPIRY_KEY) || 0)
+      if (!token || !Number.isFinite(expiry) || expiry < 0 || (expiry > 0 && Date.now() >= expiry)) {
+        redirectToLogin()
+        return
+      }
+      const result = await verifyAdminSession(token)
+      if (localStorage.getItem(TOKEN_KEY) !== token) continue
+      if (result.kind === 'invalid') redirectToLogin(result.message)
+      else if (result.kind === 'retry') showBootstrapRetry(result.message)
+      else {
+        localStorage.setItem('pivotflow_web_role', 'admin')
+        renderConsole()
+      }
       return
     }
-    const result = await verifyAdminSession(token)
-    if (result.kind === 'invalid') redirectToLogin(result.message)
-    else if (result.kind === 'retry') showBootstrapRetry(result.message)
-    else {
-      localStorage.setItem('pivotflow_web_role', 'admin')
-      renderConsole()
-    }
+    showBootstrapRetry('登录会话持续变化，请重试核对当前登录状态。')
   } catch (_) {
     showBootstrapRetry('无法读取浏览器登录状态，请允许本站存储后重试。')
   } finally { booting = false }

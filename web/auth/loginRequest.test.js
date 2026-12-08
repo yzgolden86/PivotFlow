@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { requestLogin } = require('./loginRequest.js');
 
-for (const [status, kind] of [[401, 'password'], [403, 'password'], [502, 'service'], [503, 'service'], [400, 'service']]) {
+for (const [status, kind] of [[401, 'password'], [403, 'origin'], [502, 'service'], [503, 'service'], [400, 'service']]) {
   test(`HTTP ${status} has category ${kind} without automatically replaying a password`, async () => {
     let calls = 0;
     await assert.rejects(requestLogin('synthetic-password', { fetch: async () => { calls++; return new Response('not JSON', { status }); } }), error => error.kind === kind);
@@ -59,4 +59,8 @@ test('successful login posts once with no credentials in URL and returns a valid
   } });
   assert.deepEqual(result, data);
   assert.equal(calls, 1);
+});
+
+test('origin rejection explains the source boundary instead of blaming the entered credential', async () => {
+  await assert.rejects(requestLogin('synthetic-input', { fetch:async()=>new Response('source rejected',{status:403}) }), error=>error.kind==='origin' && /来源|Origin/.test(error.message) && !error.message.includes('密码错误'));
 });

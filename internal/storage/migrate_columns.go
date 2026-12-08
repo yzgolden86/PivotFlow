@@ -12,6 +12,7 @@ import (
 // sqliteMigratableTables 允许增量迁移的SQLite表名白名单
 // 安全设计：防止SQL注入，新增表时需在此处注册
 var sqliteMigratableTables = map[string]bool{
+	"web_sessions":             true,
 	"logs":                     true,
 	"request_traces":           true,
 	"auth_tokens":              true,

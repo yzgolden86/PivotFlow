@@ -12,6 +12,7 @@ import { EmptyState, ErrorState, LoadingState, OperationNotice, PageHeader } fro
 import { WebhookSettingsPanel } from './SettingsPage'
 import { BackupSettingsPanel } from './BackupSettingsPanel'
 import RequestCachePanel from './RequestCachePanel'
+import AdminSessionsPanel from './AdminSessionsPanel'
 import { Modal } from './siteShared'
 import HelpTip from '../components/HelpTip'
 import { adoptSuggestions, aliasMembers, parseAliasDraft, serializeAliasDraft, validateAliasDraft, withMembers } from './modelAliasDraft'
@@ -355,7 +356,7 @@ export default function SystemSettingsPageV2() {
     <section className="system-settings-panel" id={`${sectionTabsId}-panel`} role="tabpanel" aria-labelledby={`${sectionTabsId}-tab-${section}`} tabIndex={0}>
       {notice && <OperationNotice onDismiss={() => setNotice('')}><CheckCircle2 size={16} />{notice}</OperationNotice>}
       {error && <OperationNotice tone="error">{error}</OperationNotice>}
-    {section === 'notifications' ? <WebhookSettingsPanel /> : section === 'backup' ? <BackupSettingsPanel /> : section === 'system-access' ? <SystemAccessTokensPanel /> : <>
+    {section === 'notifications' ? <WebhookSettingsPanel /> : section === 'backup' ? <BackupSettingsPanel /> : section === 'system-access' ? <><AdminSessionsPanel /><SystemAccessTokensPanel /></> : <>
       <div className="settings-layout">
         <aside className="settings-groups" aria-label="设置分类">
           {groups.map(({ key, label, icon: Icon }) => <button className={group === key && !query.trim() && !onlyModified ? 'is-active' : ''} type="button" aria-pressed={group === key && !query.trim() && !onlyModified} onClick={() => { setGroup(key); setQuery(''); setOnlyModified(false) }} key={key}>

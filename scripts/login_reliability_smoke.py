@@ -193,6 +193,7 @@ process.stdout.write(JSON.stringify({entry:prefix+entry,helper}));
 
             for case, status, body, expected in (
                 ("wrong-password", 401, '{"success":false,"error":"Invalid credentials"}', "密码错误"),
+                ("origin-403", 403, '{"success":false,"error":"source rejected"}', "来源"),
                 ("gateway-502", 502, '<html>synthetic gateway error</html>', "服务暂时不可用"),
                 ("bad-json", 200, 'not-json', "无法识别"),
                 ("locked", 429, '{"success":false,"data":{"lockout_seconds":2}}', "登录尝试过多"),

@@ -31,7 +31,8 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'admin', password: password }), signal: controller.signal,
       });
-      if (response.status === 401 || response.status === 403) throw failure('password', '密码错误，请重新输入。');
+      if (response.status === 401) throw failure('password', '密码错误，请重新输入。');
+      if (response.status === 403) throw failure('origin', '登录来源被拒绝，请从本站入口重试，并核对部署的外部 Origin 配置。');
       if (response.status >= 500) throw failure('service', '登录服务暂时不可用，请稍后重试。');
       const payload = await response.json().catch(function () { return null; });
       if (response.status === 429) {

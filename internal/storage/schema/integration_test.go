@@ -33,6 +33,7 @@ func setupIntegrationTest(t *testing.T) *TestSuiteIntegration {
 			DefineAuthTokensTable,
 			DefineSystemSettingsTable,
 			DefineWebSessionsTable,
+			DefineAdminSessionStateTable,
 			DefineLogsTable,
 		},
 		tableNames: []string{
@@ -43,6 +44,7 @@ func setupIntegrationTest(t *testing.T) *TestSuiteIntegration {
 			"auth_tokens",
 			"system_settings",
 			"web_sessions",
+			"admin_session_state",
 			"logs",
 		},
 	}
