@@ -1,3 +1,4 @@
+import { useResourceListNavigation } from './useResourceListNavigation'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ClipboardPaste, Copy, FileUp, FlaskConical, GitCompareArrows, GitFork, Layers3, Pencil, Plus, Power, RefreshCw, Route, Search, Settings2, Sparkles, Trash2 } from 'lucide-react'
 import { createChannel, deleteChannel, deleteChannels, fetchChannelModelsPreview, fetchOAuthUsage, getAuthTokens, getChannelEditor, getChannelRouteDiagnostics, getChannels, importOAuthCredentials, peekChannels, restoreChannelSiteSync, setChannelsEnabled, updateChannel } from '../api'
@@ -40,13 +41,15 @@ export default function ChannelsPage() {
   const focusChannelInvalid = query.has('focus_channel_id') && (!validObjectId(focusChannelValue) || !validRouteQuery(location.search) || repeatedScopeParameter(query))
   const focusChannelID = channelEditorTarget(location.search)
   const syncAccountID = /^\d+$/u.test(query.get('sync_account_id') || '') ? browserImportId(Number(query.get('sync_account_id'))) : 0
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(50)
-  const [searchDraft, setSearchDraft] = useState(querySearch)
-  const [search, setSearch] = useState(querySearch)
-  const [status, setStatus] = useState('all')
-  const [source, setSource] = useState('all')
-  const [sort, setSort] = useState('priority')
+  const navigation = useResourceListNavigation('channels', { search: querySearch, status: 'all', source: 'all', sort: 'priority', page: 1, pageSize: 50 }, query.has('search') ? { search: querySearch, page: 1 } : {})
+  const { page, pageSize, search, status, source, sort } = navigation.view
+  const setPage = useCallback((value: number) => navigation.setView((view) => view.page === value ? view : ({ ...view, page: value })), [navigation.setView])
+  const setPageSize = (value: number) => navigation.setView((view) => ({ ...view, pageSize: value, page: 1 }))
+  const [searchDraft, setSearchDraft] = useState(search)
+  const setSearch = useCallback((value: string) => navigation.setView((view) => ({ ...view, search: value, page: 1 })), [navigation.setView])
+  const setStatus = (value: string) => navigation.setView((view) => ({ ...view, status: value, page: 1 }))
+  const setSource = (value: string) => navigation.setView((view) => ({ ...view, source: value, page: 1 }))
+  const setSort = (value: string) => navigation.setView((view) => ({ ...view, sort: value, page: 1 }))
   const filters = useMemo(() => ({ search, status, source, sort, limit: pageSize, offset: (page - 1) * pageSize }), [page, pageSize, search, sort, source, status])
   const readKey = channelReadKey(filters)
   const activeScope = useRef(readKey)
@@ -76,7 +79,7 @@ export default function ChannelsPage() {
   const [syncSeed, setSyncSeed] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const importInput = useRef<HTMLInputElement>(null)
-  const focusedChannelRef = useRef(0)
+  const focusedChannelRef = useRef('')
   const activeRead = useRef<{ controller: AbortController; timer: number } | null>(null)
   const loadSequence = useRef(0)
   useEffect(() => { if (syncAccountID) { setSyncSeed(syncAccountID); setSyncOpen(true) } }, [syncAccountID])
@@ -151,7 +154,8 @@ export default function ChannelsPage() {
     if (page > pages) setPage(pages)
   }, [page, pageSize, readReady, total])
 
-  useEffect(() => { setPage(1); setSearchDraft(querySearch); setSearch(querySearch) }, [querySearch])
+  useEffect(() => { setSearchDraft(search) }, [navigation.entryKey])
+  useEffect(() => { if (readReady) return navigation.restore() }, [readReady, navigation.restore])
   useEffect(() => {
     const nextSearch = searchDraft.trim()
     if (nextSearch === search) return
@@ -163,13 +167,20 @@ export default function ChannelsPage() {
   }, [search, searchDraft])
   useEffect(() => {
     if (diagnosis.requested) { setEditing(null); return }
-    if (!focusChannelID || loading || focusedChannelRef.current === focusChannelID) return
-    focusedChannelRef.current = focusChannelID
-    setEditing(focusChannelID)
-  }, [channels, diagnosis.requested, focusChannelID, loading])
+    if (!focusChannelID) { setEditing(null); return }
+    const identity = `${navigation.entryKey}:${focusChannelID}`
+    if (focusedChannelRef.current === identity) return
+    focusedChannelRef.current = identity
+    setEditing(navigation.intentConsumed(`channel-editor:${focusChannelID}`) ? null : focusChannelID)
+  }, [diagnosis.requested, focusChannelID, navigation.entryKey, navigation.intentConsumed])
   useEffect(() => {
     if (editing) setSourceMenuOpen(false)
   }, [editing])
+
+  const closeEditor = () => {
+    if (typeof editing === 'number' && editing === focusChannelID) navigation.consumeIntent(`channel-editor:${editing}`)
+    setEditing(null)
+  }
 
   const summary = useMemo(() => ({
     enabled: channels.filter((item) => item.enabled).length,
@@ -328,7 +339,7 @@ export default function ChannelsPage() {
         </div>
       )}
       {readReady && <Pagination page={page} pageSize={pageSize} total={total} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />}
-      {editing && !diagnosis.requested && <ChannelEditor channelId={editing === 'new' ? undefined : editing} close={() => setEditing(null)} saved={() => { setEditing(null); void reloadAfterWrite() }} />}
+      {editing && !diagnosis.requested && <ChannelEditor key={editing} channelId={editing === 'new' ? undefined : editing} close={closeEditor} saved={() => { closeEditor(); void reloadAfterWrite() }} />}
 	      {syncOpen && <SiteSyncPreviewModal initialAccountId={syncSeed} close={() => setSyncOpen(false)} onApplied={() => void reloadAfterWrite()} />}
 	      {keyHealthChannel !== null && <ChannelKeysModal channelId={keyHealthChannel} close={() => setKeyHealthChannel(null)} changed={() => void reloadAfterWrite()} />}
         {diagnosis.requested && <ChannelRouteDiagnosticsModal key={diagnosis.channelId} channelId={diagnosis.channelId} channel={channels.find((item) => String(item.id) === diagnosis.channelId)} scope={diagnosis.scope} scopeError={diagnosis.error} close={() => navigate(channelDiagnosisCloseURL(location.search), { replace: true })} />}
@@ -685,10 +696,16 @@ function KeyRowsEditor({ rows, models, defaultMultiplier, onChange }: { rows: Ke
 }
 
 function ChannelEditor({ channelId, close, saved }: { channelId?: number; close: () => void; saved: () => void }) {
-  const [snapshot, setSnapshot] = useState<ChannelEditorSnapshot | null>(null)
+  const readEditor = useCallback(async (signal: AbortSignal) => {
+    const data = await getChannelEditor(channelId!, signal)
+    if (data.channel.id !== channelId) throw new Error('渠道配置身份不匹配，请重新读取目标渠道。')
+    return data
+  }, [channelId])
+  const observation = useReadSnapshot(`channel-editor:${channelId}`, readEditor, Boolean(channelId))
+  const snapshot = observation.data || null
   const [form, setForm] = useState<EditorForm>(blankEditor)
   const [keyRows, setKeyRows] = useState<KeyDraft[]>([])
-  const [loading, setLoading] = useState(Boolean(channelId))
+  const loading = observation.loading && !snapshot
   const [saving, setSaving] = useState(false)
   const [discovering, setDiscovering] = useState(false)
   const [oauthUsage, setOAuthUsage] = useState<OAuthUsageSummary | null>(null)
@@ -698,10 +715,10 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!channelId) return
+    if (!snapshot) return
+    const data = snapshot
     const controller = new AbortController()
-    void getChannelEditor(channelId, controller.signal).then((data) => {
-      setSnapshot(data)
+
       setKeyRows(data.keys.map((item) => ({
         api_key: item.api_key,
         note: item.note || '',
@@ -746,9 +763,8 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
       } else {
         setOAuthUsageLoading(false)
       }
-    }).catch((reason) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '渠道详情加载失败') }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [channelId])
+  }, [snapshot])
 
   const refreshOAuthUsage = async () => {
     if (!channelId || form.authType === 'api_key') return
@@ -814,7 +830,7 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
   }
 
   return <Modal title={channelId ? '编辑渠道' : '添加渠道'} close={close} wide>
-    {loading ? <LoadingState label="正在加载渠道配置" /> : <form className="console-form channel-editor-form" onSubmit={submit}>
+    {loading ? <LoadingState label="正在加载渠道配置" /> : channelId && !snapshot ? <ErrorState message={observation.error.includes('channel_not_found') ? `渠道 #${channelId} 不存在或已删除，请重新选择。` : observation.error || '渠道配置暂不可用，请重新读取。'} retry={observation.refresh} /> : <form className="console-form channel-editor-form" onSubmit={submit}>
       {error && <div className="modal-error inline-error">{error}</div>}
       <div className="form-grid">
         <label>渠道名称<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>

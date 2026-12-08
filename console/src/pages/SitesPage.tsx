@@ -1,3 +1,7 @@
+import { readResourceTarget, resolveResourceTarget } from './routeNavigation'
+import { useResourceListNavigation } from './useResourceListNavigation'
+import { useResourceTargetFocus } from './useResourceTargetFocus'
+import ResourceNavigationStatus from './ResourceNavigationStatus'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, ExternalLink, FileInput, Globe2, Network, Pencil, Plus, Power, Radar, RefreshCw, Search, Trash2, UserPlus } from 'lucide-react'
 import { createSite, deleteSite, getSiteInventory, peekSiteInventory, probeSite, updateSite } from '../api'
@@ -36,15 +40,22 @@ export default function SitesPage() {
   const location = useLocation()
   const query = useMemo(() => new URLSearchParams(location.search), [location.search])
   const querySearch = query.get('search') || ''
-  const focusSiteId = Number(query.get('focus_site_id') || 0)
+  const target = useMemo(() => readResourceTarget(location.search, 'site'), [location.search])
+  const focusSiteId = target.id
   const [sites, setSites] = useState<Site[]>(() => initialInventory?.sites || [])
   const [accounts, setAccounts] = useState<SiteAccount[]>(() => initialInventory?.accounts || [])
-  const [search, setSearch] = useState(querySearch)
-  const [sort, setSort] = useState('newest')
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(50)
+  const navigation = useResourceListNavigation('sites', { search: querySearch, sort: 'newest', page: 1, pageSize: 50 }, query.has('search') ? { search: querySearch, page: 1 } : {})
+  const { search, sort, page, pageSize } = navigation.view
+  const setSearch = useCallback((value: string) => navigation.setView((view) => ({ ...view, search: value, page: 1 })), [navigation.setView])
+  const setSort = useCallback((value: string) => navigation.setView((view) => ({ ...view, sort: value })), [navigation.setView])
+  const setPage = useCallback((value: number) => navigation.setView((view) => view.page === value ? view : ({ ...view, page: value })), [navigation.setView])
+  const setPageSize = (value: number) => navigation.setView((view) => ({ ...view, pageSize: value, page: 1 }))
   const [loading, setLoading] = useState(!initialInventory)
   const [error, setError] = useState('')
+  const [inventoryLoading, setInventoryLoading] = useState(true)
+  const [inventoryError, setInventoryError] = useState('')
+  const inventoryRead = useRef<{ controller: AbortController; timer: number } | null>(null)
+  const inventoryGeneration = useRef(0)
   const [notice, setNotice] = useState('')
   const [noticeTone, setNoticeTone] = useState<NoticeTone>('success')
   const [busyId, setBusyId] = useState<number | null>(null)
@@ -56,23 +67,46 @@ export default function SitesPage() {
   const [form, setForm] = useState<SiteForm>(emptyForm)
   const [saving, setSaving] = useState(false)
   const rowRefs = useRef(new Map<number, HTMLElement>())
+  useEffect(() => { setEditing(undefined); setDetails(null) }, [navigation.entryKey])
 
   const load = useCallback(async (signal?: AbortSignal, options: { silent?: boolean; force?: boolean } = {}) => {
+    if (signal?.aborted) return
+    inventoryRead.current?.controller.abort()
+    if (inventoryRead.current) window.clearTimeout(inventoryRead.current.timer)
+    const generation = ++inventoryGeneration.current
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    signal?.addEventListener('abort', cancel, { once: true })
+    const current = () => !controller.signal.aborted && generation === inventoryGeneration.current
     if (!options.silent && !peekSiteInventory()) setLoading(true)
-    setError('')
+    setError(''); setInventoryError(''); setInventoryLoading(true)
+    let confirmed = false
+    const timer = window.setTimeout(() => {
+      if (current()) {
+        if (!confirmed) setInventoryError('读取超过 12 秒，请重试定位。')
+        setError('读取超过 12 秒，请重试当前列表。'); setInventoryLoading(false); setLoading(false)
+      }
+      controller.abort()
+    }, 12_000)
+    inventoryRead.current = { controller, timer }
     try {
-      const data = await getSiteInventory(signal, { force: options.force })
-      setSites(data.sites)
-      setAccounts(data.accounts)
-      setSelected((current) => new Set([...current].filter((id) => data.sites.some((site) => site.id === id))))
+      const data = await getSiteInventory(controller.signal, { force: options.force })
+      if (!current()) return
+      confirmed = true
+      setSites(data.sites); setAccounts(data.accounts); setInventoryLoading(false); setLoading(false)
+      setSelected((selection) => new Set([...selection].filter((id) => data.sites.some((item) => item.id === id))))
+    } catch (reason) {
+      if (current()) { setError(siteErrorMessage(reason)); if (!confirmed) setInventoryError(siteErrorMessage(reason)) }
+    } finally {
+      window.clearTimeout(timer); signal?.removeEventListener('abort', cancel)
+      if (current()) { setInventoryLoading(false); setLoading(false) }
+      if (inventoryRead.current?.controller === controller) inventoryRead.current = null
     }
-    catch (reason) { if (!signal?.aborted) setError(siteErrorMessage(reason)) }
-    finally { if (!signal?.aborted && !options.silent) setLoading(false) }
   }, [])
+  useEffect(() => () => { inventoryGeneration.current++; inventoryRead.current?.controller.abort(); if (inventoryRead.current) window.clearTimeout(inventoryRead.current.timer) }, [])
 
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort() }, [load])
   useEffect(() => { if (!taskCompletion) return; const timer = setTimeout(() => void load(undefined, { silent: true, force: true }), 500); return () => clearTimeout(timer) }, [taskCompletion, load])
-  useEffect(() => setSearch(querySearch), [querySearch])
   const accountIndex = useMemo(() => buildSiteAccountIndex(accounts), [accounts])
   const visible = useMemo(() => {
     const filtered = sites.filter((site) => !search.trim() || [site.name, site.base_url, site.platform].some((value) => value.toLowerCase().includes(search.trim().toLowerCase())))
@@ -93,28 +127,18 @@ export default function SitesPage() {
   }, [page, pageSize, visible])
   const healthy = accounts.filter((account) => account.status === 'healthy').length
 
-  useEffect(() => { setPage(1) }, [search])
   useEffect(() => {
+    if (inventoryLoading || inventoryError) return
     const pages = Math.max(1, Math.ceil(visible.length / pageSize))
     if (page > pages) setPage(pages)
-  }, [page, pageSize, visible.length])
+  }, [inventoryLoading, inventoryError, page, pageSize, visible.length, setPage])
 
+  const targetResult = resolveResourceTarget({ target, allIds: sites.map((item) => item.id), visibleIds: visible.map((item) => item.id), pageSize, loading: inventoryLoading, error: inventoryError })
+  useResourceTargetFocus(target, targetResult, page, setPage, rowRefs, navigation, editing === undefined && !details)
   useEffect(() => {
-    if (!focusSiteId) return
-    const index = visible.findIndex((site) => site.id === focusSiteId)
-    if (index >= 0) setPage(Math.floor(index / pageSize) + 1)
-  }, [focusSiteId, pageSize, visible])
-
-  useEffect(() => {
-    if (!focusSiteId || loading) return
-    const row = rowRefs.current.get(focusSiteId)
-    if (!row) {
-      setError(`未找到站点 #${focusSiteId}，请刷新后重试`)
-      return
-    }
-    const timer = window.setTimeout(() => row.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
-    return () => window.clearTimeout(timer)
-  }, [focusSiteId, loading, pagedVisible])
+    if (loading || (targetResult.status === 'found' && !navigation.hasHandled(`site:${target.id}`))) return
+    return navigation.restore()
+  }, [loading, navigation.hasHandled, navigation.restore, target.id, targetResult.status])
 
   const openForm = (site?: Site) => {
     setError('')
@@ -255,8 +279,9 @@ export default function SitesPage() {
     <div className="filter-bar"><label className="selection-toggle"><input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} aria-label="选择当前页站点" /><span>本页全选</span></label><label className="search-field"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索站点、地址或平台" aria-label="搜索站点" /></label><select value={sort} onChange={(event) => { setSort(event.target.value); setPage(1) }} aria-label="站点排序"><option value="newest">新建优先</option><option value="name">名称 A-Z</option><option value="enabled">启用优先</option><option value="health">健康账号数</option></select><span className="filter-count"><Globe2 size={14} />{visible.length} 个站点</span></div>
     {selected.size > 0 && <div className="batch-toolbar" aria-label="站点批量操作"><SelectionSummary selected={selected.size} matching={visible.filter((site) => selected.has(site.id)).length} clear={() => setSelected(new Set())} /><div><button type="button" onClick={() => void runBatch('proxy_on')} disabled={batchBusy}><Network size={14} />开启系统代理</button><button type="button" onClick={() => void runBatch('proxy_off')} disabled={batchBusy}><Network size={14} />关闭系统代理</button><button type="button" onClick={() => void runBatch('enable')} disabled={batchBusy}><Power size={14} />启用</button><button type="button" onClick={() => void runBatch('disable')} disabled={batchBusy}><Power size={14} />禁用</button><button className="danger-button" type="button" onClick={() => void runBatch('delete')} disabled={batchBusy}><Trash2 size={14} />删除</button></div></div>}
     {notice && <OperationNotice tone={noticeTone} onDismiss={() => setNotice('')}>{notice}</OperationNotice>}{error && sites.length > 0 && <OperationNotice tone="error">{error}</OperationNotice>}
+    <ResourceNavigationStatus result={targetResult} clearFilters={() => { setSearch(''); navigation.resetHandled() }} retry={() => { navigation.resetHandled(); void load(undefined, { force: true }) }} />
     {loading ? <LoadingState label="正在加载站点资产" /> : error && !sites.length ? <ErrorState message={error} retry={() => void load()} /> : !visible.length ? <EmptyState label={sites.length ? '没有匹配的站点' : '尚未添加站点'} /> : <div className="site-list">{pagedVisible.map((site) => <SiteRow key={site.id} site={site} accounts={accountIndex.get(site.id)?.accounts ?? []} healthyCount={accountIndex.get(site.id)?.healthy ?? 0} selected={selected.has(site.id)} busy={busyId === site.id || (batchBusy && selected.has(site.id))} focused={site.id === focusSiteId} rowRef={(node) => { if (node) rowRefs.current.set(site.id, node); else rowRefs.current.delete(site.id) }} select={() => toggleSelected(site.id)} copy={() => void copySite(site)} edit={() => openForm(site)} details={() => setDetails(site)} execute={(action) => void execute(site, action)} />)}</div>}
-    <Pagination label="站点分页" page={page} pageSize={pageSize} total={visible.length} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />
+    {(sites.length > 0 || (!inventoryLoading && !inventoryError)) && <Pagination label="站点分页" page={page} pageSize={pageSize} total={visible.length} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />}
     {editing !== undefined && <Modal title={editing ? '编辑站点' : '添加站点'} close={() => setEditing(undefined)}>{error && <div className="inline-error modal-error">{error}</div>}<SiteFormView form={form} setForm={setForm} saving={saving} submit={save} editing={Boolean(editing)} /></Modal>}
     {details && <ResourceDetails title="站点详情" close={() => setDetails(null)} facts={[
       { label: '名称', value: details.name },
@@ -282,7 +307,7 @@ function SiteRow({ site, accounts, healthyCount, selected, busy, focused, rowRef
   // 只有显式配置了签到地址才显示入口：给每个 New API 系站点兜底生成个人页链接，
   // 会把手动配置的那几个真正需要人工签到的站点淹掉。
   const checkinURL = siteConfiguredCheckinURL(site)
-  return <article ref={rowRef} data-site-id={site.id} className={`site-row${selected ? ' row-selected' : ''}${focused ? ' row-focus-highlight' : ''}`}>
+  return <article ref={rowRef} tabIndex={-1} data-site-id={site.id} className={`site-row${selected ? ' row-selected' : ''}${focused ? ' row-focus-highlight' : ''}`}>
     <div className="site-identity"><input className="row-selector" type="checkbox" checked={selected} onChange={select} aria-label={`选择 ${site.name}`} /><div className="site-identity-copy"><a className="entity-link" href={`#/sites?focus_site_id=${site.id}`} title={site.name}><strong>{site.name}</strong></a><span title={`#${site.id} · ${site.timezone || 'Asia/Shanghai'}`}>#{site.id} · {site.timezone || 'Asia/Shanghai'}</span></div></div>
     <div className="site-address"><a className="site-base-link" href={site.base_url} target="_blank" rel="noreferrer" title={`在新标签页打开 ${site.base_url}`}><strong>{site.base_url}</strong></a><span>{site.platform || 'unknown'} · {site.proxy_url ? '自定义代理' : site.use_system_proxy ? '系统代理' : '直连'}</span></div>
     <div className="site-account-summary" title={`${healthyCount} 个正常账号 / 共 ${accounts.length} 个账号`}><strong>{healthyCount}/{accounts.length}</strong></div>

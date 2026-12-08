@@ -1,0 +1,396 @@
+{
+  "pass": true,
+  "checks": [
+    {
+      "case": "site-offpage",
+      "pass": true,
+      "evidence": "site-offpage.jpg",
+      "seconds": 3.021
+    },
+    {
+      "case": "site-hidden",
+      "pass": true,
+      "evidence": "site-hidden.jpg",
+      "seconds": 1.566
+    },
+    {
+      "case": "site-hidden-390",
+      "pass": true,
+      "evidence": "site-hidden-390.jpg",
+      "seconds": 1.294
+    },
+    {
+      "case": "site-reduced-motion",
+      "pass": true,
+      "evidence": "site-reduced-motion.jpg",
+      "seconds": 0.965
+    },
+    {
+      "case": "site-back-range",
+      "pass": true,
+      "evidence": "site-back-range.jpg",
+      "seconds": 2.166
+    },
+    {
+      "case": "site-offpage-390",
+      "pass": true,
+      "evidence": "site-offpage-390.jpg",
+      "seconds": 0.715
+    },
+    {
+      "case": "site-offpage-1280",
+      "pass": true,
+      "evidence": "site-offpage-1280.jpg",
+      "seconds": 1.061
+    },
+    {
+      "case": "site-offpage-dark",
+      "pass": true,
+      "evidence": "site-offpage-dark.jpg",
+      "seconds": 0.824
+    },
+    {
+      "case": "site-app-motion",
+      "pass": true,
+      "evidence": "site-app-motion.jpg",
+      "seconds": 1.053
+    },
+    {
+      "case": "site-missing",
+      "pass": true,
+      "evidence": "site-missing.jpg",
+      "seconds": 0.799
+    },
+    {
+      "case": "site-invalid",
+      "pass": true,
+      "evidence": "site-invalid.jpg",
+      "seconds": 0.965
+    },
+    {
+      "case": "site-read-failure",
+      "pass": true,
+      "evidence": "site-read-failure.jpg",
+      "seconds": 1.048
+    },
+    {
+      "case": "site-read-timeout",
+      "pass": true,
+      "evidence": "site-read-timeout.jpg",
+      "seconds": 1.956
+    },
+    {
+      "case": "site-slow-target",
+      "pass": true,
+      "evidence": "site-slow-target.jpg",
+      "seconds": 1.03
+    },
+    {
+      "case": "site-manual-page",
+      "pass": true,
+      "evidence": "site-manual-page.jpg",
+      "seconds": 1.042
+    },
+    {
+      "case": "site-history-entries",
+      "pass": true,
+      "evidence": "site-history-entries.jpg",
+      "seconds": 1.369
+    },
+    {
+      "case": "site-storage-denied",
+      "pass": true,
+      "evidence": "site-storage-denied.jpg",
+      "seconds": 2.083
+    },
+    {
+      "case": "account-offpage",
+      "pass": true,
+      "evidence": "account-offpage.jpg",
+      "seconds": 1.188
+    },
+    {
+      "case": "account-offpage-1024",
+      "pass": true,
+      "evidence": "account-offpage-1024.jpg",
+      "seconds": 1.057
+    },
+    {
+      "case": "account-hidden",
+      "pass": true,
+      "evidence": "account-hidden.jpg",
+      "seconds": 1.076
+    },
+    {
+      "case": "account-missing",
+      "pass": true,
+      "evidence": "account-missing.jpg",
+      "seconds": 0.817
+    },
+    {
+      "case": "account-invalid",
+      "pass": true,
+      "evidence": "account-invalid.jpg",
+      "seconds": 0.788
+    },
+    {
+      "case": "account-read-failure",
+      "pass": true,
+      "evidence": "account-read-failure.jpg",
+      "seconds": 1.241
+    },
+    {
+      "case": "account-read-timeout",
+      "pass": true,
+      "evidence": "account-read-timeout.jpg",
+      "seconds": 1.968
+    },
+    {
+      "case": "account-back-reload",
+      "pass": true,
+      "evidence": "account-back-reload.jpg",
+      "seconds": 2.993
+    },
+    {
+      "case": "channel-back-range",
+      "pass": true,
+      "evidence": "channel-back-range.jpg",
+      "seconds": 4.163
+    },
+    {
+      "case": "channel-editor-offpage",
+      "pass": true,
+      "evidence": "channel-editor-offpage.jpg",
+      "seconds": 2.069
+    },
+    {
+      "case": "channel-editor-list-slow",
+      "pass": true,
+      "evidence": "channel-editor-list-slow.jpg",
+      "seconds": 2.39
+    },
+    {
+      "case": "channel-editor-missing",
+      "pass": true,
+      "evidence": "channel-editor-missing.jpg",
+      "seconds": 1.903
+    },
+    {
+      "case": "channel-editor-timeout",
+      "pass": true,
+      "evidence": "channel-editor-timeout.jpg",
+      "seconds": 2.558
+    },
+    {
+      "case": "channel-editor-mismatch",
+      "pass": true,
+      "evidence": "channel-editor-mismatch.jpg",
+      "seconds": 1.704
+    },
+    {
+      "case": "channel-editor-late",
+      "pass": true,
+      "evidence": "channel-editor-late.jpg",
+      "seconds": 1.542
+    },
+    {
+      "case": "site-unmount-late-success",
+      "pass": true,
+      "evidence": "site-unmount-late-success.jpg",
+      "seconds": 1.972
+    },
+    {
+      "case": "site-unmount-late-error",
+      "pass": true,
+      "evidence": "site-unmount-late-error.jpg",
+      "seconds": 2.345
+    },
+    {
+      "case": "site-shrink",
+      "pass": true,
+      "evidence": "site-shrink.jpg",
+      "seconds": 1.377
+    },
+    {
+      "case": "account-credential",
+      "pass": true,
+      "evidence": "account-credential.jpg",
+      "seconds": 1.304
+    },
+    {
+      "case": "account-intent-change",
+      "pass": true,
+      "evidence": "account-intent-change.jpg",
+      "seconds": 1.108
+    },
+    {
+      "case": "channel-editor-back",
+      "pass": true,
+      "evidence": "channel-editor-back.jpg",
+      "seconds": 1.246
+    },
+    {
+      "case": "account-create-late",
+      "pass": true,
+      "evidence": "account-create-late.jpg",
+      "seconds": 0.942
+    },
+    {
+      "case": "review-channel-dismissed",
+      "pass": true,
+      "evidence": "review-channel-dismissed.jpg",
+      "seconds": 3.051
+    },
+    {
+      "case": "review-channel-consumed-transition",
+      "pass": true,
+      "evidence": "review-channel-consumed-transition.jpg",
+      "seconds": 3.696
+    },
+    {
+      "case": "review-account-dismissed",
+      "pass": true,
+      "evidence": "review-account-dismissed.jpg",
+      "seconds": 2.499
+    },
+    {
+      "case": "review-create-dismissed",
+      "pass": true,
+      "evidence": "review-create-dismissed.jpg",
+      "seconds": 1.547
+    },
+    {
+      "case": "site-review-failure-keeps-page",
+      "pass": true,
+      "evidence": "site-review-failure-keeps-page.jpg",
+      "seconds": 1.751
+    },
+    {
+      "case": "account-review-failure-keeps-page",
+      "pass": true,
+      "evidence": "account-review-failure-keeps-page.jpg",
+      "seconds": 1.677
+    },
+    {
+      "case": "review-site-dialog-change",
+      "pass": true,
+      "evidence": "review-site-dialog-change.jpg",
+      "seconds": 1.336
+    },
+    {
+      "case": "review-site-details-change",
+      "pass": true,
+      "evidence": "review-site-details-change.jpg",
+      "seconds": 1.317
+    },
+    {
+      "case": "review-create-timeout",
+      "pass": true,
+      "evidence": "review-create-timeout.jpg",
+      "seconds": 2.916
+    }
+  ],
+  "unexpected_events": [],
+  "server_closed": true,
+  "environment": {
+    "source_commit": "5f6ebc77ecee3693ec97802144f8d6a9894df0cd",
+    "assets": {
+      "sha256": "9df259afe637f83a1ed4614e4a6dc0ee522c638e107de218ffebdb23806a12ce",
+      "file_count": 55
+    },
+    "test_sources": {
+      "account_flow_smoke.py": "7447484e84e8b94b0bb1010313c9ee3793550cf8330ee33e53a9c19261ee8585",
+      "admin_operations_smoke.py": "b1e7e4f517e3c3614cea4c89faa65447f2653a5afd419cba7a94227c73cdf8d7",
+      "analytics_ui_smoke.py": "ef703459d11e1e98ddef748660c5a00961293a0487b481ec057e91aac71ae4a6",
+      "browser_import_smoke.py": "55f3c998915649a230f84a8c2f105aafe82533b977fdc4e6120a1f9e9fd69b1b",
+      "channel_key_editor_ui_smoke.py": "af27bc9af04970a60ed57101fbf03c9ed7850467aaf7e5db331ebca4ebd9ee36",
+      "channel_read_scope_smoke.py": "ab79be6a3c9b201dcb9aa6e49870e0aa2518ec8c88d0a40fdf95aba43b111ac6",
+      "console_alignment_daily_smoke.py": "c88d49856bfc8d3d28ec14482de1c61dac81d97224b42e00f332a5ed06819aca",
+      "console_announcement_detail_check.py": "f2e41738b5e4fadc79dc0627c7e382c812cedb036cce258d96b377d453212bc3",
+      "console_followup_smoke.py": "d25034f6470d5961da692c232959a4986b16e9b6671e982ba02728dc45e46d79",
+      "console_history_smoke.py": "6ee93be8716a6d452c4e5a35216910db3f8ca4f8c243f57e7f455221ce2040a7",
+      "console_interval_balance_smoke.py": "7f8bd203d0d0e14c152507c7400268208633c11fb7dbce6670a6922cbe16892b",
+      "console_layout_smoke.py": "9f94b9cb964bd717ef406b757d1e41a15950e33cbafa934bdea37d9bb7568a9d",
+      "console_ui_polish_stage2_smoke.py": "1914acebccc22fd5f9e74fda715cb128907dd2e59ef7b6cff1e4eec4b5bac5ef",
+      "console_ui_review.py": "33a2f080d3784c8660fd355f6966007d23483ad47da48238d2c57b47bbce8b1c",
+      "console_ui_smoke.py": "5a0c75ad68956a6eab071905a6afb238f2f91037549b1d0e0bdd297e28627955",
+      "console_visual_regression.py": "35099c46c452d124348bb2300734719c0e0e1053b194b5a31cd4692efc13e5da",
+      "docs_screenshots.py": "96e11c52597863bdce56940d74a9b0c2859d56a8f0d9bc95a3d8cc65f2484dff",
+      "key_health_ui_smoke.py": "646241af5df56174c52a796fbc4d4558ce752dffc46ea52583e67da5fd5170cd",
+      "local_read_isolation_smoke.py": "0971cef96faf6511c4ee24bbd991a73b596101d95d422851fe084792ebfd61aa",
+      "login_reliability_smoke.py": "88ff1f8515e36f6147ec09df7bfe7c163f04d45f6b0a56e43f2fe49fe5e90be3",
+      "model_routes_smoke.py": "015b8703f41bd20714062b6e6ce412c1e2a19961ad25db32d89ab04b7d88b568",
+      "oauth_usage_ui_smoke.py": "7a88351a19d3572cd7c46aa44d63fb1f6c1bb27f6d3666052da35995ec75f150",
+      "personal_baseline_api.py": "eab8cb89dced133132efc893b7fa08fffe6e5e239eddb8522c99e78fb94a847c",
+      "personal_baseline_data.py": "24621e90001d420fec94619925d4da6dc752b6fad9e488c3b21cc0079f90be03",
+      "personal_baseline_smoke.py": "1e59d51e053e197c7b26f945923a234e211d822066fd5ff6232a95b58a54226e",
+      "render_brand_icons.py": "2236c4c95023d63aa2f1bdcce205dcb50b33f9ae1525cb4fb840baff433abac3",
+      "request_cache_smoke.py": "fd5ef5cfd65b2c94e45c23113ce5c6393627ebf4d88680784ef9544ab23d8c33",
+      "resource_navigation_smoke.py": "04285f9f6a07140f034abc229ff41c352137e0d6de9cf44ae4de24577bfc4470",
+      "seed_demo_data.py": "5afd2afcd0256426033c26ab2977f4e912ba176be34179f6dfe534902d9d5884",
+      "sites_ui_smoke.py": "f8aa9da4fe19556bd3a9b87a371eb2889eac6e4e0518493885003bdfe085089f",
+      "stats_multiplier_ui_smoke.py": "3bf7b2b96ad07028a3d8f7cd3889e5417944d0b91de2061f21dbf88de5185edf",
+      "table_layout_ui_smoke.py": "ccb00f379691359256df30e6a2ff00fc1062f48a343510e1f8342f7e1418271b",
+      "test_personal_baseline_api.py": "588f20bdb29c9427b8cc1ea997c565eeccb6c72041b9bf9846228f0fdfff7c44",
+      "test_personal_baseline_data.py": "71e86ae1eb987b7e3f613943df1c9dcee0047246bb666271c73aa9e2bc4360be",
+      "test_personal_baseline_smoke.py": "8f775aad5759570c0c8f97e75fe89aa3fa4e3f86815f2293c6ed643fcdd59866",
+      "test_verify_go_test_report.py": "82d1e0e48643bb866382d21f77b4884c66f5a1182e88ffe7e851653c20bc786a",
+      "ui_accessibility_smoke.py": "7a86c451ab354e29e3fe3e6051747d53e4d86135de8953c499175ccb1f598e41",
+      "ui_design_audit.py": "0666f71a9f8ce613c09ea2ca72a567b933156041d32a72898e34203f8d5d732f",
+      "ui_refinement_fixtures.py": "80777e1019777ed185c56b4c180b1eeb5a129e3fa46c7015e84e194ba1fce183",
+      "ui_refinement_smoke.py": "4bc4826f988731b75859ca70afe83ff1061f8d403c342600ba2e0c17cbdc1d6b",
+      "ui_review_followup_smoke.py": "6bcb58ac1e5b5c133c84d08b1d4e6ea031e99a2a666f5f7fb38542c3d444cf09",
+      "verify_go_test_report.py": "21c120435dfb22a170baf50a0aeb6411c5bbde0b00f2427b28df9df9bc683a50",
+      "verify_www.py": "dfba906734d5852ed455420e6e5d745c0c4581b775a11d7f1e3aba8731eab6ad"
+    },
+    "product_sources": {
+      "console/src/pages/SitesPage.tsx": "e136f41834c0a37e46d665db15ccb64e51629d4d5fb93e3385513f706076f048",
+      "console/src/pages/AccountsPageV2.tsx": "68668142cfa3522cbdb620fcd5af2a37c9a7c87bdbbe502e356ef732e1eb145b",
+      "console/src/pages/ChannelsPage.tsx": "fe34a3939c9b4b4728495af80a875126926180494d6b462d44ae79d06bce4477",
+      "console/src/pages/routeNavigation.ts": "f21ef1b08ac7d5f7e14d16f05139057b5f4833919539308e8aac4a2348db6f34",
+      "console/src/pages/resourceListNavigation.ts": "0e2b3b8a23f8d25898631b22bdb5f0a383a4efcee22ac420cd011e488ea8209d",
+      "console/src/pages/useResourceListNavigation.ts": "f739279c56c95a1d7c74047dd17cbcf32cdec3653634ab71b87b601a028964d8",
+      "console/src/pages/useResourceTargetFocus.ts": "8f6e0386cd718e085e27744ddf0c9e877e0cea32c469b4880c47ba9a01d661ee",
+      "console/src/pages/ResourceNavigationStatus.tsx": "f89b6a0890dcf3e17d37084c254fbebefd2bf9cca9a116c1d14fc9e8110b0e4e",
+      "console/src/pages/resourceNavigation.css": "dbea71d1acfbfd75934428f2ff429f2eb5e55afc8ca06e1e48d508854ccbd64c"
+    },
+    "timeout_test_clock_ms": 800,
+    "network_simulated_latency_ms": {
+      "channel_list": 200,
+      "inventory": 0
+    },
+    "database": "none; synthetic intercepted API"
+  },
+  "report_relative_path": ".superpowers/sdd/2026-12-08-resource-navigation-plan/browser-reviewed-final-48/result.json",
+  "report_sha256": "475821495f6f0b07e724f63ada3377e4d76890016f70f2bee9787539370e45e3",
+  "regressions": {
+    "r01-reviewed-final": {
+      "checks": 21,
+      "pass": true,
+      "server_closed": true,
+      "unexpected_events": 0
+    },
+    "r02-reviewed-final": {
+      "checks": 56,
+      "pass": true,
+      "server_closed": true,
+      "unexpected_events": 0
+    }
+  },
+  "review": {
+    "agent": "Goodall",
+    "agent_id": "01a254ac-e429-76f3-8f9a-863062380846",
+    "critical": 0,
+    "important_closed": 4,
+    "minor_deferred": 1
+  },
+  "verification": {
+    "console_tests": 595,
+    "console_failed": 0,
+    "console_cancelled": 0,
+    "console_skipped": 0,
+    "types": "passed",
+    "production_build": "build-review-transition.log; exit 0",
+    "go_build": "go-build-reviewed-final.log; exit 0"
+  }
+}

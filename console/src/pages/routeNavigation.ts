@@ -61,3 +61,36 @@ export function channelDiagnosticState(input: { channelId: string; model: string
   if (input.target?.enabled === false) return { status: 'disabled', message: '渠道已停用；仍可查看当前排除原因。' }
   return { status: 'ready', message: '' }
 }
+
+export interface ResourceTarget { requested: boolean; id: number; error: string; kind: 'site' | 'account' }
+export interface ResourceTargetResult {
+  status: 'idle' | 'invalid' | 'loading' | 'unavailable' | 'missing' | 'hidden' | 'found'
+  id: number
+  page: number
+  message: string
+}
+
+export function readResourceTarget(search: string, kind: ResourceTarget['kind']): ResourceTarget {
+  const params = new URLSearchParams(search)
+  const name = `focus_${kind}_id`
+  const requested = params.has(name)
+  const value = params.get(name) || ''
+  const label = kind === 'site' ? '站点' : '账号'
+  const error = requested && (!validRouteQuery(search) || repeatedScopeParameter(params) || !validObjectId(value))
+    ? `${label}定位参数无效，请从列表重新选择。` : ''
+  return { requested, id: requested && !error ? Number(value) : 0, error, kind }
+}
+
+export function resolveResourceTarget(input: { target: ResourceTarget; allIds: number[]; visibleIds: number[]; pageSize: number; loading: boolean; error: string }): ResourceTargetResult {
+  const { target } = input
+  const result = { id: target.id, page: 1, message: '' }
+  const label = target.kind === 'site' ? '站点' : '账号'
+  if (!target.requested) return { ...result, status: 'idle' }
+  if (target.error) return { ...result, status: 'invalid', message: target.error }
+  if (input.loading) return { ...result, status: 'loading', message: `正在读取${label} #${target.id} 的位置。` }
+  if (input.error) return { ...result, status: 'unavailable', message: `暂时无法确认${label} #${target.id} 的位置，请重试读取。` }
+  if (!input.allIds.includes(target.id)) return { ...result, status: 'missing', message: `${label} #${target.id} 不存在或已删除，请刷新确认。` }
+  const index = input.visibleIds.indexOf(target.id)
+  if (index < 0) return { ...result, status: 'hidden', message: `${label} #${target.id} 被当前筛选隐藏。` }
+  return { ...result, status: 'found', page: Math.floor(index / Math.max(1, input.pageSize)) + 1 }
+}

@@ -1,3 +1,7 @@
+import { readResourceTarget, resolveResourceTarget } from './routeNavigation'
+import { useResourceListNavigation } from './useResourceListNavigation'
+import { useResourceTargetFocus } from './useResourceTargetFocus'
+import ResourceNavigationStatus from './ResourceNavigationStatus'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, Copy, FileInput, KeyRound, Pencil, Plus, Power, RefreshCw, Search, Trash2, Users, WalletCards, X } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
@@ -73,22 +77,31 @@ export default function AccountsPage() {
   const query = useMemo(() => new URLSearchParams(location.search), [location.search])
   const querySearch = query.get('search') || ''
   const querySite = Number(query.get('site_id') || 0)
-  const focusAccountId = Number(query.get('focus_account_id') || 0)
+  const target = useMemo(() => readResourceTarget(location.search, 'account'), [location.search])
+  const focusAccountId = target.id
   const createIntent = query.get('create') === '1'
   const credentialIntent = query.get('open_credential') === '1'
 
   const [sites, setSites] = useState<Site[]>(() => initialInventory?.sites || [])
   const [accounts, setAccounts] = useState<SiteAccount[]>(() => initialInventory?.accounts || [])
   const [latestCheckins, setLatestCheckins] = useState<Record<number, CheckinAttempt>>(() => initialInventory?.latest_checkins || {})
-  const [search, setSearch] = useState(querySearch)
-  const [siteFilter, setSiteFilter] = useState(querySite)
-  const [status, setStatus] = useState('all')
-  const [sort, setSort] = useState<AccountSort>('newest')
-  const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(50)
+  const navigation = useResourceListNavigation('accounts', { search: querySearch, siteFilter: querySite, status: 'all', sort: 'newest' as AccountSort, sortDirection: 'desc' as SortDirection, page: 1, pageSize: 50 }, {
+    ...(query.has('search') ? { search: querySearch, page: 1 } : {}), ...(query.has('site_id') ? { siteFilter: querySite, page: 1 } : {}),
+  })
+  const { search, siteFilter, status, sort, sortDirection, page, pageSize } = navigation.view
+  const setSearch = useCallback((value: string) => navigation.setView((view) => ({ ...view, search: value, page: 1 })), [navigation.setView])
+  const setSiteFilter = useCallback((value: number) => navigation.setView((view) => ({ ...view, siteFilter: value, page: 1 })), [navigation.setView])
+  const setStatus = useCallback((value: string) => navigation.setView((view) => ({ ...view, status: value, page: 1 })), [navigation.setView])
+  const setSort = useCallback((value: AccountSort) => navigation.setView((view) => ({ ...view, sort: value })), [navigation.setView])
+  const setSortDirection = useCallback((value: SortDirection | ((current: SortDirection) => SortDirection)) => navigation.setView((view) => ({ ...view, sortDirection: typeof value === 'function' ? value(view.sortDirection) : value })), [navigation.setView])
+  const setPage = useCallback((value: number) => navigation.setView((view) => view.page === value ? view : ({ ...view, page: value })), [navigation.setView])
+  const setPageSize = (value: number) => navigation.setView((view) => ({ ...view, pageSize: value, page: 1 }))
   const [loading, setLoading] = useState(!initialInventory)
   const [error, setError] = useState('')
+  const [inventoryLoading, setInventoryLoading] = useState(true)
+  const [inventoryError, setInventoryError] = useState('')
+  const inventoryRead = useRef<{ controller: AbortController; timer: number } | null>(null)
+  const inventoryGeneration = useRef(0)
   const [notice, setNoticeText] = useState('')
   const [noticeTone, setNoticeTone] = useState<NoticeTone>('success')
   const setNotice = useCallback((message: string, tone: NoticeTone = 'success') => { setNoticeText(message); setNoticeTone(tone) }, [])
@@ -118,26 +131,56 @@ export default function AccountsPage() {
   const credentialVerification = useRef(new CredentialEditorVerification())
   const handledIntent = useRef('')
   const rowRefs = useRef(new Map<number, HTMLElement>())
+  const activeNavigation = useRef(navigation.entryKey)
+  activeNavigation.current = navigation.entryKey
+  const createRead = useRef<AbortController | null>(null)
+  useEffect(() => {
+    setCredentialAccount(null); setCreating(false); setEditing(null); setOpeningCreate(false)
+    credentialVerification.current.invalidate(); handledIntent.current = ''
+    return () => { createRead.current?.abort(); createRead.current = null }
+  }, [navigation.entryKey])
+
 
   const load = useCallback(async (signal?: AbortSignal, options: { silent?: boolean; force?: boolean } = {}) => {
+    if (signal?.aborted) return
+    inventoryRead.current?.controller.abort()
+    if (inventoryRead.current) window.clearTimeout(inventoryRead.current.timer)
+    const generation = ++inventoryGeneration.current
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    signal?.addEventListener('abort', cancel, { once: true })
+    const current = () => !controller.signal.aborted && generation === inventoryGeneration.current
     if (!options.silent && !peekSiteInventory()) setLoading(true)
-    setError('')
+    setError(''); setInventoryError(''); setInventoryLoading(true)
+    let confirmed = false
+    const timer = window.setTimeout(() => {
+      if (current()) {
+        if (!confirmed) setInventoryError('读取超过 12 秒，请重试定位。')
+        setError('读取超过 12 秒，请重试当前列表。'); setInventoryLoading(false); setLoading(false)
+      }
+      controller.abort()
+    }, 12_000)
+    inventoryRead.current = { controller, timer }
     try {
-      const data = await getSiteInventory(signal, { force: options.force })
-      setSites(data.sites)
-      setAccounts(data.accounts)
-      setSelected((current) => new Set([...current].filter((id) => data.accounts.some((account) => account.id === id))))
+      const data = await getSiteInventory(controller.signal, { force: options.force })
+      if (!current()) return
+      confirmed = true
+      setSites(data.sites); setAccounts(data.accounts); setInventoryLoading(false); setLoading(false)
+      setSelected((selection) => new Set([...selection].filter((id) => data.accounts.some((item) => item.id === id))))
       if (data.latest_checkins) setLatestCheckins(data.latest_checkins)
       else {
-        const attempts = await getCheckinAttemptsBatch(1, signal, { force: options.force })
-        setLatestCheckins(Object.fromEntries(attempts.map((attempt) => [attempt.site_account_id, attempt])))
+        const attempts = await getCheckinAttemptsBatch(1, controller.signal, { force: options.force })
+        if (current()) setLatestCheckins(Object.fromEntries(attempts.map((attempt) => [attempt.site_account_id, attempt])))
       }
     } catch (reason) {
-      if (!signal?.aborted) setError(siteErrorMessage(reason))
+      if (current()) { setError(siteErrorMessage(reason)); if (!confirmed) setInventoryError(siteErrorMessage(reason)) }
     } finally {
-      if (!signal?.aborted && !options.silent) setLoading(false)
+      window.clearTimeout(timer); signal?.removeEventListener('abort', cancel)
+      if (current()) { setInventoryLoading(false); setLoading(false) }
+      if (inventoryRead.current?.controller === controller) inventoryRead.current = null
     }
   }, [])
+  useEffect(() => () => { inventoryGeneration.current++; inventoryRead.current?.controller.abort(); if (inventoryRead.current) window.clearTimeout(inventoryRead.current.timer) }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -147,10 +190,6 @@ export default function AccountsPage() {
 
   useEffect(() => { if (!taskCompletion) return; const timer = setTimeout(() => void load(undefined, { silent: true, force: true }), 500); return () => clearTimeout(timer) }, [taskCompletion, load])
 
-  useEffect(() => {
-    setSearch(querySearch)
-    setSiteFilter(querySite)
-  }, [querySearch, querySite])
 
   const siteMap = useMemo(() => new Map(sites.map((site) => [site.id, site])), [sites])
   const visible = useMemo(() => {
@@ -177,7 +216,6 @@ export default function AccountsPage() {
     return visible.slice(current.start, current.end)
   }, [page, pageSize, visible])
 
-  useEffect(() => { setPage(1) }, [search, siteFilter, status])
 
   const chooseSort = (next: AccountSort) => {
     setSort(next)
@@ -191,22 +229,37 @@ export default function AccountsPage() {
     setPage(1)
   }
   useEffect(() => {
+    if (inventoryLoading || inventoryError) return
     const pages = Math.max(1, Math.ceil(visible.length / pageSize))
     if (page > pages) setPage(pages)
-  }, [page, pageSize, visible.length])
+  }, [inventoryLoading, inventoryError, page, pageSize, visible.length, setPage])
 
+  const targetResult = resolveResourceTarget({ target, allIds: accounts.map((item) => item.id), visibleIds: visible.map((item) => item.id), pageSize, loading: inventoryLoading, error: inventoryError })
+  useResourceTargetFocus(target, targetResult, page, setPage, rowRefs, navigation, !credentialAccount && !creating && !editing)
   useEffect(() => {
-    if (!focusAccountId) return
-    const index = visible.findIndex((account) => account.id === focusAccountId)
-    if (index >= 0) setPage(Math.floor(index / pageSize) + 1)
-  }, [focusAccountId, pageSize, visible])
+    if (loading || (targetResult.status === 'found' && !navigation.hasHandled(`account:${target.id}`))) return
+    return navigation.restore()
+  }, [loading, navigation.hasHandled, navigation.restore, target.id, targetResult.status])
 
   const openCreate = useCallback(async (preferredSiteId = 0) => {
+    createRead.current?.abort()
+    const controller = new AbortController()
+    createRead.current = controller
+    const entryKey = navigation.entryKey
+    const current = () => !controller.signal.aborted && activeNavigation.current === entryKey
     setOpeningCreate(true)
     setError('')
+    const timer = window.setTimeout(() => {
+      if (current()) {
+        setOpeningCreate(false)
+        setError('读取站点超过 12 秒，添加账号尚未打开，请重试“添加账号”。')
+      }
+      controller.abort()
+    }, 12_000)
     try {
       // Always refresh here so a site created moments ago is immediately selectable.
-      const data = await getSiteInventory(undefined, { force: true })
+      const data = await getSiteInventory(controller.signal, { force: true })
+      if (!current()) return
       setSites(data.sites)
       setAccounts(data.accounts)
       const selectedSite = data.sites.some((site) => site.id === preferredSiteId)
@@ -219,11 +272,13 @@ export default function AccountsPage() {
       setCreateForm(next)
       setCreating(true)
     } catch (reason) {
-      setError(siteErrorMessage(reason))
+      if (current()) setError(siteErrorMessage(reason))
     } finally {
-      setOpeningCreate(false)
+      window.clearTimeout(timer)
+      if (current()) setOpeningCreate(false)
+      if (createRead.current === controller) createRead.current = null
     }
-  }, [])
+  }, [navigation.entryKey])
 
   const openMetadata = (account: SiteAccount) => {
     setError('')
@@ -253,29 +308,27 @@ export default function AccountsPage() {
   }, [siteMap])
 
   useEffect(() => {
-    if (loading) return
-    const intentKey = location.search
+    if (loading || inventoryLoading || inventoryError || target.error) return
+    const intentKey = navigation.entryKey
     if (handledIntent.current === intentKey) return
     if (createIntent) {
+      if (navigation.intentConsumed(`account-create:${querySite}`)) return
       handledIntent.current = intentKey
       void openCreate(querySite)
       return
     }
     if (focusAccountId) {
+      if (credentialIntent && targetResult.status !== 'found') return
       const account = accounts.find((item) => item.id === focusAccountId)
-      if (account && credentialIntent) openCredential(account)
-      else if (!account) setError(`未找到账号 #${focusAccountId}，请刷新后重试`)
+      if (account && credentialIntent && !navigation.intentConsumed(`account-credential:${account.id}`)) openCredential(account)
       handledIntent.current = intentKey
     }
-  }, [accounts, createIntent, credentialIntent, focusAccountId, loading, location.search, openCreate, openCredential, querySite])
+  }, [accounts, createIntent, credentialIntent, targetResult.status, focusAccountId, loading, inventoryLoading, inventoryError, target.error, navigation.entryKey, navigation.intentConsumed, location.search, openCreate, openCredential, querySite])
 
-  useEffect(() => {
-    if (!focusAccountId || loading) return
-    const row = rowRefs.current.get(focusAccountId)
-    if (!row) return
-    const timer = window.setTimeout(() => row.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
-    return () => window.clearTimeout(timer)
-  }, [focusAccountId, loading, pagedVisible])
+  const closeCreate = () => {
+    if (createIntent) navigation.consumeIntent(`account-create:${querySite}`)
+    setCreating(false)
+  }
 
   const saveCreate = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -292,7 +345,7 @@ export default function AccountsPage() {
         auto_refresh: createForm.credential_type === 'api_key' ? false : createForm.auto_refresh,
         timezone: createForm.timezone,
       })
-      setCreating(false)
+      closeCreate()
       setNotice('账号已添加')
       await load(undefined, { silent: true, force: true })
     } catch (reason) {
@@ -328,6 +381,7 @@ export default function AccountsPage() {
   useEffect(() => () => credentialVerification.current.invalidate(), [])
 
   const closeCredential = () => {
+    if (credentialIntent && credentialAccount?.id === focusAccountId) navigation.consumeIntent(`account-credential:${focusAccountId}`)
     credentialVerification.current.invalidate()
     setCredentialAccount(null)
     setCredentialForm(emptyCredential())
@@ -382,6 +436,7 @@ export default function AccountsPage() {
       await updateSiteAccount(ticket.accountId, payload)
       if (editor.isCurrent(ticket)) {
         editor.invalidate()
+        if (credentialIntent && ticket.accountId === focusAccountId) navigation.consumeIntent(`account-credential:${focusAccountId}`)
         setCredentialAccount(null)
         setCredentialForm(emptyCredential())
         setVerification(null)
@@ -527,10 +582,11 @@ export default function AccountsPage() {
     <SiteTaskNotice kinds={['checkin', 'refresh', 'model_refresh']} siteId={siteFilter} />
     {notice && <OperationNotice tone={noticeTone} persistent={noticeTone !== 'success'} onDismiss={() => setNotice('')}>{notice}</OperationNotice>}
     {error && accounts.length > 0 && <OperationNotice tone="error">{error}</OperationNotice>}
+    <ResourceNavigationStatus result={targetResult} clearFilters={() => { setSearch(''); setSiteFilter(0); setStatus('all'); navigation.resetHandled() }} retry={() => { navigation.resetHandled(); void load(undefined, { force: true }) }} />
     {loading ? <LoadingState label="正在加载账号" /> : error && !accounts.length ? <ErrorState message={error} retry={() => void load()} /> : !visible.length ? accounts.length ? <EmptyState label="没有匹配的账号" /> : <div className="content-state content-state--empty"><strong>还没有账号</strong><button className="secondary-button" type="button" onClick={() => void openCreate()} disabled={!sites.length}><Plus size={15} />添加账号</button></div> : <div className="account-records records-panel"><div className="record-head account-grid"><SortableHead label="账号 / 站点" sortKey="name" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="状态" sortKey="status" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="余额" sortKey="balance" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="最近签到" sortKey="checkin" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="自动任务" sortKey="automation" active={sort} direction={sortDirection} choose={toggleSort} /><span>操作</span></div>{pagedVisible.map((account) => <AccountRow key={account.id} account={account} site={siteMap.get(account.site_id)} latestCheckin={latestCheckins[account.id]} routeTask={accountRouteTask(maintenanceTasks, account.id)} selected={selected.has(account.id)} busyKind={busy.get(account.id) || maintenanceBusy.get(account.id)} taskUnconfirmed={unconfirmed.has(account.id)} focused={account.id === focusAccountId} rowRef={(node) => { if (node) rowRefs.current.set(account.id, node); else rowRefs.current.delete(account.id) }} select={() => toggleSelected(account.id)} task={(kind) => void task(account, kind)} copy={() => void copyAccount(account)} edit={() => openMetadata(account)} credential={() => openCredential(account)} remove={() => void remove(account)} />)}</div>}
-    <Pagination label="账号分页" page={page} pageSize={pageSize} total={visible.length} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />
+    {(accounts.length > 0 || (!inventoryLoading && !inventoryError)) && <Pagination label="账号分页" page={page} pageSize={pageSize} total={visible.length} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />}
 
-    {creating && <Modal title="添加账号" close={() => setCreating(false)}>{error && <div className="inline-error modal-error">{error}</div>}<CreateAccountFormView form={createForm} setForm={setCreateForm} sites={sites} saving={openingCreate} submit={saveCreate} /></Modal>}
+    {creating && <Modal title="添加账号" close={closeCreate}>{error && <div className="inline-error modal-error">{error}</div>}<CreateAccountFormView form={createForm} setForm={setCreateForm} sites={sites} saving={openingCreate} submit={saveCreate} /></Modal>}
     {editing && metadata && <Modal title="编辑账号" close={() => { setEditing(null); setMetadata(null) }}>{error && <div className="inline-error modal-error">{error}</div>}<MetadataFormView account={editing} site={siteMap.get(editing.site_id)} form={metadata} setForm={setMetadata} saving={savingMetadata} submit={saveMetadata} /></Modal>}
     {credentialAccount && <Modal title={`更新凭证 · ${credentialAccount.label}`} close={closeCredential}>{credentialError && <div className="inline-error modal-error">{credentialError}</div>}<CredentialUpdateView account={credentialAccount} site={siteMap.get(credentialAccount.site_id)} form={credentialForm} change={changeCredential} verification={verification} verifying={verifying} saving={savingCredential} verify={() => void verifyCredential()} save={() => void saveCredential()} /></Modal>}
   </div>
@@ -557,7 +613,7 @@ function AccountRow({ account, site, latestCheckin, routeTask, selected, busyKin
   const checkinAvailability = checkinActionAvailability(account, site)
   const needsCredential = needsCredentialRecovery(account)
   const busy = Boolean(busyKind)
-  return <article ref={rowRef} data-account-id={account.id} className={`record-row account-grid${selected ? ' row-selected' : ''}${focused ? ' row-focus-highlight' : ''}`}>
+  return <article ref={rowRef} tabIndex={-1} data-account-id={account.id} className={`record-row account-grid${selected ? ' row-selected' : ''}${focused ? ' row-focus-highlight' : ''}`}>
     <div className="account-identity"><input className="row-selector" type="checkbox" checked={selected} onChange={select} aria-label={`选择 ${account.label}`} /><div><a className="entity-link" href={`#/accounts?focus_account_id=${account.id}`}><strong>{account.label}</strong></a><a className="entity-chip" href={`#/sites?focus_site_id=${account.site_id}`}>{site?.name || `站点 #${account.site_id}`}</a><span>{credentialLabel(account.credential_type, site?.platform)}{site?.platform === 'sub2api' && account.credential_refresh_configured ? ` · 自动续期${account.credential_expires_at ? `至 ${formatTime(account.credential_expires_at)}` : ''}` : ''}</span></div></div>
     <div className="account-status"><StatusBadge status={account.enabled ? account.status : 'disabled'} />{routeTask ? <AccountRouteResult item={routeTask} /> : needsCredential ? <button className="inline-entity-action account-status-detail" type="button" onClick={credential} title={account.last_error ? siteErrorMessage(account.last_error) : '需要更新凭证'}>{account.last_error ? siteErrorMessage(account.last_error) : '需要更新凭证'}</button> : account.last_error ? <OperationDetails className="account-status-detail" label={siteErrorMessage(account.last_error)} ariaLabel={`查看 ${account.label} 状态说明`} title={siteErrorMessage(account.last_error)}><p className="operation-details-summary">{siteErrorMessage(account.last_error)}</p></OperationDetails> : account.consecutive_failures > 0 && <span>{account.consecutive_failures} 次连续失败</span>}</div>
     <div><strong className="account-balance-amount">{formatAccountBalance(account)}</strong>{latestCheckin?.balance_delta !== undefined && Math.abs(latestCheckin.balance_delta) > 0.000001 && <em className={latestCheckin.balance_delta > 0 ? 'balance-delta balance-delta--gain' : 'balance-delta balance-delta--loss'}>{latestCheckin.balance_delta > 0 ? '+' : ''}{latestCheckin.balance_delta.toFixed(2)} {latestCheckin.balance_currency || account.balance_currency}</em>}<span>{apiKeyOnly ? 'API Key 不读取余额' : account.balance_updated_at ? formatTime(account.balance_updated_at) : '尚未同步'}</span></div>
