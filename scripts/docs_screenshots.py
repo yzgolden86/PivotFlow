@@ -577,7 +577,7 @@ def mock_admin(route: Route):
         payload = envelope(request_trace_stats(items))
     elif path.startswith("/admin/request-traces/"):
         request_id = path.rsplit("/", 1)[-1]
-        if request_id == PENDING_REQUEST_ID and MOCK_STATE["pending_404_count"] == 0:
+        if request_id == PENDING_REQUEST_ID and MOCK_STATE["pending_404_count"] < 4:
             MOCK_STATE["pending_404_count"] += 1
             route.fulfill(
                 status=404,
@@ -739,8 +739,8 @@ def run_request_history_qa(output: Path, base_url: str):
             qa_wait_rows(page, len(REQUEST_TRACES))
             qa_check(
                 checks,
-                "request view skips legacy log bootstrap",
-                MOCK_STATE["legacy_log_requests"] == 0 and MOCK_STATE["legacy_bootstrap_requests"] == 0 and MOCK_STATE["system_settings_requests"] == 0,
+                "request view reads auto-refresh settings once and skips legacy log bootstrap",
+                MOCK_STATE["legacy_log_requests"] == 0 and MOCK_STATE["legacy_bootstrap_requests"] == 0 and MOCK_STATE["system_settings_requests"] == 1,
                 str(MOCK_STATE),
             )
             qa_check(
@@ -768,7 +768,7 @@ def run_request_history_qa(output: Path, base_url: str):
             retry_search = RETRY_SUCCESS_REQUEST_ID
             page.get_by_label("搜索完整请求").fill(retry_search)
             qa_wait_rows(page, 1)
-            qa_check(checks, "search filter", RETRY_SUCCESS_REQUEST_ID in page.locator(".request-ledger-row").inner_text(), MOCK_STATE["last_list_query"]["search"])
+            qa_check(checks, "search filter", RETRY_SUCCESS_REQUEST_ID in (page.locator(".request-ledger-row").first.get_attribute("aria-label") or ""), MOCK_STATE["last_list_query"]["search"])
             page.get_by_label("清除完整请求筛选").click()
             qa_wait_rows(page, len(REQUEST_TRACES))
             page.get_by_label("完整请求时间范围").select_option("this_week")
@@ -781,12 +781,12 @@ def run_request_history_qa(output: Path, base_url: str):
             qa_wait_rows(page, len(REQUEST_TRACES))
             qa_check(
                 checks,
-                "request refresh skips legacy log bootstrap",
-                MOCK_STATE["legacy_log_requests"] == 0 and MOCK_STATE["legacy_bootstrap_requests"] == 0 and MOCK_STATE["system_settings_requests"] == 0,
+                "request refresh reuses auto-refresh settings and skips legacy log bootstrap",
+                MOCK_STATE["legacy_log_requests"] == 0 and MOCK_STATE["legacy_bootstrap_requests"] == 0 and MOCK_STATE["system_settings_requests"] == 1,
                 str(MOCK_STATE),
             )
 
-            row = page.get_by_role("button", name=f"查看请求 {RETRY_SUCCESS_REQUEST_ID} 详情")
+            row = page.locator(f'.request-ledger-row[aria-label*="请求 {RETRY_SUCCESS_REQUEST_ID} 详情"]')
             row.focus()
             row.press("Enter")
             dialog = page.get_by_role("dialog")
@@ -794,9 +794,9 @@ def run_request_history_qa(output: Path, base_url: str):
             qa_check(checks, "dialog receives focus", page.evaluate("!!document.activeElement?.closest('.console-modal')"), "focus inside dialog")
             page.keyboard.press("Escape")
             dialog.wait_for(state="hidden")
-            qa_check(checks, "focus returns to trigger", page.evaluate("document.activeElement?.getAttribute('aria-label')") == f"查看请求 {RETRY_SUCCESS_REQUEST_ID} 详情", "trigger focused")
+            qa_check(checks, "focus returns to trigger", RETRY_SUCCESS_REQUEST_ID in (page.evaluate("document.activeElement?.getAttribute('aria-label')") or ""), "trigger focused")
 
-            partial_row = page.get_by_role("button", name=f"查看请求 {COMMITTED_PARTIAL_REQUEST_ID} 详情")
+            partial_row = page.locator(f'.request-ledger-row[aria-label*="请求 {COMMITTED_PARTIAL_REQUEST_ID} 详情"]')
             partial_row_text = partial_row.inner_text()
             qa_check(checks, "row internal 599 status label", "状态 流不完整" in partial_row_text and "HTTP 599" not in partial_row_text, partial_row_text.replace("\n", " | "))
             partial_row.click()
@@ -843,12 +843,12 @@ def run_request_history_qa(output: Path, base_url: str):
 
             page.close()
             page = qa_open_page(mobile, base_url, f"/logs?view=requests&request={PENDING_REQUEST_ID}", checks, browser_events, allow_404=True)
-            page.get_by_text("请求仍在执行或记录尚未保存，请稍后重试").wait_for()
+            page.get_by_text("已自动检查，请求仍在执行或记录尚未保存，请稍后重新检查", exact=True).wait_for()
             qa_check(checks, "404 pending explanation", page.get_by_text("请求记录尚未就绪").is_visible(), "pending, not permanent failure")
             screenshots.append(qa_capture(page, output, "mobile-390-light-pending-404", checks))
             page.get_by_role("button", name="重新检查").click()
             page.get_by_role("dialog").get_by_text(PENDING_REQUEST_ID).first.wait_for()
-            qa_check(checks, "404 retry succeeds", MOCK_STATE["pending_404_count"] == 1, "one 404 then persisted response")
+            qa_check(checks, "404 retry succeeds", MOCK_STATE["pending_404_count"] == 4, "four bounded automatic 404 reads, then explicit retry finds persisted response")
             mobile.close()
 
             narrow = qa_context(browser, 320, 760, "dark", base_url)

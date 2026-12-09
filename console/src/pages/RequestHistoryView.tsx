@@ -54,7 +54,7 @@ import '../requestHistoryPresentation.css'
 
 const PAGE_SIZE = 20
 
-export default function RequestHistoryView() {
+export default function RequestHistoryView({ autoRefreshSeconds }: { autoRefreshSeconds: number }) {
   const location = useLocation()
   const navigate = useNavigate()
   const params = new URLSearchParams(location.search)
@@ -101,6 +101,31 @@ export default function RequestHistoryView() {
   const loading = history.loading && !history.data
   const refreshing = history.loading && Boolean(history.data)
   const error = history.error
+
+  const reading = useRef({ history: false, summary: false })
+  reading.current = { history: history.loading, summary: summary.loading }
+  useEffect(() => {
+    if (autoRefreshSeconds <= 0 || scope.error || requestId) return
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return
+      // Poll each region independently. A slow read must reach its own deadline
+      // rather than being cancelled again on every polling interval.
+      if (!reading.current.history) {
+        reading.current.history = true
+        history.refresh()
+      }
+      if (!reading.current.summary) {
+        reading.current.summary = true
+        summary.refresh()
+      }
+    }
+    const timer = window.setInterval(refresh, autoRefreshSeconds * 1000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [autoRefreshSeconds, history.refresh, requestId, scope.error, summary.refresh])
 
   const openRequest = (id: string) => {
     const next = new URLSearchParams(params)
@@ -161,7 +186,7 @@ export default function RequestHistoryView() {
       </form>
       <div className="request-filter-actions">
       {hasFilters && <button className="icon-button icon-button--surface" type="button" title="清除筛选" aria-label="清除完整请求筛选" onClick={clearFilters}><RotateCcw size={16} /></button>}
-      <button className="icon-button icon-button--surface" type="button" disabled={history.loading || Boolean(scope.error)} onClick={() => { history.refresh(); summary.refresh() }} aria-label="刷新完整请求" title="刷新完整请求"><RefreshCw className={refreshing ? 'spin' : undefined} size={16} /></button>
+      <button className="icon-button icon-button--surface" type="button" disabled={history.loading || Boolean(scope.error)} onClick={() => { history.refresh(); summary.refresh() }} aria-label="刷新完整请求" title={autoRefreshSeconds > 0 ? `已启用自动刷新：每 ${autoRefreshSeconds} 秒` : '刷新完整请求'}><RefreshCw className={refreshing ? 'spin' : undefined} size={16} /></button>
       </div></div>
     </div>
 

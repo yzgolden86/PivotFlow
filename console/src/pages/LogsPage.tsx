@@ -60,7 +60,7 @@ export default function LogsPage() {
   const readBootstrap = useCallback((signal: AbortSignal) => getLogsBootstrap(range, signal), [range])
   const bootstrap = useReadSnapshot(range, readBootstrap, view === 'history')
   const readSettings = useCallback((signal: AbortSignal) => getSystemSettings(signal), [])
-  const settings = useReadSnapshot('logs-auto-refresh', readSettings, view !== 'requests')
+  const settings = useReadSnapshot('logs-auto-refresh', readSettings)
   const logs = history.data?.data || []
   const total = history.data?.count
   const options = bootstrap.data || EMPTY_BOOTSTRAP
@@ -84,8 +84,8 @@ export default function LogsPage() {
         actions={<><div className="page-tabs page-tabs--header" role="tablist"><a className={view === 'requests' ? 'is-active' : ''} href="#/logs?view=requests" role="tab" aria-selected={view === 'requests'}><ListTree size={14} />完整请求</a><a className={view === 'history' ? 'is-active' : ''} href="#/logs?view=history" role="tab" aria-selected={view === 'history'}><History size={14} />上游日志</a><a className={view === 'active' ? 'is-active' : ''} href="#/logs?view=active" role="tab" aria-selected={view === 'active'}><Waves size={14} />进行中</a></div>{view === 'history' && <button className="icon-button icon-button--surface" type="button" disabled={history.loading} onClick={() => { history.refresh(); bootstrap.refresh() }} aria-label="刷新日志" title={!settings.data ? '自动刷新设置暂不可用，仍可手动刷新' : autoRefreshSeconds > 0 ? `已启用自动刷新：每 ${autoRefreshSeconds} 秒` : '刷新日志'}><RefreshCw className={history.loading ? 'spin' : undefined} size={17} /></button>}</>}
       />
 
-      {view !== 'requests' && <ReadFeedback label="自动刷新设置" read={settings} retryLabel="重试自动刷新设置" />}
-      {view === 'requests' ? <RequestHistoryView /> : view === 'active' ? <ActiveRequestsView autoRefreshSeconds={autoRefreshSeconds} /> : <>
+      <ReadFeedback label="自动刷新设置" read={settings} retryLabel="重试自动刷新设置" />
+      {view === 'requests' ? <RequestHistoryView autoRefreshSeconds={autoRefreshSeconds} /> : view === 'active' ? <ActiveRequestsView autoRefreshSeconds={autoRefreshSeconds} /> : <>
       <div className="filter-bar filter-bar--wide">
         <select value={range} onChange={(event) => { setPage(1); setRange(event.target.value as DashboardRange) }} aria-label="日志时间范围"><option value="today">今日</option><option value="this_week">本周</option><option value="this_month">本月</option></select>
         <select value={channel} disabled={!bootstrap.data} onChange={(event) => { setPage(1); setChannel(event.target.value) }} aria-label="日志渠道"><option value="">全部渠道</option>{channel && !options.channels.some((item) => item.name === channel) && <option value={channel}>{channel}</option>}{options.channels.map((item) => <option value={item.name} key={item.id}>{item.name}</option>)}</select>
