@@ -32,6 +32,7 @@ type channelEditorData struct {
 	Keys                []*model.APIKey         `json:"keys"`
 	OAuthCredential     json.RawMessage         `json:"oauth_credential,omitempty"`
 	OAuthCredentialInfo *codexauth.IDTokenInfo  `json:"oauth_credential_info,omitempty"`
+	OAuthModelRevision  string                  `json:"oauth_model_revision,omitempty"`
 	ModelStats          channelEditorModelStats `json:"model_stats"`
 	URLStats            channelEditorURLStats   `json:"url_stats"`
 	Features            channelEditorFeatures   `json:"features"`
@@ -46,7 +47,7 @@ func (s *Server) HandleChannelEditor(c *gin.Context) {
 		return
 	}
 
-	cfg, err := s.store.GetConfig(c.Request.Context(), id)
+	cfg, err := s.store.GetOAuthConfig(c.Request.Context(), id)
 	if err != nil {
 		RespondError(c, http.StatusNotFound, fmt.Errorf("channel not found"))
 		return
@@ -113,6 +114,7 @@ func (s *Server) HandleChannelEditor(c *gin.Context) {
 		Keys:                apiKeys,
 		OAuthCredential:     oauthCredential,
 		OAuthCredentialInfo: oauthCredentialInfo,
+		OAuthModelRevision:  oauthEditorModelRevision(cfg),
 		ModelStats:          modelStats,
 		URLStats:            urlStats,
 		Features: channelEditorFeatures{

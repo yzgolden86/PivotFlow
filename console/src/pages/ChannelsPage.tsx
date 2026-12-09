@@ -1,12 +1,14 @@
 import { useResourceListNavigation } from './useResourceListNavigation'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ClipboardPaste, Copy, FileUp, FlaskConical, GitCompareArrows, GitFork, Layers3, Pencil, Plus, Power, RefreshCw, Route, Search, Settings2, Sparkles, Trash2 } from 'lucide-react'
-import { createChannel, deleteChannel, deleteChannels, fetchChannelModelsPreview, fetchOAuthUsage, getAuthTokens, getChannelEditor, getChannelRouteDiagnostics, getChannels, importOAuthCredentials, peekChannels, restoreChannelSiteSync, setChannelsEnabled, updateChannel } from '../api'
+import { APIRequestError, createChannel, deleteChannel, deleteChannels, fetchChannelModelsPreview, fetchOAuthUsage, getAuthTokens, getChannelEditor, getChannelRouteDiagnostics, getChannels, importOAuthCredentials, peekChannels, restoreChannelSiteSync, setChannelsEnabled, updateChannel } from '../api'
 import type { AuthToken, Channel, ChannelBodyRuleAction, ChannelEditorSnapshot, ChannelHeaderRuleAction, ChannelModel, ChannelMutation, ChannelRequestRules, ChannelRouteDiagnostic, ChannelURL, OAuthUsageSummary } from '../types'
 import { EmptyState, ErrorState, LoadingState, OperationNotice, PageHeader, Pagination } from './shared'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Modal, siteErrorMessage, StatusBadge } from './siteShared'
 import ChannelKeysModal from './ChannelKeysModal'
+import ChannelOAuthRecoveryPanel from './ChannelOAuthRecoveryPanel'
+import useOAuthEditorDraft from './useOAuthEditorDraft'
 import { parseChannelKeyBatch } from './channelKeyBatch'
 import HelpTip from '../components/HelpTip'
 import useReadSnapshot from '../components/useReadSnapshot'
@@ -597,7 +599,7 @@ function OAuthUsagePanel({ usage, loading, error, refresh }: { usage: OAuthUsage
       const remaining = Math.min(100, Math.max(0, window.remaining_percent))
       const level = used >= 90 ? 'critical' : used >= 70 ? 'warning' : 'normal'
       return <div className={`oauth-usage-row oauth-usage-row--${level}`} key={`${window.limit_name}-${window.kind}-${index}`}><div className="oauth-usage-row-head"><strong>{window.limit_name || '额度窗口'}{window.kind ? ` · ${window.kind}` : ''}</strong><span><b>{Math.round(remaining)}%</b> 剩余</span></div><div className="oauth-usage-track" role="progressbar" aria-label={`${window.limit_name || '额度窗口'}已使用额度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(used)}><i style={{ width: `${used}%` }} /></div><small><b>{Math.round(used)}% 已使用</b>{window.limit_window_seconds ? ` · 窗口 ${formatQuotaWindow(window.limit_window_seconds)}` : ' · 窗口时长未知'}{window.reset_at ? ` · 重置于 ${new Date(window.reset_at * 1000).toLocaleString()}` : ' · 重置时间未知'}</small></div>
-    })}</div> : <div className="oauth-usage-empty">上游暂未返回可展示的额度窗口。</div>}
+    })}</div> : <div className="oauth-usage-empty">点击“刷新额度”读取上游窗口；读取时可能需要续期凭证。</div>}
     {loading && usage && <div className="oauth-usage-refreshing"><RefreshCw className="spin" size={13} />正在刷新，当前数据仍可继续参考</div>}
   </section>
 }
@@ -713,6 +715,7 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
   const [oauthUsageError, setOAuthUsageError] = useState('')
   const [selectedModelIndexes, setSelectedModelIndexes] = useState<Set<number>>(new Set())
   const [error, setError] = useState('')
+  const oauthDraft = useOAuthEditorDraft(channelId, snapshot, form, setForm, selectedModelIndexes, setSelectedModelIndexes)
 
   useEffect(() => {
     if (!snapshot) return
@@ -751,18 +754,7 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
       })
       setOAuthUsage(null)
       setOAuthUsageError('')
-      if (data.channel.auth_type !== 'api_key') {
-        setOAuthUsageLoading(true)
-        void fetchOAuthUsage(data.channel.id, controller.signal).then((usage) => {
-          if (!controller.signal.aborted) setOAuthUsage(usage)
-        }).catch((reason) => {
-          if (!controller.signal.aborted) setOAuthUsageError(reason instanceof Error ? reason.message : '额度读取失败')
-        }).finally(() => {
-          if (!controller.signal.aborted) setOAuthUsageLoading(false)
-        })
-      } else {
-        setOAuthUsageLoading(false)
-      }
+      setOAuthUsageLoading(false)
     return () => controller.abort()
   }, [snapshot])
 
@@ -778,11 +770,11 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
   }, [form.models.length])
 
   const submit = async (event: React.FormEvent) => {
-    event.preventDefault(); setSaving(true); setError('')
+    event.preventDefault(); if (saving || oauthDraft.isBlocked()) return; setSaving(true); setError('')
     try {
       const models = normalizeEditorModels(form.models.filter((_, index) => selectedModelIndexes.has(index)))
       const selectedModelNames = new Set(models.map((item) => item.model.toLowerCase()))
-      const scheduledCheckModel = snapshot?.channel.scheduled_check_model?.trim() || ''
+      const scheduledCheckModel = (oauthDraft.channel() || snapshot?.channel)?.scheduled_check_model?.trim() || ''
       const customRequestRules = requestRulesToPayload(form.requestRules)
       const apiKeys = form.authType === 'api_key' ? keyRows.filter((item) => item.api_key.trim()).map((item, index) => ({
         api_key: item.api_key.trim(), note: item.note.trim(), allowed_models: item.allowed_models,
@@ -794,6 +786,7 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
       }
       const payload: ChannelMutation = {
         name: form.name.trim(), auth_type: form.authType,
+        ...(channelId && form.authType !== 'api_key' ? { expected_oauth_model_revision: oauthDraft.revision() || '' } : {}),
         urls: parseURLs(form.urls), models, api_keys: apiKeys,
         ...(form.authType === 'api_key' ? { key_strategy: form.keyStrategy } : {}),
         priority: Number(form.priority) || 0, rpm_limit: Number(form.rpmLimit) || 0,
@@ -810,7 +803,10 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
       if (form.authType === 'api_key' && !payload.api_keys.length) throw new Error('至少填写一个 API Key')
       if (channelId) await updateChannel(channelId, payload); else await createChannel(payload)
       saved()
-    } catch (reason) { setError(reason instanceof Error ? reason.message : '渠道保存失败') }
+    } catch (reason) {
+      if (channelId && form.authType !== 'api_key' && reason instanceof APIRequestError && reason.status === 409) await oauthDraft.sync().catch(() => undefined)
+      setError(reason instanceof Error ? reason.message : '渠道保存失败')
+    }
     finally { setSaving(false) }
   }
 
@@ -832,6 +828,9 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
   return <Modal title={channelId ? '编辑渠道' : '添加渠道'} close={close} wide>
     {loading ? <LoadingState label="正在加载渠道配置" /> : channelId && !snapshot ? <ErrorState message={observation.error.includes('channel_not_found') ? `渠道 #${channelId} 不存在或已删除，请重新选择。` : observation.error || '渠道配置暂不可用，请重新读取。'} retry={observation.refresh} /> : <form className="console-form channel-editor-form" onSubmit={submit}>
       {error && <div className="modal-error inline-error">{error}</div>}
+      {oauthDraft.syncing && <p role="status" className="form-help">正在核对刷新后的渠道配置，当前草稿已保留。</p>}
+      {oauthDraft.error && <div className="oauth-draft-conflict" role="alert"><p>{oauthDraft.error}</p><button type="button" className="secondary-button" onClick={() => void oauthDraft.sync().catch(() => undefined)}>重新核对渠道配置</button></div>}
+      {oauthDraft.conflict && <div className="oauth-draft-conflict" role="alert"><p>模型草稿与最新配置同时发生变化，请选择要保存的模型。其他草稿内容均已保留。</p><div><button type="button" className="secondary-button" onClick={() => oauthDraft.chooseModels(true)}>使用最新模型</button><button type="button" className="secondary-button" onClick={() => oauthDraft.chooseModels(false)}>保留模型草稿</button></div></div>}
       <div className="form-grid">
         <label>渠道名称<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
         <label>认证类型<select value={form.authType} onChange={(event) => setForm({ ...form, authType: event.target.value })} disabled={Boolean(channelId && snapshot?.channel.auth_type !== 'api_key')}><option value="api_key">API Key</option><option value="codex_oauth">Codex OAuth</option><option value="antigravity_oauth">Antigravity OAuth</option></select></label>
@@ -846,6 +845,7 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
         <label>可用结束<input type="time" value={form.availableTimeEnd} onChange={(event) => setForm({ ...form, availableTimeEnd: event.target.value })} /></label>
         <label>渠道代理<input value={form.proxyURL} onChange={(event) => setForm({ ...form, proxyURL: event.target.value })} placeholder="留空使用环境代理" /></label>
       </div>
+      {channelId && form.authType !== 'api_key' && <ChannelOAuthRecoveryPanel key={`${channelId}:${form.authType}`} channelId={channelId} authType={form.authType} disabled={saving || oauthDraft.syncing || Boolean(oauthDraft.error) || Boolean(oauthDraft.conflict)} onBusy={oauthDraft.setCredentialBusy} onSettled={oauthDraft.sync} />}
       {channelId && form.authType !== 'api_key' && <OAuthUsagePanel usage={oauthUsage} loading={oauthUsageLoading} error={oauthUsageError} refresh={() => void refreshOAuthUsage()} />}
       <div className="form-help">可用时段按服务器本地时间判断；留空表示全天，开始晚于结束时按跨午夜窗口处理。窗口外渠道不会参与路由或定时巡检。</div>
       <label className="textarea-field">上游 URL<textarea required rows={3} value={form.urls} onChange={(event) => setForm({ ...form, urls: event.target.value })} placeholder="每行一个；可写 URL | anthropic, openai" /></label>
@@ -863,7 +863,7 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
       <EditableModelList models={form.models} selected={selectedModelIndexes} onSelectionChange={setSelectedModelIndexes} onChange={(models) => setForm((current) => ({ ...current, models }))} />
       <CustomRequestRulesEditor value={form.requestRules} onChange={(requestRules) => setForm((current) => ({ ...current, requestRules }))} />
       <div className="checkbox-grid"><label className="checkbox-field"><input type="checkbox" checked={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.checked })} />启用渠道</label><label className="checkbox-field"><input type="checkbox" checked={form.websockets} onChange={(event) => setForm({ ...form, websockets: event.target.checked })} />WebSocket</label><label className="checkbox-field"><input type="checkbox" checked={form.retryOtherKeys} onChange={(event) => setForm({ ...form, retryOtherKeys: event.target.checked })} />失败时尝试其他 Key</label></div>
-      <footer><button className="secondary-button" type="button" onClick={close}>取消</button><button className="primary-button" type="submit" disabled={saving}>{saving ? <RefreshCw className="spin" size={15} /> : null}{saving ? '保存中' : '保存渠道'}</button></footer>
+      <footer><button className="secondary-button" type="button" onClick={close}>取消</button><button className="primary-button" type="submit" disabled={saving || oauthDraft.blocked}>{saving ? <RefreshCw className="spin" size={15} /> : null}{saving ? '保存中' : '保存渠道'}</button></footer>
     </form>}
   </Modal>
 }

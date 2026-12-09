@@ -179,6 +179,22 @@ func (s *configurationTransactionStore) UpdateOAuthCredential(ctx context.Contex
 	return nil
 }
 
+func (s *configurationTransactionStore) CompareAndSwapOAuthCredential(ctx context.Context, id int64, authType, previous, next string) (bool, error) {
+	changed, err := s.Store.CompareAndSwapOAuthCredential(ctx, id, authType, previous, next)
+	if err == nil && changed {
+		s.recordChannel(id)
+	}
+	return changed, err
+}
+
+func (s *configurationTransactionStore) CompareAndSwapOAuthModels(ctx context.Context, previous *model.Config, next []model.ModelEntry, scheduled string) (bool, error) {
+	changed, err := s.Store.CompareAndSwapOAuthModels(ctx, previous, next, scheduled)
+	if err == nil && changed {
+		s.recordChannel(previous.ID)
+	}
+	return changed, err
+}
+
 func (s *configurationTransactionStore) UpdateChannelEnabled(ctx context.Context, id int64, enabled bool) (*model.Config, error) {
 	result, err := s.Store.UpdateChannelEnabled(ctx, id, enabled)
 	if err == nil {

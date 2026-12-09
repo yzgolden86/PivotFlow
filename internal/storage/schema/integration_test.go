@@ -34,6 +34,7 @@ func setupIntegrationTest(t *testing.T) *TestSuiteIntegration {
 			DefineSystemSettingsTable,
 			DefineWebSessionsTable,
 			DefineAdminSessionStateTable,
+			DefineChannelCredentialExchangesTable,
 			DefineLogsTable,
 		},
 		tableNames: []string{
@@ -45,6 +46,7 @@ func setupIntegrationTest(t *testing.T) *TestSuiteIntegration {
 			"system_settings",
 			"web_sessions",
 			"admin_session_state",
+			"channel_credential_exchanges",
 			"logs",
 		},
 	}

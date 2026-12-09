@@ -236,18 +236,32 @@ func (s *Server) HandleRefreshAntigravityCredential(c *gin.Context) {
 		RespondErrorMsg(c, http.StatusBadRequest, "invalid channel id")
 		return
 	}
-	cfg, err := s.store.GetConfig(c.Request.Context(), id)
+	cfg, err := s.store.GetOAuthConfig(c.Request.Context(), id)
 	if err != nil {
-		RespondErrorMsg(c, http.StatusNotFound, "channel not found")
+		s.respondChannelCredentialFailure(c, channelCredentialFailure("unavailable"))
 		return
 	}
 	if !cfg.UsesAntigravityOAuth() {
 		RespondErrorMsg(c, http.StatusConflict, "channel does not use Antigravity OAuth")
 		return
 	}
-	credential, err := s.antigravityCredentials.credential(c.Request.Context(), cfg, true)
+	if s.antigravityCredentials == nil {
+		s.respondChannelCredentialFailure(c, channelCredentialFailure("unavailable"))
+		return
+	}
+	recoverOnly, valid := channelCredentialRecoveryRequest(c)
+	if !valid {
+		return
+	}
+	refresh := func() (*antigravityauth.Credential, error) {
+		if recoverOnly {
+			return s.antigravityCredentials.recoverCredential(c.Request.Context(), cfg)
+		}
+		return s.antigravityCredentials.credential(c.Request.Context(), cfg, true)
+	}
+	credential, err := refresh()
 	if err != nil {
-		RespondError(c, http.StatusBadGateway, err)
+		s.respondChannelCredentialFailure(c, err)
 		return
 	}
 	s.InvalidateChannelListCache()

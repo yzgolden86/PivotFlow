@@ -19,6 +19,7 @@ type antigravityCredentialManager struct {
 	mu               sync.RWMutex
 	entries          map[int64]*antigravityauth.Credential
 	refreshes        singleflight.Group
+	recovery         *channelCredentialRecovery
 	service          *antigravityauth.Service
 	store            storage.Store
 	clientFor        func(*model.Config) *http.Client
@@ -35,15 +36,20 @@ func newAntigravityCredentialManager(
 	return &antigravityCredentialManager{
 		entries: make(map[int64]*antigravityauth.Credential), service: service,
 		store: store, clientFor: clientFor, invalidateConfig: invalidate, now: time.Now,
+		recovery: &channelCredentialRecovery{store: store},
 	}
 }
 
 func (m *antigravityCredentialManager) credential(ctx context.Context, cfg *model.Config, forceRefresh bool) (*antigravityauth.Credential, error) {
-	return m.resolveCredential(ctx, cfg, forceRefresh, false)
+	return m.resolveCredential(ctx, cfg, forceRefresh, false, true)
 }
 
 func (m *antigravityCredentialManager) credentialWithMetadata(ctx context.Context, cfg *model.Config) (*antigravityauth.Credential, error) {
-	return m.resolveCredential(ctx, cfg, false, true)
+	return m.resolveCredential(ctx, cfg, false, true, true)
+}
+
+func (m *antigravityCredentialManager) recoverCredential(ctx context.Context, cfg *model.Config) (*antigravityauth.Credential, error) {
+	return m.resolveCredential(ctx, cfg, false, false, false)
 }
 
 func (m *antigravityCredentialManager) resolveCredential(
@@ -51,99 +57,93 @@ func (m *antigravityCredentialManager) resolveCredential(
 	cfg *model.Config,
 	forceRefresh bool,
 	refreshMetadata bool,
+	allowExchange bool,
 ) (*antigravityauth.Credential, error) {
 	if m == nil || m.service == nil || m.store == nil || cfg == nil || !cfg.UsesAntigravityOAuth() {
 		return nil, errors.New("credential manager: Antigravity is unavailable")
 	}
-	credential, err := m.cachedOrParse(cfg)
-	if err != nil {
-		return nil, err
-	}
-	needsRefresh, err := credential.NeedsRefresh(m.now(), antigravityauth.CredentialRefreshLead)
-	if err != nil {
-		return nil, err
-	}
-	if !forceRefresh && !needsRefresh && !refreshMetadata && credential.ProjectID != "" && credential.Email != "" {
-		return cloneAntigravityCredential(credential), nil
-	}
-
 	value, err, _ := m.refreshes.Do(fmt.Sprintf("channel:%d", cfg.ID), func() (any, error) {
-		current, currentErr := m.cachedOrParse(cfg)
-		if currentErr != nil {
-			return nil, currentErr
-		}
-		refreshNeeded, refreshErr := current.NeedsRefresh(m.now(), antigravityauth.CredentialRefreshLead)
-		if refreshErr != nil {
-			return nil, refreshErr
-		}
-
-		service := *m.service
-		if m.clientFor != nil {
-			service.Client = m.clientFor(cfg)
-		}
-		refreshCtx := context.Background()
-		if ctx != nil {
-			refreshCtx = context.WithoutCancel(ctx)
-		}
-		merged := current
-		tokenRefreshed := forceRefresh || refreshNeeded
-		if tokenRefreshed {
-			refreshed, err := service.Refresh(refreshCtx, current.RefreshToken)
+		current, record, err := m.recovery.resolve(ctx, cfg.ID, model.AuthTypeAntigravityOAuth, forceRefresh, allowExchange, func(payload string) (bool, error) {
+			value, err := antigravityauth.ParseCredential([]byte(payload))
 			if err != nil {
-				return nil, fmt.Errorf("refresh Antigravity credential for channel %d: %w", cfg.ID, err)
+				return false, err
 			}
-			merged, err = current.MergeRefresh(refreshed)
+			return value.NeedsRefresh(m.now(), antigravityauth.CredentialRefreshLead)
+		}, func(refreshCtx context.Context, payload string) (string, error) {
+			value, err := antigravityauth.ParseCredential([]byte(payload))
 			if err != nil {
-				return nil, err
+				return "", err
 			}
-		}
-		if refreshMetadata || tokenRefreshed || merged.ProjectID == "" || merged.Email == "" {
-			completed, err := service.CompleteCredential(refreshCtx, merged)
+			service := *m.service
+			if m.clientFor != nil {
+				service.Client = m.clientFor(cfg)
+			}
+			refreshed, err := service.Refresh(refreshCtx, value.RefreshToken)
 			if err != nil {
-				return nil, fmt.Errorf("complete Antigravity credential for channel %d: %w", cfg.ID, err)
+				return "", err
 			}
-			merged = completed
-		}
-		payload, err := merged.JSON()
+			merged, err := value.MergeRefresh(refreshed)
+			if err != nil {
+				return "", err
+			}
+			return merged.JSON()
+		})
 		if err != nil {
 			return nil, err
 		}
-		if err := m.store.UpdateOAuthCredential(refreshCtx, cfg.ID, payload); err != nil {
+		value, err := antigravityauth.ParseCredential([]byte(current.OAuthCredential))
+		if err != nil {
 			return nil, err
 		}
 		m.mu.Lock()
-		m.entries[cfg.ID] = cloneAntigravityCredential(merged)
+		m.entries[cfg.ID] = cloneAntigravityCredential(value)
 		m.mu.Unlock()
 		if m.invalidateConfig != nil {
 			m.invalidateConfig(cfg.ID)
 		}
-		return cloneAntigravityCredential(merged), nil
+		if record != nil || refreshMetadata || value.ProjectID == "" || value.Email == "" {
+			service := *m.service
+			if m.clientFor != nil {
+				service.Client = m.clientFor(cfg)
+			}
+			metadataCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
+			completed, metadataErr := service.CompleteCredentialMetadata(metadataCtx, value)
+			cancel()
+			if metadataErr != nil {
+				return nil, channelCredentialFailure("metadata_pending")
+			}
+			payload, encodeErr := completed.JSON()
+			if encodeErr != nil {
+				return nil, channelCredentialFailure("metadata_pending")
+			}
+			if payload != current.OAuthCredential {
+				saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				changed, saveErr := m.store.CompareAndSwapOAuthCredential(saveCtx, cfg.ID, model.AuthTypeAntigravityOAuth, current.OAuthCredential, payload)
+				stop()
+				if saveErr != nil || !changed {
+					latest, readErr := m.recovery.read(context.WithoutCancel(ctx), cfg.ID)
+					if readErr != nil || latest.OAuthCredential != payload {
+						return nil, channelCredentialFailure("metadata_pending")
+					}
+				}
+			}
+			value = completed
+			m.mu.Lock()
+			m.entries[cfg.ID] = cloneAntigravityCredential(value)
+			m.mu.Unlock()
+			if m.invalidateConfig != nil {
+				m.invalidateConfig(cfg.ID)
+			}
+			if err = m.recovery.finish(ctx, record); err != nil {
+				return nil, err
+			}
+		}
+		return cloneAntigravityCredential(value), nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return value.(*antigravityauth.Credential), nil
-}
-
-func (m *antigravityCredentialManager) cachedOrParse(cfg *model.Config) (*antigravityauth.Credential, error) {
-	m.mu.RLock()
-	credential := m.entries[cfg.ID]
-	m.mu.RUnlock()
-	if credential != nil {
-		return cloneAntigravityCredential(credential), nil
-	}
-	parsed, err := antigravityauth.ParseCredential([]byte(cfg.OAuthCredential))
-	if err != nil {
-		return nil, fmt.Errorf("parse Antigravity credential for channel %d: %w", cfg.ID, err)
-	}
-	m.mu.Lock()
-	if existing := m.entries[cfg.ID]; existing != nil {
-		parsed = cloneAntigravityCredential(existing)
-	} else {
-		m.entries[cfg.ID] = cloneAntigravityCredential(parsed)
-	}
-	m.mu.Unlock()
-	return parsed, nil
 }
 
 func (m *antigravityCredentialManager) invalidate(channelID int64) {

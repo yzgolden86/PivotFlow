@@ -67,6 +67,7 @@ func newCodexAuthTestStore(t *testing.T) storage.Store {
 	if err != nil {
 		t.Fatalf("CreateSQLiteStore() error = %v", err)
 	}
+	configureOAuthCipherForTest(t, store)
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }

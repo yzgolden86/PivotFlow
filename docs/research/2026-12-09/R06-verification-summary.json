@@ -1,0 +1,204 @@
+{
+  "date": "2026-12-09",
+  "timezone": "Asia/Shanghai",
+  "base_commit": "504e8fda4a7e0d558618d1832af9a80e31a118f2",
+  "personal_scope_progress": "8/40",
+  "deferred": [
+    "stage 5 T01/T02",
+    "team features",
+    "reserves X01-X08 except trigger review"
+  ],
+  "go_full": {
+    "report": "go-full-delivery.jsonl",
+    "test_or_subtest_pass_events": 5858,
+    "test_skips": 6,
+    "package_pass_events": 35,
+    "package_no_test_events": 5,
+    "failures": 0,
+    "report_validator": "go-report-gates-final.json; each required test passed separately"
+  },
+  "go_vet": {
+    "result": "pass",
+    "log": "go-vet-final-rerun.log"
+  },
+  "golangci_lint": {
+    "result": "pass",
+    "issues": 0,
+    "log": "lint-clean.log"
+  },
+  "console": {
+    "tests": 633,
+    "passed": 633,
+    "failed": 0,
+    "log": "console-final-rerun.log",
+    "typecheck": "pass",
+    "typecheck_log": "typecheck-final-rerun.log",
+    "build": "pass",
+    "build_log": "console-build-final-rerun.log"
+  },
+  "auth_node": {
+    "passed": 20,
+    "failed": 0,
+    "log": "auth-final-rerun.log"
+  },
+  "verification_tools": {
+    "ci_guards": "15 passed",
+    "baseline_tools": "24 passed"
+  },
+  "browser_reports": [
+    {
+      "name": "R06 final UI",
+      "report": "browser-final-review/result.json",
+      "pass": true,
+      "count": 27,
+      "failed": [],
+      "server_closed": true,
+      "unexpected_events": []
+    },
+    {
+      "name": "R01 regression",
+      "report": "regression-R01/result.json",
+      "pass": true,
+      "count": 21,
+      "failed": [],
+      "server_closed": true,
+      "unexpected_events": []
+    },
+    {
+      "name": "R02 regression",
+      "report": "regression-R02/result.json",
+      "pass": true,
+      "count": 56,
+      "failed": [],
+      "server_closed": true,
+      "unexpected_events": []
+    },
+    {
+      "name": "R03 regression",
+      "report": "regression-R03/result.json",
+      "pass": true,
+      "count": 48,
+      "failed": [],
+      "server_closed": true,
+      "unexpected_events": []
+    },
+    {
+      "name": "R04 regression",
+      "report": "regression-R04-final/result.json",
+      "pass": true,
+      "count": 45,
+      "failed": [],
+      "server_closed": true,
+      "unexpected_events": []
+    },
+    {
+      "name": "R05 regression",
+      "report": "regression-R05/result.json",
+      "pass": true,
+      "count": 29,
+      "failed": [],
+      "server_closed": true,
+      "unexpected_events": []
+    },
+    {
+      "name": "login regression",
+      "report": "regression-login/result.json",
+      "pass": true,
+      "count": 53,
+      "failed": [],
+      "server_closed": true,
+      "unexpected_events": []
+    }
+  ],
+  "R06_browser": {
+    "report": "browser-final-review/result.json",
+    "passed": 27,
+    "failed": 0,
+    "unexpected_events": 0,
+    "server_closed": true,
+    "contrast": {
+      "light_normal_hover": 17.207,
+      "dark_normal_hover": 15.5
+    },
+    "source_sha256": "a0981e7db3306e4009d28ef180a5003ef366d046ce172e35fc15d1acf550e890"
+  },
+  "browser_assets": {
+    "sha256": "6f8f776534b3de162357c46cc736b711d8eded5ac8e0708fde76c8ab79ebb88d",
+    "file_count": 56
+  },
+  "binary": {
+    "path": "pivotflow-r06-delivery.exe",
+    "bytes": 64032768,
+    "sha256": "cd1ede66cb85dd16a31f13ae537c9968fc3363288d7dc3fb4b8d49bc819007a4",
+    "build_log": "go-build-delivery.log"
+  },
+  "runtime_smoke": {
+    "report": "runtime-verified/result.json",
+    "pass": true,
+    "http_checks": [
+      {
+        "case": "health",
+        "http": 200
+      },
+      {
+        "case": "embedded-console",
+        "http": 200,
+        "asset": "assets/index-Dp7PeuZt.js",
+        "bundle_bytes": 276105
+      },
+      {
+        "case": "login",
+        "http": 200
+      },
+      {
+        "case": "protected-channel-list",
+        "http": 200
+      },
+      {
+        "case": "logout",
+        "http": 200
+      },
+      {
+        "case": "revoked-session-denied",
+        "http": 401
+      }
+    ],
+    "outbound_http": "gateway proxy points to refusing loopback port; parent loopback client explicitly bypasses proxies",
+    "shutdown": "Windows TerminateProcess via harness; no graceful-shutdown claim",
+    "process_stopped": true,
+    "graceful_shutdown_verified": false
+  },
+  "independent_review": {
+    "backend_reviewer": "Schrodinger",
+    "backend_findings": "5 Important, 0 Critical, 0 Minor; all reproduced RED and fixed with targeted GREEN tests",
+    "ui_reviewer": "Dirac",
+    "ui_findings": "1 Important, reproduced RED and fixed with browser behavior, snapshot revision guard and regression"
+  },
+  "unavailable_environment": [
+    "Docker daemon absent: actual MySQL/PostgreSQL integration not executed",
+    "race unavailable: Windows Go toolchain reports -race requires CGO; no C compiler configured",
+    "real deployment, real OAuth/upstream, 72-hour and 7-day observation not run"
+  ],
+  "not_run": [
+    "push",
+    "release",
+    "production changes"
+  ],
+  "evidence_root": ".superpowers/sdd/2026-12-08-channel-oauth-recovery-plan",
+  "commands": {
+    "go": "go test -tags sonic ./internal/... -count=1 -json",
+    "console": "npm test; npm run typecheck; npm run build (each required exit 0)",
+    "lint": "golangci-lint run --timeout=10m; local v2.13.2; CI pins v2.12.2",
+    "browser": "python -B scripts/channel_oauth_recovery_smoke.py --root . --output <new path>",
+    "runtime": "python -B .superpowers/sdd/2026-12-08-channel-oauth-recovery-plan/runtime_verify.py",
+    "build": "CGO_ENABLED=0 go build -buildvcs=false -tags sonic -trimpath -o <evidence>/pivotflow-r06-delivery.exe ."
+  },
+  "evidence_notes": [
+    "go-full-delivery wrapper ran Go successfully but first report-validator invocation omitted --require-test and exited nonzero; corrected validator records verify each named test independently without rerunning unchanged product code",
+    "runtime-delivery/runtime-final PowerShell checks failed or left no result file; superseded by runtime-verified with correct response envelope and explicit proxy bypass",
+    "runtime-isolated-retry removed proxy variables; it proves HTTP behavior but outbound isolation was not proven there; runtime-verified is the final runtime gate",
+    "browser-delivery had five harness AttributeErrors after adding intermediate screenshots without a data.output binding; fixed harness and browser-final-review passed27/27",
+    "first lint had12 issues; final lint0 issues. formatter touched an archived source snapshot; restored only that incidental formatting change",
+    "R04 regression first44/45; root cause independent App shell prefetch entering local retry-count window. Wait for observed shell prefetch before measuring; final45/45. Original failure retained"
+  ]
+}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -1068,7 +1069,11 @@ func (s *Server) handleUpdateChannel(c *gin.Context, id int64) {
 		}
 	}
 
-	existing, err := s.store.GetConfig(c.Request.Context(), id)
+	readExisting := s.store.GetConfig
+	if _, guarded := rawReq["expected_oauth_model_revision"]; guarded {
+		readExisting = s.store.GetOAuthConfig
+	}
+	existing, err := readExisting(c.Request.Context(), id)
 	if err != nil {
 		RespondError(c, http.StatusNotFound, fmt.Errorf("channel not found"))
 		return
@@ -1193,7 +1198,16 @@ func (s *Server) handleUpdateChannel(c *gin.Context, id int64) {
 		}
 	}
 
-	upd, err := s.store.UpdateConfig(c.Request.Context(), id, req.ToConfig())
+	var upd *model.Config
+	if _, guarded := rawReq["expected_oauth_model_revision"]; guarded {
+		upd, err = updateOAuthEditorConfig(c.Request.Context(), s.store, id, req.ExpectedOAuthModelRevision, req.ToConfig())
+		if errors.Is(err, errOAuthEditorConflict) {
+			RespondErrorMsg(c, http.StatusConflict, err.Error())
+			return
+		}
+	} else {
+		upd, err = s.store.UpdateConfig(c.Request.Context(), id, req.ToConfig())
+	}
 	if err != nil {
 		RespondError(c, http.StatusNotFound, err)
 		return

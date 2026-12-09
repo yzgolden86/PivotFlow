@@ -784,9 +784,9 @@ func (s *Server) HandleRefreshCodexCredential(c *gin.Context) {
 		RespondErrorMsg(c, http.StatusBadRequest, "invalid channel id")
 		return
 	}
-	cfg, err := s.store.GetConfig(c.Request.Context(), id)
+	cfg, err := s.store.GetOAuthConfig(c.Request.Context(), id)
 	if err != nil {
-		RespondErrorMsg(c, http.StatusNotFound, "channel not found")
+		s.respondChannelCredentialFailure(c, channelCredentialFailure("unavailable"))
 		return
 	}
 	if !cfg.UsesCodexOAuth() {
@@ -794,13 +794,23 @@ func (s *Server) HandleRefreshCodexCredential(c *gin.Context) {
 		return
 	}
 	if s.codexCredentials == nil {
-		RespondErrorMsg(c, http.StatusServiceUnavailable, "Codex credential refresh is unavailable")
+		s.respondChannelCredentialFailure(c, channelCredentialFailure("unavailable"))
 		return
 	}
 
-	credential, err := s.codexCredentials.credential(c.Request.Context(), cfg, true)
+	recoverOnly, valid := channelCredentialRecoveryRequest(c)
+	if !valid {
+		return
+	}
+	refresh := func() (*codexauth.Credential, error) {
+		if recoverOnly {
+			return s.codexCredentials.recoverCredential(c.Request.Context(), cfg)
+		}
+		return s.codexCredentials.credential(c.Request.Context(), cfg, true)
+	}
+	credential, err := refresh()
 	if err != nil {
-		RespondError(c, http.StatusBadGateway, err)
+		s.respondChannelCredentialFailure(c, err)
 		return
 	}
 	s.InvalidateChannelListCache()

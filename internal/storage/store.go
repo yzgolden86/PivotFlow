@@ -27,6 +27,14 @@ type Store interface {
 	CreateConfig(ctx context.Context, c *model.Config) (*model.Config, error)
 	UpdateConfig(ctx context.Context, id int64, upd *model.Config) (*model.Config, error)
 	UpdateOAuthCredential(ctx context.Context, id int64, credential string) error
+	// OAuth renewal reads the authoritative store, never an asynchronous replica.
+	GetOAuthConfig(ctx context.Context, id int64) (*model.Config, error)
+	ClaimChannelCredentialExchange(ctx context.Context, exchange *model.ChannelCredentialExchange) (bool, error)
+	GetChannelCredentialExchange(ctx context.Context, id int64, generation string) (*model.ChannelCredentialExchange, error)
+	ListPendingChannelCredentialExchanges(ctx context.Context, id int64) ([]*model.ChannelCredentialExchange, error)
+	SaveChannelCredentialExchangeOutcome(ctx context.Context, exchange *model.ChannelCredentialExchange) error
+	CompareAndSwapOAuthCredential(ctx context.Context, id int64, authType, previous, next string) (bool, error)
+	CompareAndSwapOAuthModels(ctx context.Context, previous *model.Config, next []model.ModelEntry, scheduled string) (bool, error)
 	UpdateChannelEnabled(ctx context.Context, id int64, enabled bool) (*model.Config, error)
 	// CascadeSiteSuspend stops or restores everything owned by one site.
 	//

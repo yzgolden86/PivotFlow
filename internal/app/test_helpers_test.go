@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yzgolden86/PivotFlow/internal/model"
+	"github.com/yzgolden86/PivotFlow/internal/site/credential"
 	"github.com/yzgolden86/PivotFlow/internal/storage"
 	"github.com/yzgolden86/PivotFlow/internal/testutil"
 	"github.com/yzgolden86/PivotFlow/internal/util"
@@ -405,6 +406,7 @@ func newInMemoryServerWithSettings(t testing.TB, settings map[string]string) *Se
 	if err != nil {
 		t.Fatalf("CreateSQLiteStore failed: %v", err)
 	}
+	configureOAuthCipherForTest(t, store)
 	if len(settings) > 0 {
 		if err = store.BatchUpdateSettings(context.Background(), settings); err != nil {
 			_ = store.Close()
@@ -536,4 +538,18 @@ func runMiddleware(t testing.TB, middleware gin.HandlerFunc, req *http.Request) 
 
 	engine.ServeHTTP(w, req)
 	return w
+}
+
+// OAuth recovery uses the same encrypted-store contract as the production factory.
+func configureOAuthCipherForTest(t testing.TB, store storage.Store) {
+	t.Helper()
+	cipher, err := credential.New([]byte(strings.Repeat("H", 32)), "test-channel-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.(interface {
+		ConfigureCredentialCipher(context.Context, *credential.Cipher) error
+	}).ConfigureCredentialCipher(context.Background(), cipher); err != nil {
+		t.Fatal(err)
+	}
 }

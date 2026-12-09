@@ -649,6 +649,7 @@ export interface ModelRouteDiagnosticResponse {
 }
 
 export interface ChannelEditorSnapshot {
+  oauth_model_revision?: string
   channel: Channel
   keys: ChannelAPIKey[]
   model_stats: { available: boolean; items: Array<{ model: string; success: number; error: number; total: number }> }
@@ -679,6 +680,7 @@ export interface ChannelModelsPreview {
 }
 
 export interface ChannelMutation {
+  expected_oauth_model_revision?: string
   name: string
   auth_type: string
   api_keys: Array<{ api_key: string; note?: string; allowed_models?: string[]; model_scope_empty?: boolean; cost_multiplier?: number }>

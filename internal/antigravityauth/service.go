@@ -194,6 +194,22 @@ func (s *Service) CompleteCredential(ctx context.Context, credential *Credential
 	return &completed, nil
 }
 
+// CompleteCredentialMetadata performs read-only discovery. Credential managers
+// use it only after saving a refresh result; it never exchanges a refresh token.
+func (s *Service) CompleteCredentialMetadata(ctx context.Context, credential *Credential) (*Credential, error) {
+	if credential == nil {
+		return nil, errors.New("missing Antigravity credential")
+	}
+	completed := *credential
+	if err := s.completeCredentialMetadata(ctx, &completed); err != nil {
+		return nil, err
+	}
+	if err := completed.Normalize(); err != nil {
+		return nil, err
+	}
+	return &completed, nil
+}
+
 func (s *Service) refreshCredential(ctx context.Context, credential *Credential) (*Credential, error) {
 	refreshed, err := s.Refresh(ctx, credential.RefreshToken)
 	if err != nil {

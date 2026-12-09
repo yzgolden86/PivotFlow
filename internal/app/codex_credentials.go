@@ -37,6 +37,7 @@ type codexCredentialManager struct {
 	mu               sync.RWMutex
 	entries          map[int64]*codexauth.Credential
 	refreshes        singleflight.Group
+	recovery         *channelCredentialRecovery
 	service          *codexauth.Service
 	store            storage.Store
 	clientFor        func(*model.Config) *http.Client
@@ -53,79 +54,88 @@ func newCodexCredentialManager(
 	return &codexCredentialManager{
 		entries: make(map[int64]*codexauth.Credential), service: service,
 		store: store, clientFor: clientFor, invalidateConfig: invalidate, now: time.Now,
+		recovery: &channelCredentialRecovery{store: store},
 	}
 }
 
 func (m *codexCredentialManager) credential(ctx context.Context, cfg *model.Config, forceRefresh bool) (*codexauth.Credential, error) {
+	return m.resolveCredential(ctx, cfg, forceRefresh, true)
+}
+
+func (m *codexCredentialManager) recoverCredential(ctx context.Context, cfg *model.Config) (*codexauth.Credential, error) {
+	return m.resolveCredential(ctx, cfg, false, false)
+}
+
+func (m *codexCredentialManager) resolveCredential(ctx context.Context, cfg *model.Config, forceRefresh, allowExchange bool) (*codexauth.Credential, error) {
 	if m == nil || m.service == nil || m.store == nil || cfg == nil || !cfg.UsesCodexOAuth() {
 		return nil, errors.New("codex credential manager is unavailable")
 	}
-	credential, err := m.cachedOrParse(cfg)
-	if err != nil {
-		return nil, err
-	}
-	needsRefresh, err := credential.NeedsRefresh(m.now(), codexCredentialRefreshLead)
-	if err != nil {
-		return nil, err
-	}
-	if !forceRefresh && !needsRefresh {
-		return cloneCodexCredential(credential), nil
-	}
-
 	value, err, _ := m.refreshes.Do(fmt.Sprintf("channel:%d", cfg.ID), func() (any, error) {
-		current, currentErr := m.cachedOrParse(cfg)
-		if currentErr != nil {
-			return nil, currentErr
-		}
-		refreshNeeded, refreshErr := current.NeedsRefresh(m.now(), codexCredentialRefreshLead)
-		if refreshErr != nil {
-			return nil, refreshErr
-		}
-		if !forceRefresh && !refreshNeeded {
-			return cloneCodexCredential(current), nil
-		}
-
-		service := *m.service
-		if m.clientFor != nil {
-			service.Client = m.clientFor(cfg)
-		}
-		refreshCtx := context.Background()
-		if ctx != nil {
-			refreshCtx = context.WithoutCancel(ctx)
-		}
-		refreshed, refreshErr := service.Refresh(refreshCtx, current.RefreshToken)
-		if refreshErr != nil {
-			return nil, fmt.Errorf("refresh Codex credential for channel %d: %w", cfg.ID, refreshErr)
-		}
-		merged, mergeErr := current.MergeRefresh(refreshed)
-		if mergeErr != nil {
-			return nil, mergeErr
-		}
-		payload, encodeErr := merged.JSON()
-		if encodeErr != nil {
-			return nil, encodeErr
-		}
-		if updateErr := m.store.UpdateOAuthCredential(refreshCtx, cfg.ID, payload); updateErr != nil {
-			return nil, updateErr
-		}
-		models := reconcileCodexOAuthModelEntries(cfg.ModelEntries, current.PlanType, merged.PlanType)
-		if !modelEntriesEqual(cfg.ModelEntries, models) {
-			updatedCfg := cfg.Clone()
-			updatedCfg.ModelEntries = models
-			if !codexOAuthModelAllowed(updatedCfg.ScheduledCheckModel, merged.PlanType) {
-				updatedCfg.ScheduledCheckModel = ""
+		current, record, err := m.recovery.resolve(ctx, cfg.ID, model.AuthTypeCodexOAuth, forceRefresh, allowExchange, func(payload string) (bool, error) {
+			value, err := codexauth.ParseCredential([]byte(payload))
+			if err != nil {
+				return false, err
 			}
-			if _, updateErr := m.store.UpdateConfig(refreshCtx, cfg.ID, updatedCfg); updateErr != nil {
-				return nil, fmt.Errorf("reconcile Codex models after credential refresh: %w", updateErr)
+			return value.NeedsRefresh(m.now(), codexCredentialRefreshLead)
+		}, func(refreshCtx context.Context, payload string) (string, error) {
+			value, err := codexauth.ParseCredential([]byte(payload))
+			if err != nil {
+				return "", err
 			}
-			if m.invalidateConfig != nil {
-				m.invalidateConfig(cfg.ID)
+			service := *m.service
+			if m.clientFor != nil {
+				service.Client = m.clientFor(cfg)
 			}
+			refreshed, err := service.Refresh(refreshCtx, value.RefreshToken)
+			if err != nil {
+				return "", err
+			}
+			merged, err := value.MergeRefresh(refreshed)
+			if err != nil {
+				return "", err
+			}
+			return merged.JSON()
+		})
+		if err != nil {
+			return nil, err
 		}
+		value, err := codexauth.ParseCredential([]byte(current.OAuthCredential))
+		if err != nil {
+			return nil, err
+		}
+		// Publish the acknowledged credential before attempting ancillary writes.
 		m.mu.Lock()
-		m.entries[cfg.ID] = cloneCodexCredential(merged)
+		m.entries[cfg.ID] = cloneCodexCredential(value)
 		m.mu.Unlock()
-		return cloneCodexCredential(merged), nil
+		if m.invalidateConfig != nil {
+			m.invalidateConfig(cfg.ID)
+		}
+		if record != nil {
+			previous, err := codexauth.ParseCredential([]byte(record.PreviousCredential))
+			if err != nil {
+				return nil, channelCredentialFailure("metadata_pending")
+			}
+			models := reconcileRefreshedCodexModelEntries(current.ModelEntries, previous.PlanType, value.PlanType)
+			scheduled := current.ScheduledCheckModel
+			if !codexOAuthModelAllowed(scheduled, value.PlanType) {
+				scheduled = ""
+			}
+			if !modelEntriesEqual(current.ModelEntries, models) || scheduled != current.ScheduledCheckModel {
+				saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				changed, updateErr := m.store.CompareAndSwapOAuthModels(saveCtx, current, models, scheduled)
+				cancel()
+				if updateErr != nil || !changed {
+					return nil, channelCredentialFailure("metadata_pending")
+				}
+				if m.invalidateConfig != nil {
+					m.invalidateConfig(cfg.ID)
+				}
+			}
+			if err = m.recovery.finish(ctx, record); err != nil {
+				return nil, err
+			}
+		}
+		return cloneCodexCredential(value), nil
 	})
 	if err != nil {
 		return nil, err
@@ -133,25 +143,26 @@ func (m *codexCredentialManager) credential(ctx context.Context, cfg *model.Conf
 	return value.(*codexauth.Credential), nil
 }
 
-func (m *codexCredentialManager) cachedOrParse(cfg *model.Config) (*codexauth.Credential, error) {
-	m.mu.RLock()
-	credential := m.entries[cfg.ID]
-	m.mu.RUnlock()
-	if credential != nil {
-		return cloneCodexCredential(credential), nil
+// Only an untouched complete default catalogue follows a plan's new defaults.
+// Any custom selection, disabled entry or redirect remains the user's intent,
+// including when all selected models become unavailable after a downgrade.
+func reconcileRefreshedCodexModelEntries(entries []model.ModelEntry, previousPlan, nextPlan string) []model.ModelEntry {
+	defaults := codexOAuthModelEntries(previousPlan)
+	defaultSet := make(map[model.ModelEntry]bool, len(defaults))
+	for _, entry := range defaults {
+		defaultSet[entry] = true
 	}
-	parsed, err := codexauth.ParseCredential([]byte(cfg.OAuthCredential))
-	if err != nil {
-		return nil, fmt.Errorf("parse Codex credential for channel %d: %w", cfg.ID, err)
+	followsDefaults := len(entries) == len(defaults)
+	for _, entry := range entries {
+		if !defaultSet[entry] {
+			followsDefaults = false
+			break
+		}
 	}
-	m.mu.Lock()
-	if existing := m.entries[cfg.ID]; existing != nil {
-		parsed = cloneCodexCredential(existing)
-	} else {
-		m.entries[cfg.ID] = cloneCodexCredential(parsed)
+	if followsDefaults || hasWildcardCodexModel(entries) {
+		return reconcileCodexOAuthModelEntries(entries, previousPlan, nextPlan)
 	}
-	m.mu.Unlock()
-	return parsed, nil
+	return filterCodexOAuthModelEntries(entries, nextPlan)
 }
 
 func (m *codexCredentialManager) invalidate(channelID int64) {

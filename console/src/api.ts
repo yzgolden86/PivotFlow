@@ -172,6 +172,17 @@ function clearSession(): void {
   localStorage.removeItem('pivotflow_web_role')
 }
 
+export class APIRequestError extends Error {
+  readonly status: number
+  readonly data: unknown
+  constructor(message: string, status: number, data: unknown) {
+    super(message)
+    this.name = 'APIRequestError'
+    this.status = status
+    this.data = data
+  }
+}
+
 async function requestEnvelope<T>(path: string, init: RequestInit = {}): Promise<APIResponse<T>> {
   const token = localStorage.getItem(TOKEN_KEY)
   const expiry = Number(localStorage.getItem(EXPIRY_KEY) || 0)
@@ -217,7 +228,7 @@ async function requestEnvelope<T>(path: string, init: RequestInit = {}): Promise
 	const details = payload.data as unknown as { message?: string } | null
 	const code = payload.error || `请求失败 (${response.status})`
 	const message = typeof details?.message === 'string' ? details.message.trim() : ''
-	throw new Error(message && message !== code ? `${code}: ${message}` : code)
+	throw new APIRequestError(message && message !== code ? `${code}: ${message}` : code, response.status, payload.data)
   }
   return payload
 }

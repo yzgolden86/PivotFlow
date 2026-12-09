@@ -300,6 +300,13 @@ def preferences_reload(page,data):
 def config_failure_recovery(page,data):
     button=page.get_by_role('button',name='读取现有令牌',exact=True)
     expect(button).to_be_enabled()
+    # App starts an independent inventory/checkin prefetch after 600ms.
+    # Observe that request before measuring the guide-local retry so it
+    # cannot enter this assertion window and impersonate a duplicate read.
+    deadline=time.monotonic()+6
+    while not any(call['path']=='/admin/checkin-attempts' for call in data.calls) and time.monotonic()<deadline:
+        page.evaluate('() => new Promise(resolve => requestAnimationFrame(resolve))')
+    assert any(call['path']=='/admin/checkin-attempts' for call in data.calls),'App shell prefetch was not observed'
     page.locator('.connect-guide > summary').click()
     retry_name={'inventory':'重试站点与账号条件','channels':'重试渠道条件','facts':'重试站点模型条件'}[data.config_source]
     retry=page.get_by_role('button',name=retry_name,exact=True)

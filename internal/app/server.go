@@ -1131,6 +1131,7 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 		admin.DELETE("/channels/:id", s.HandleChannelByID)
 		admin.POST("/channels/:id/site-sync-restore", s.HandleRestoreChannelAutoSync)
 		admin.GET("/channels/:id/editor", s.HandleChannelEditor)
+		admin.GET("/channels/:id/oauth-recovery", s.HandleChannelOAuthRecovery)
 		admin.GET("/channels/:id/route-diagnostics", s.HandleChannelRouteDiagnostics)
 		admin.GET("/routing/models", s.HandleModelRouteInventory)
 		admin.GET("/routing/diagnostics", s.HandleModelRouteDiagnostics)
