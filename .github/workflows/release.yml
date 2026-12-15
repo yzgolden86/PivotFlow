@@ -259,7 +259,7 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
@@ -346,7 +346,7 @@ jobs:
   release:
     name: Publish ${{ needs.metadata.outputs.channel }} release
     needs: [metadata, verify, build, image-check]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       image_digest: ${{ steps.images.outputs.digest }}
     permissions:
@@ -434,7 +434,7 @@ jobs:
   docker:
     name: Publish ${{ needs.metadata.outputs.channel }} container image
     needs: [metadata, image-check, release]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write

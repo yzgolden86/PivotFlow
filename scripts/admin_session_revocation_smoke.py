@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 import time
 from functools import partial
 from http.server import ThreadingHTTPServer
@@ -94,11 +95,15 @@ def stays_signed_in(page):
     assert page.evaluate("localStorage.getItem('pivotflow_token') === 'synthetic-r05-old-session'"),'Unconfirmed server logout discarded retry identity'
 
 
+def expect_login_page(page):
+    expect(page).to_have_url(re.compile(r'/web/auth/(?:[?#].*)?$'),timeout=15000)
+    expect(page.get_by_role('heading',name='登录控制台',exact=True)).to_be_visible()
+
+
 def normal(page,data,width):
     sidebar(page,width)
     page.get_by_role('button',name='退出登录',exact=True).click()
-    page.wait_for_url('**/web/auth/**')
-    expect(page.get_by_role('heading',name='登录控制台',exact=True)).to_be_visible()
+    expect_login_page(page)
     assert page.evaluate("localStorage.getItem('pivotflow_token') === null"),'Confirmed logout retained bearer'
     assert data.actions==['/logout']
 
@@ -111,8 +116,7 @@ def failed(page,data,width):
     stays_signed_in(page)
     data.fail=False
     page.get_by_role('button',name='重试退出',exact=True).click()
-    page.wait_for_url('**/web/auth/**')
-    expect(page.get_by_role('heading',name='登录控制台',exact=True)).to_be_visible()
+    expect_login_page(page)
     assert data.actions==['/logout','/logout']
 
 
@@ -146,8 +150,7 @@ def revoke_success(page,data,width):
     dialog=page.get_by_role('dialog')
     expect(dialog).to_be_visible();assert not data.actions
     dialog.get_by_role('button',name='确认全部退出',exact=True).click()
-    page.wait_for_url('**/web/auth/**')
-    expect(page.get_by_role('heading',name='登录控制台',exact=True)).to_be_visible()
+    expect_login_page(page)
     assert data.actions==['/admin/sessions/revoke-all']
     assert page.evaluate("localStorage.getItem('pivotflow_token')===null")
 
@@ -163,8 +166,7 @@ def revoke_failure(page,data,width):
         dialog.get_by_role('button',name='重新检查登录状态',exact=True).click()
     else:
         data.fail=False;dialog.get_by_role('button',name='重试全部退出',exact=True).click()
-    page.wait_for_url('**/web/auth/**')
-    expect(page.get_by_role('heading',name='登录控制台',exact=True)).to_be_visible()
+    expect_login_page(page)
     assert len(data.actions)==(1 if data.case=='revoke-unknown-recheck' else 2)
 
 
@@ -189,7 +191,7 @@ def recover_read_error(page,data,width):
         data.release();page.wait_for_timeout(300);stays_signed_in(page)
     data.bad=False;data.offline=False
     page.get_by_role('button',name='重试退出',exact=True).click()
-    page.wait_for_url('**/web/auth/**')
+    expect_login_page(page)
     assert len(data.actions)==2
 
 
@@ -199,7 +201,7 @@ def duplicate(page,data,width):
     button.evaluate("button=>{button.dispatchEvent(new MouseEvent('click',{bubbles:true}));button.dispatchEvent(new MouseEvent('click',{bubbles:true}))}")
     wait_action(page,data);expect(button).to_be_disabled()
     page.wait_for_timeout(300);assert len(data.actions)==1,'Duplicate click caused repeated mutation'
-    data.release();page.wait_for_url('**/web/auth/**')
+    data.release();expect_login_page(page)
 
 
 def storage_failure(page,data,width):
@@ -212,7 +214,7 @@ def storage_failure(page,data,width):
     stays_signed_in(page)
     assert len(data.actions)==(0 if method=='getItem' else 1)
     page.get_by_role('button',name='重试退出',exact=True).click()
-    page.wait_for_url('**/web/auth/**')
+    expect_login_page(page)
 
 
 def api_late(page,data,width):
@@ -291,7 +293,7 @@ def revoke_contrast(page,data,width):
     data.hold=True;button.click();wait_action(page,data)
     button=page.get_by_role('dialog').get_by_role('button',name='正在确认退出',exact=True)
     expect(button).to_be_disabled();measure('waiting')
-    data.release();page.wait_for_url('**/web/auth/**')
+    data.release();expect_login_page(page)
     assert data.actions==['/admin/sessions/revoke-all']
 
 

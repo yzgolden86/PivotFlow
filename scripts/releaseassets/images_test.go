@@ -37,6 +37,33 @@ func TestG02ImagePublicationOrder(test *testing.T) {
 	}
 }
 
+func TestG02ImageJobsUseMatchingDockerRunners(test *testing.T) {
+	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
+	if err != nil {
+		test.Fatal(err)
+	}
+	content := strings.ReplaceAll(string(workflow), "\r\n", "\n")
+	_, imageJobs, found := strings.Cut(content, "\n  image-check:\n")
+	if !found {
+		test.Fatal("missing image-check job")
+	}
+	build, publish, _ := strings.Cut(imageJobs, "\n  release:\n")
+	release, docker, _ := strings.Cut(publish, "\n  docker:\n")
+	match := regexp.MustCompile(`(?m)^ +runner: (ubuntu-[0-9]+\.[0-9]+)-arm$`).FindStringSubmatch(build)
+	if match == nil {
+		test.Fatal("expected a pinned ARM64 runner")
+	}
+	for job, section := range map[string]string{"image-check": build, "release": release, "docker": docker} {
+		key := "runs-on: "
+		if job == "image-check" {
+			key = "runner: "
+		}
+		if !strings.Contains(section, key+match[1]+"\n") {
+			test.Errorf("%s must use %s to match the ARM64 Docker image store", job, match[1])
+		}
+	}
+}
+
 func TestG02ImageTransfer(test *testing.T) {
 	script, err := os.ReadFile(filepath.Join("..", "..", ".github", "scripts", "prepare-release-images.sh"))
 	if err != nil {
