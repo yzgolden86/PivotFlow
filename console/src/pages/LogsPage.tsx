@@ -26,15 +26,18 @@ function readAutoRefreshSeconds(settings: { key: string; value: string }[]): num
 
 export default function LogsPage() {
   const location = useLocation()
-  const viewParam = new URLSearchParams(location.search).get('view')
+  const searchParams = new URLSearchParams(location.search)
+  const viewParam = searchParams.get('view')
   const view = viewParam === 'history' ? 'history' : viewParam === 'active' ? 'active' : 'requests'
-  const requestedRange = new URLSearchParams(location.search).get('range')
+  const requestedRange = searchParams.get('range')
+  const requestedModel = searchParams.get('model') || ''
+  const requestedToken = searchParams.get('auth_token_id') || ''
   const initialRange: DashboardRange = requestedRange === 'this_week' || requestedRange === 'this_month' ? requestedRange : 'today'
   const [page, setPage] = useState(1)
   const [range, setRange] = useState<DashboardRange>(initialRange)
   const [channel, setChannel] = useState('')
-  const [token, setToken] = useState('')
-  const [model, setModel] = useState('')
+  const [token, setToken] = useState(requestedToken)
+  const [model, setModel] = useState(requestedModel)
   const [search, setSearch] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [status, setStatus] = useState('')
@@ -43,6 +46,11 @@ export default function LogsPage() {
   const [costStatus, setCostStatus] = useState<CostStatus | ''>('')
   const [costBasis, setCostBasis] = useState<CostBasis | ''>('')
   useEffect(() => { setRange(initialRange); setPage(1) }, [initialRange])
+  useEffect(() => {
+    setToken(requestedToken)
+    setModel(requestedModel)
+    setPage(1)
+  }, [requestedModel, requestedToken])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

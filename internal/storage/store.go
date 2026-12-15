@@ -5,11 +5,18 @@ import (
 	"time"
 
 	"github.com/yzgolden86/PivotFlow/internal/model"
+	sqlstore "github.com/yzgolden86/PivotFlow/internal/storage/sql"
 	"github.com/yzgolden86/PivotFlow/internal/util"
 )
 
 // ErrSettingNotFound 系统设置未找到错误（重导出自 model 包以保持兼容性）
 var ErrSettingNotFound = model.ErrSettingNotFound
+
+// ErrChannelCostConflict reports a reused event ID with a different payload.
+var ErrChannelCostConflict = sqlstore.ErrChannelCostConflict
+
+// ErrConfigRevisionConflict reports a stale channel-editor revision.
+var ErrConfigRevisionConflict = sqlstore.ErrConfigRevisionConflict
 
 // Store 数据持久化接口
 // [REFACTOR] 2025-12：合并子接口，所有方法平铺
@@ -23,6 +30,7 @@ type Store interface {
 	RestoreSiteAccountModels(ctx context.Context, accountID int64, models []model.SiteAccountModel) error
 	// === Channel Management ===
 	ListConfigs(ctx context.Context) ([]*model.Config, error)
+	ListConfigMetadata(ctx context.Context) ([]*model.Config, error)
 	GetConfig(ctx context.Context, id int64) (*model.Config, error)
 	CreateConfig(ctx context.Context, c *model.Config) (*model.Config, error)
 	UpdateConfig(ctx context.Context, id int64, upd *model.Config) (*model.Config, error)
@@ -36,6 +44,9 @@ type Store interface {
 	CompareAndSwapOAuthCredential(ctx context.Context, id int64, authType, previous, next string) (bool, error)
 	CompareAndSwapOAuthModels(ctx context.Context, previous *model.Config, next []model.ModelEntry, scheduled string) (bool, error)
 	UpdateChannelEnabled(ctx context.Context, id int64, enabled bool) (*model.Config, error)
+	// UpdateConfigPriority updates only the routing priority when the editor's
+	// revision still matches, leaving keys, models and credentials untouched.
+	UpdateConfigPriority(ctx context.Context, id int64, priority int, expectedRevision uint64) (*model.Config, error)
 	// CascadeSiteSuspend stops or restores everything owned by one site.
 	//
 	// Disabling marks each still-enabled account and projected channel with
@@ -65,6 +76,7 @@ type Store interface {
 	GetAPIKeys(ctx context.Context, channelID int64) ([]*model.APIKey, error)
 	GetAPIKey(ctx context.Context, channelID int64, keyIndex int) (*model.APIKey, error)
 	GetAllAPIKeys(ctx context.Context) (map[int64][]*model.APIKey, error)
+	GetAllAPIKeyMetadata(ctx context.Context) (map[int64][]*model.APIKey, error)
 	CreateAPIKeysBatch(ctx context.Context, keys []*model.APIKey) error
 	UpdateAPIKeysStrategy(ctx context.Context, channelID int64, strategy string) error
 	UpdateAPIKeyNotes(ctx context.Context, channelID int64, notesByIndex map[int]string) error
@@ -110,6 +122,7 @@ type Store interface {
 	GetRequestTrace(ctx context.Context, id string, authTokenID *int64) (*model.RequestTrace, error)
 	ListRequestTraces(ctx context.Context, since, until time.Time, limit, offset int, filter *model.RequestTraceFilter) ([]*model.RequestTrace, int, error)
 	GetRequestTraceStats(ctx context.Context, since, until time.Time, filter *model.RequestTraceFilter) (*model.RequestTraceStats, error)
+	GetRequestTraceQuality(ctx context.Context, since, until time.Time, filter *model.RequestTraceFilter) (*model.RequestTraceQuality, error)
 
 	// === Debug Log Management ===
 	AddDebugLog(ctx context.Context, e *model.DebugLogEntry) error
@@ -129,6 +142,9 @@ type Store interface {
 	GetChannelSuccessRates(ctx context.Context, since time.Time) (map[int64]model.ChannelHealthStats, error)
 	GetHealthTimeline(ctx context.Context, params model.HealthTimelineParams) ([]model.HealthTimelineRow, error)
 	GetTodayChannelCosts(ctx context.Context, todayStart time.Time) (map[int64]float64, error) // 获取今日各渠道成本（启动时加载）
+	// === Durable Channel Cost Events ===
+	ApplyChannelCostEvent(ctx context.Context, event model.ChannelCostEvent) error
+	GetChannelCostsForDay(ctx context.Context, dayBucket string) (map[int64]float64, error)
 
 	// === Auth Token Management ===
 	CreateAuthToken(ctx context.Context, token *model.AuthToken) error
@@ -167,6 +183,7 @@ type Store interface {
 	GetSetting(ctx context.Context, key string) (*model.SystemSetting, error)
 	ListAllSettings(ctx context.Context) ([]*model.SystemSetting, error)
 	UpdateSetting(ctx context.Context, key, value string) error
+	CompareAndSwapSetting(ctx context.Context, key, expectedValue, newValue string) (bool, error)
 	BatchUpdateSettings(ctx context.Context, updates map[string]string) error
 	GetBackupConfig(ctx context.Context) (*model.BackupConfig, error)
 	UpsertBackupConfig(ctx context.Context, config *model.BackupConfig) error

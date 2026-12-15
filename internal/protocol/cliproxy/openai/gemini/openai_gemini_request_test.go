@@ -146,6 +146,59 @@ func TestConvertGeminiRequestToOpenAI_PreservesExplicitFunctionCallIDs(t *testin
 	}
 }
 
+func TestConvertGeminiRequestToOpenAI_FunctionResponseOnlyOmitsEmptyUserMessage(t *testing.T) {
+	for _, role := range []string{"user", "function"} {
+		t.Run(role, func(t *testing.T) {
+			inputJSON := []byte(`{
+				"contents": [
+					{"role": "model", "parts": [{"functionCall": {"id": "call_1", "name": "read_file", "args": {"path": "a.txt"}}}]},
+					{"role": "` + role + `", "parts": [{"functionResponse": {"id": "call_1", "name": "read_file", "response": {"result": "ok"}}}]}
+				]
+			}`)
+
+			out := ConvertGeminiRequestToOpenAI("test-model", inputJSON, false)
+			if got := gjson.GetBytes(out, "messages.#").Int(); got != 2 {
+				t.Fatalf("messages count = %d, want 2. Output: %s", got, string(out))
+			}
+			if got := gjson.GetBytes(out, "messages.0.role").String(); got != "assistant" {
+				t.Fatalf("messages.0.role = %q, want assistant. Output: %s", got, string(out))
+			}
+			if got := gjson.GetBytes(out, "messages.1.role").String(); got != "tool" {
+				t.Fatalf("messages.1.role = %q, want tool. Output: %s", got, string(out))
+			}
+			if got := gjson.GetBytes(out, "messages.1.tool_call_id").String(); got != "call_1" {
+				t.Fatalf("messages.1.tool_call_id = %q, want call_1. Output: %s", got, string(out))
+			}
+			if gjson.GetBytes(out, `messages.#(role=="user")`).Exists() {
+				t.Fatalf("functionResponse-only content must not emit a user message. Output: %s", string(out))
+			}
+		})
+	}
+}
+
+func TestConvertGeminiRequestToOpenAI_FunctionResponseWithTextKeepsUserMessage(t *testing.T) {
+	inputJSON := []byte(`{
+		"contents": [
+			{"role": "model", "parts": [{"functionCall": {"id": "call_1", "name": "read_file", "args": {"path": "a.txt"}}}]},
+			{"role": "user", "parts": [
+				{"functionResponse": {"id": "call_1", "name": "read_file", "response": {"result": "ok"}}},
+				{"text": "Now answer with PF_TOOL_DONE."}
+			]}
+		]
+	}`)
+
+	out := ConvertGeminiRequestToOpenAI("test-model", inputJSON, false)
+	if got := gjson.GetBytes(out, "messages.#").Int(); got != 3 {
+		t.Fatalf("messages count = %d, want 3. Output: %s", got, string(out))
+	}
+	if got := gjson.GetBytes(out, "messages.2.role").String(); got != "user" {
+		t.Fatalf("messages.2.role = %q, want user. Output: %s", got, string(out))
+	}
+	if got := gjson.GetBytes(out, "messages.2.content").String(); got != "Now answer with PF_TOOL_DONE." {
+		t.Fatalf("messages.2.content = %q, want user text. Output: %s", got, string(out))
+	}
+}
+
 func TestConvertGeminiRequestToOpenAI_AcceptsSnakeInlineData(t *testing.T) {
 	out := ConvertGeminiRequestToOpenAI("gpt-test", []byte(`{"contents":[{"role":"user","parts":[{"inline_data":{"mime_type":"image/png","data":"aGVsbG8="}}]}]}`), false)
 	if got := gjson.GetBytes(out, "messages.0.content.0.image_url.url").String(); got != "data:image/png;base64,aGVsbG8=" {

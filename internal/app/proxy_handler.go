@@ -391,6 +391,7 @@ func (s *Server) HandleProxyRequest(c *gin.Context) {
 		if cacheRouteErr == nil {
 			allowed, _ := s.authService.FilterAllowedChannels(tokenHashStr, view.channels)
 			if len(allowed) > 0 {
+				s.requestCache.markEligible()
 				cached, reason := s.requestCache.lookup(cacheTicket, allowed, time.Now())
 				cacheReason = reason
 				if cached != nil {
@@ -554,6 +555,7 @@ func (s *Server) HandleProxyRequest(c *gin.Context) {
 	if cacheCapture != nil {
 		forwardWriter = cacheCapture
 	}
+	forwardWriter = requestTraceFirstWriteWriter{ResponseWriter: forwardWriter, trace: trace}
 	lastResult, succeeded := s.runProxyAttemptLoop(ctx, cands, reqCtx, forwardWriter)
 	if lastResult != nil {
 		finalTraceStatus = lastResult.status

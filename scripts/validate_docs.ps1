@@ -3,9 +3,23 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$markdownFiles = Get-ChildItem -LiteralPath $Root -Recurse -File -Filter '*.md' -Force |
-    Where-Object { $_.FullName -notmatch '[\\/](node_modules|\.git)[\\/]' }
+function Get-ProjectMarkdownFile([string]$Directory) {
+    foreach ($entry in Get-ChildItem -LiteralPath $Directory -Force) {
+        if ($entry.Name -match '^(node_modules|\.git|\.superpowers|\.tmp-.+)$') { continue }
+        if (-not $entry.PSIsContainer) {
+            if ($entry.Name -like '*.md') { $entry }
+            continue
+        }
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $relative = [IO.Path]::GetRelativePath($Root, $entry.FullName).Replace('\', '/')
+        if ($relative -match '^docs/research/[^/]+/sources$' -or
+            $relative -match '^docs/research/(?:[^/]+/)*cases$') { continue }
+        Get-ProjectMarkdownFile $entry.FullName
+    }
+}
+$markdownFiles = @(Get-ProjectMarkdownFile $Root)
 $missing = [System.Collections.Generic.List[string]]::new()
+$localOnly = [System.Collections.Generic.List[string]]::new()
 $legacy = [System.Collections.Generic.List[string]]::new()
 
 foreach ($file in $markdownFiles) {
@@ -19,7 +33,11 @@ foreach ($file in $markdownFiles) {
         $resolved = Join-Path -Path $file.DirectoryName -ChildPath $decoded
         if (-not (Test-Path -LiteralPath $resolved)) {
             $relative = [IO.Path]::GetRelativePath($Root, $file.FullName)
-            $missing.Add("${relative}: $target")
+            if ($decoded.Replace('\', '/') -match '(^|/)\.tmp-[^/]+(/|$)') {
+                $localOnly.Add("${relative}: $target")
+            } else {
+                $missing.Add("${relative}: $target")
+            }
         }
     }
     $legacyCheckContent = $content
@@ -38,4 +56,7 @@ if ($legacy.Count -gt 0) {
     Write-Error ("Legacy product documentation references remain:`n" + ($legacy -join "`n"))
 }
 
-Write-Output "Validated $($markdownFiles.Count) Markdown files: local links and images resolve."
+if ($localOnly.Count -gt 0) {
+    Write-Output "Skipped $($localOnly.Count) local-only .tmp-* documentation links."
+}
+Write-Output "Validated $($markdownFiles.Count) project Markdown files: local links and images resolve."

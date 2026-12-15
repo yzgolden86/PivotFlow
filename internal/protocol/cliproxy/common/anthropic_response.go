@@ -128,11 +128,15 @@ func anthropicSSEPayloads(raw []byte) ([][]byte, error) {
 
 func aggregateAnthropicSSE(payloads [][]byte) (map[string]any, error) {
 	var message map[string]any
+	var messageStopped bool
 	blocks := make(map[int]map[string]any)
 	toolArguments := make(map[int]*strings.Builder)
 
 	for _, payload := range payloads {
 		if bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
+			if !messageStopped {
+				return nil, fmt.Errorf("anthropic SSE DONE precedes message_stop")
+			}
 			continue
 		}
 		if !json.Valid(payload) {
@@ -143,8 +147,20 @@ func aggregateAnthropicSSE(payloads [][]byte) (map[string]any, error) {
 			return nil, err
 		}
 		eventType, _ := event["type"].(string)
+		if eventType == "ping" {
+			continue
+		}
+		if messageStopped {
+			return nil, fmt.Errorf("anthropic SSE event %q follows message_stop", eventType)
+		}
+		if message == nil && eventType != "message_start" {
+			return nil, fmt.Errorf("anthropic SSE event %q precedes message_start", eventType)
+		}
 		switch eventType {
 		case "message_start":
+			if message != nil {
+				return nil, fmt.Errorf("anthropic SSE has duplicate message_start")
+			}
 			started, ok := event["message"].(map[string]any)
 			if !ok {
 				return nil, fmt.Errorf("anthropic message_start has no message")
@@ -234,7 +250,12 @@ func aggregateAnthropicSSE(payloads [][]byte) (map[string]any, error) {
 				}
 				message["usage"] = current
 			}
-		case "message_stop", "ping":
+		case "message_stop":
+			stopReason, ok := message["stop_reason"].(string)
+			if !ok || strings.TrimSpace(stopReason) == "" {
+				return nil, fmt.Errorf("anthropic message_stop has no stop_reason")
+			}
+			messageStopped = true
 		case "error":
 			return nil, fmt.Errorf("anthropic SSE error: %v", event["error"])
 		default:
@@ -244,6 +265,9 @@ func aggregateAnthropicSSE(payloads [][]byte) (map[string]any, error) {
 
 	if message == nil {
 		return nil, fmt.Errorf("anthropic SSE response has no message_start")
+	}
+	if !messageStopped {
+		return nil, fmt.Errorf("anthropic SSE response has no message_stop")
 	}
 	indices := make([]int, 0, len(blocks))
 	for index := range blocks {

@@ -648,20 +648,43 @@ func (p *NewAPI) RefreshAccount(ctx context.Context, req RefreshAccountRequest) 
 		value := quota / 500000
 		balance = &value
 	}
-	return AccountSnapshot{Username: username, UserID: profileUserID(payload.Data), Balance: balance, Currency: "USD", Status: model.SiteAccountStatusHealthy}, nil
+	return AccountSnapshot{Username: username, UserID: profileUserID(payload.Data), Balance: balance, Currency: "USD", Status: model.SiteAccountStatusHealthy, NativeQuota: payload.nativeQuota}, nil
 }
 
 // accountSelf is the one management request that both authorises the credential
 // and returns the snapshot, so no separate verification round trip is needed.
 func (p *NewAPI) accountSelf(ctx context.Context, req AccountRequest) (envelope, error) {
-	var payload envelope
-	if err := p.doJSON(ctx, req, http.MethodGet, "/api/user/self", nil, &payload); err != nil {
+	var raw json.RawMessage
+	if err := p.doJSON(ctx, req, http.MethodGet, "/api/user/self", nil, &raw); err != nil {
 		return envelope{}, err
+	}
+	var payload envelope
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return envelope{}, &Error{Code: CodeInvalidResponse}
 	}
 	if !payload.Success {
 		return envelope{}, responseError(payload, http.StatusOK)
 	}
+	payload.nativeQuota = newAPINativeQuota(raw)
 	return payload, nil
+}
+
+func newAPINativeQuota(raw json.RawMessage) *model.SiteNativeQuota {
+	var payload struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return nil
+	}
+	quantity, err := strconv.ParseInt(string(payload.Data["quota"]), 10, 64)
+	if err != nil {
+		return nil
+	}
+	fact := &model.SiteNativeQuota{Quantity: quantity, Unit: "quota", Source: "api_user_self.quota", Protocol: "newapi_self_quota_v1"}
+	if fact.Validate() != nil {
+		return nil
+	}
+	return fact
 }
 
 // credentialResolutionMayHelp reports whether re-deriving the credential
@@ -793,7 +816,7 @@ func (p *NewAPI) Checkin(ctx context.Context, req AccountRequest) (CheckinResult
 		return CheckinResult{Status: CheckinAlreadyChecked, Message: message}, nil
 	}
 	failure := responseError(payload, http.StatusOK)
-	return CheckinResult{Status: checkinStatusFromCode(ErrorCode(failure)), Message: message}, failure
+	return CheckinResult{OutcomeKnown: true, Status: checkinStatusFromCode(ErrorCode(failure)), Message: message}, failure
 }
 
 func (p *NewAPI) CheckedInToday(ctx context.Context, req AccountRequest) (bool, error) {
@@ -871,6 +894,7 @@ func (p *NewAPI) ListAnnouncements(ctx context.Context, req AccountRequest) ([]A
 }
 
 type envelope struct {
+	nativeQuota *model.SiteNativeQuota
 	Success     bool   `json:"success"`
 	Data        any    `json:"data"`
 	Message     string `json:"message"`

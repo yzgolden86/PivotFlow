@@ -15,6 +15,7 @@ import (
 	"github.com/yzgolden86/PivotFlow/internal/antigravityauth"
 	"github.com/yzgolden86/PivotFlow/internal/codexauth"
 	"github.com/yzgolden86/PivotFlow/internal/model"
+	"github.com/yzgolden86/PivotFlow/internal/storage"
 
 	"github.com/bytedance/sonic"
 	"github.com/gin-gonic/gin"
@@ -1122,174 +1123,142 @@ func (s *Server) handleUpdateChannel(c *gin.Context, id int64) {
 		return
 	}
 
-	// 检测api_key是否变化（需要重建API Keys）
-	oldKeys, err := s.getAPIKeys(c.Request.Context(), id)
-	if err != nil {
-		log.Printf("[WARN] 查询旧API Keys失败: %v", err)
-		oldKeys = []*model.APIKey{}
-	}
-	if existing.UsesOAuth() {
-		oldKeys = nil
-	}
-
 	newKeys := req.normalizeAPIKeys()
-	keyStrategy := strings.TrimSpace(req.KeyStrategy)
-	if keyStrategy == "" {
-		keyStrategy = model.KeyStrategySequential
-	}
-
-	// 比较Key数量和内容是否变化
-	keyChanged := len(oldKeys) != len(newKeys)
-	if !keyChanged {
-		for i, oldKey := range oldKeys {
-			if i >= len(newKeys) || oldKey.APIKey != newKeys[i].APIKey {
-				keyChanged = true
-				break
+	nextConfig := req.ToConfig()
+	var upd *model.Config
+	changedFields := []string{}
+	err = storage.WithConfigurationTransaction(c.Request.Context(), s.store, func(txCtx context.Context, tx storage.Store) error {
+		current, err := tx.GetConfig(txCtx, id)
+		if err != nil {
+			return err
+		}
+		currentKeys := []*model.APIKey(nil)
+		if !current.UsesOAuth() {
+			currentKeys, err = tx.GetAPIKeys(txCtx, id)
+			if err != nil {
+				return fmt.Errorf("load current api keys: %w", err)
 			}
 		}
-	}
-
-	notesByIndex := make(map[int]string)
-	metadataByIndex := make(map[int]model.APIKey)
-	if !keyChanged {
-		for i, oldKey := range oldKeys {
-			newKey := newKeys[i]
-			if oldKey.Note != newKey.Note {
-				notesByIndex[oldKey.KeyIndex] = newKey.Note
+		keyPlan := planChannelKeyEditorChanges(currentKeys, newKeys, req.KeyStrategy)
+		changedFields = channelEditorChangedFieldCategories(current, nextConfig, keyPlan)
+		if keyPlan.changesKeys() {
+			if err := tx.MarkSiteProjectionManual(txCtx, id); err != nil {
+				return fmt.Errorf("mark site projection manual: %w", err)
 			}
-			metadataProvided := newKey.AllowedModels != nil || newKey.ModelScopeEmpty != nil || newKey.CostMultiplier != nil
-			if metadataProvided {
-				metadata := *oldKey
-				if newKey.AllowedModels != nil {
-					metadata.AllowedModels = newKey.AllowedModels
+		}
+
+		if _, guarded := rawReq["expected_oauth_model_revision"]; guarded {
+			upd, err = updateOAuthEditorConfig(txCtx, tx, id, req.ExpectedOAuthModelRevision, nextConfig)
+		} else {
+			upd, err = tx.UpdateConfig(txCtx, id, nextConfig)
+		}
+		if err != nil {
+			return err
+		}
+
+		// Key或策略变化时更新API Keys。所有写入都与渠道 revision 条件更新共享同一事务。
+		if current.UsesOAuth() {
+			// OAuth 凭证只由登录、导入和刷新链路维护。
+		} else if keyPlan.keyChanged {
+			disabledByAPIKey := make(map[string]bool, len(currentKeys))
+			healthByAPIKey := make(map[string]model.APIKeyHealth, len(currentKeys))
+			for _, oldKey := range currentKeys {
+				if oldKey == nil {
+					continue
 				}
-				if newKey.ModelScopeEmpty != nil {
-					metadata.ModelScopeEmpty = *newKey.ModelScopeEmpty
+				healthByAPIKey[oldKey.APIKey] = oldKey.Health
+				if oldKey.Disabled {
+					disabledByAPIKey[oldKey.APIKey] = true
 				}
-				if newKey.CostMultiplier != nil {
-					metadata.CostMultiplier = *newKey.CostMultiplier
+			}
+
+			if err := tx.DeleteAllAPIKeys(txCtx, id); err != nil {
+				return fmt.Errorf("delete old api keys: %w", err)
+			}
+
+			now := time.Now()
+			apiKeys := make([]*model.APIKey, 0, len(newKeys))
+			for index, key := range newKeys {
+				// 新增 Key 未填写倍率时继承当前渠道默认倍率；保留已存在
+				// Key 的倍率，避免编辑渠道时意外覆盖管理员的单 Key 设置。
+				costMultiplier := req.CostMultiplier
+				costMultiplierSet := true
+				allowedModels := key.AllowedModels
+				modelScopeEmpty := key.ModelScopeEmpty != nil && *key.ModelScopeEmpty
+				if key.CostMultiplier != nil {
+					costMultiplier = *key.CostMultiplier
 				}
-				if !apiKeyModelsEqual(oldKey.AllowedModels, metadata.AllowedModels) ||
-					oldKey.ModelScopeEmpty != metadata.ModelScopeEmpty ||
-					oldKey.CostMultiplier != metadata.CostMultiplier {
-					metadataByIndex[oldKey.KeyIndex] = metadata
+				if oldKey, ok := findAPIKeyByValue(currentKeys, key.APIKey); ok {
+					if key.AllowedModels == nil {
+						allowedModels = oldKey.AllowedModels
+					}
+					if key.ModelScopeEmpty == nil {
+						modelScopeEmpty = oldKey.ModelScopeEmpty
+					}
+					if key.CostMultiplier == nil {
+						costMultiplier = oldKey.CostMultiplier
+						costMultiplierSet = true
+					}
+				}
+				apiKeys = append(apiKeys, &model.APIKey{
+					ChannelID:         id,
+					KeyIndex:          index,
+					APIKey:            key.APIKey,
+					Note:              key.Note,
+					KeyStrategy:       keyPlan.strategy,
+					AllowedModels:     allowedModels,
+					ModelScopeEmpty:   modelScopeEmpty,
+					CostMultiplier:    costMultiplier,
+					CostMultiplierSet: costMultiplierSet,
+					Disabled:          disabledByAPIKey[key.APIKey],
+					Health:            healthByAPIKey[key.APIKey],
+					CreatedAt:         model.JSONTime{Time: now},
+					UpdatedAt:         model.JSONTime{Time: now},
+				})
+			}
+			if len(apiKeys) > 0 {
+				if err := tx.CreateAPIKeysBatch(txCtx, apiKeys); err != nil {
+					return fmt.Errorf("create api keys: %w", err)
+				}
+			}
+		} else {
+			// Key内容未变化：策略和备注都是独立元数据，不能重建 Key 导致禁用状态丢失。
+			if keyPlan.strategyChanged {
+				if err := tx.UpdateAPIKeysStrategy(txCtx, id, keyPlan.strategy); err != nil {
+					return fmt.Errorf("update api key strategy: %w", err)
+				}
+			}
+			if keyPlan.noteChanged {
+				if err := tx.UpdateAPIKeyNotes(txCtx, id, keyPlan.notesByIndex); err != nil {
+					return fmt.Errorf("update api key notes: %w", err)
+				}
+			}
+			if keyPlan.metadataChanged {
+				if err := tx.UpdateAPIKeyMetadata(txCtx, id, keyPlan.metadataByIndex); err != nil {
+					return fmt.Errorf("update api key metadata: %w", err)
 				}
 			}
 		}
-	}
-	noteChanged := len(notesByIndex) > 0
-	metadataChanged := len(metadataByIndex) > 0
 
-	// [INFO] 修复 (2025-10-11): 检测策略变化
-	strategyChanged := false
-	if !keyChanged && len(oldKeys) > 0 && len(newKeys) > 0 {
-		// Key内容未变化时，检查策略是否变化
-		oldStrategy := oldKeys[0].KeyStrategy
-		if oldStrategy == "" {
-			oldStrategy = model.KeyStrategySequential
-		}
-		strategyChanged = oldStrategy != keyStrategy
-	}
-
-	if keyChanged || strategyChanged || noteChanged || metadataChanged {
-		if err := s.store.MarkSiteProjectionManual(c.Request.Context(), id); err != nil {
+		upd, err = tx.GetConfig(txCtx, id)
+		return err
+	})
+	if err != nil {
+		if storage.IsConfigurationCacheDegraded(err) {
+			// The authoritative transaction committed; cache mirroring is stale.
+		} else if errors.Is(err, storage.ErrConfigRevisionConflict) || errors.Is(err, errOAuthEditorConflict) {
+			if len(changedFields) == 0 && errors.Is(err, errOAuthEditorConflict) {
+				changedFields = []string{"oauth"}
+			}
+			s.respondChannelConfigConflict(c, id, changedFields)
+			return
+		} else if strings.Contains(strings.ToLower(err.Error()), "not found") {
+			RespondError(c, http.StatusNotFound, fmt.Errorf("channel not found"))
+			return
+		} else {
+			log.Printf("[ERROR] 更新渠道失败 (channel=%d): %v", id, err)
 			RespondError(c, http.StatusInternalServerError, err)
 			return
-		}
-	}
-
-	var upd *model.Config
-	if _, guarded := rawReq["expected_oauth_model_revision"]; guarded {
-		upd, err = updateOAuthEditorConfig(c.Request.Context(), s.store, id, req.ExpectedOAuthModelRevision, req.ToConfig())
-		if errors.Is(err, errOAuthEditorConflict) {
-			RespondErrorMsg(c, http.StatusConflict, err.Error())
-			return
-		}
-	} else {
-		upd, err = s.store.UpdateConfig(c.Request.Context(), id, req.ToConfig())
-	}
-	if err != nil {
-		RespondError(c, http.StatusNotFound, err)
-		return
-	}
-
-	// Key或策略变化时更新API Keys
-	if existing.UsesOAuth() {
-		// OAuth 凭证只由登录、导入和刷新链路维护。
-	} else if keyChanged {
-		disabledByAPIKey := make(map[string]bool, len(oldKeys))
-		healthByAPIKey := make(map[string]model.APIKeyHealth, len(oldKeys))
-		for _, oldKey := range oldKeys {
-			healthByAPIKey[oldKey.APIKey] = oldKey.Health
-			if oldKey.Disabled {
-				disabledByAPIKey[oldKey.APIKey] = true
-			}
-		}
-
-		// Key内容/数量变化：删除旧Key并重建
-		_ = s.store.DeleteAllAPIKeys(c.Request.Context(), id)
-
-		// 批量创建新的API Keys（优化：单次事务插入替代循环单条插入）
-		now := time.Now()
-		apiKeys := make([]*model.APIKey, 0, len(newKeys))
-		for i, key := range newKeys {
-			// 新增 Key 未填写倍率时继承当前渠道默认倍率；保留已存在
-			// Key 的倍率，避免编辑渠道时意外覆盖管理员的单 Key 设置。
-			costMultiplier := req.CostMultiplier
-			// The value is resolved below from the explicit key, existing key, or channel default.
-			costMultiplierSet := true
-			allowedModels := key.AllowedModels
-			modelScopeEmpty := key.ModelScopeEmpty != nil && *key.ModelScopeEmpty
-			if key.CostMultiplier != nil {
-				costMultiplier = *key.CostMultiplier
-			}
-			if oldKey, ok := findAPIKeyByValue(oldKeys, key.APIKey); ok {
-				if key.AllowedModels == nil {
-					allowedModels = oldKey.AllowedModels
-				}
-				if key.ModelScopeEmpty == nil {
-					modelScopeEmpty = oldKey.ModelScopeEmpty
-				}
-				if key.CostMultiplier == nil {
-					costMultiplier = oldKey.CostMultiplier
-					costMultiplierSet = true
-				}
-			}
-			apiKeys = append(apiKeys, &model.APIKey{
-				ChannelID:         id,
-				KeyIndex:          i,
-				APIKey:            key.APIKey,
-				Note:              key.Note,
-				KeyStrategy:       keyStrategy,
-				AllowedModels:     allowedModels,
-				ModelScopeEmpty:   modelScopeEmpty,
-				CostMultiplier:    costMultiplier,
-				CostMultiplierSet: costMultiplierSet,
-				Disabled:          disabledByAPIKey[key.APIKey],
-				Health:            healthByAPIKey[key.APIKey],
-				CreatedAt:         model.JSONTime{Time: now},
-				UpdatedAt:         model.JSONTime{Time: now},
-			})
-		}
-		if err := s.store.CreateAPIKeysBatch(c.Request.Context(), apiKeys); err != nil {
-			log.Printf("[WARN] 批量创建API Keys失败 (channel=%d, count=%d): %v", id, len(apiKeys), err)
-		}
-	} else {
-		// Key内容未变化：策略和备注都是独立元数据，不能重建 Key 导致禁用状态丢失。
-		if strategyChanged {
-			if err := s.store.UpdateAPIKeysStrategy(c.Request.Context(), id, keyStrategy); err != nil {
-				log.Printf("[WARN] 批量更新API Key策略失败 (channel=%d): %v", id, err)
-			}
-		}
-		if noteChanged {
-			if err := s.store.UpdateAPIKeyNotes(c.Request.Context(), id, notesByIndex); err != nil {
-				log.Printf("[WARN] 批量更新API Key备注失败 (channel=%d): %v", id, err)
-			}
-		}
-		if metadataChanged {
-			if err := s.store.UpdateAPIKeyMetadata(c.Request.Context(), id, metadataByIndex); err != nil {
-				log.Printf("[WARN] 批量更新 API Key 模型范围/成本倍率失败 (channel=%d): %v", id, err)
-			}
 		}
 	}
 
@@ -1598,6 +1567,45 @@ func (s *Server) HandleBatchUpdatePriority(c *gin.Context) {
 		"updated": rowsAffected,
 		"total":   len(req.Updates),
 	})
+}
+
+// HandleChannelPriority updates one channel priority from the inline row
+// editor. The expected revision prevents a stale row from overwriting a newer
+// channel configuration.
+func (s *Server) HandleChannelPriority(c *gin.Context) {
+	id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil || id <= 0 {
+		RespondErrorMsg(c, http.StatusBadRequest, "invalid channel id")
+		return
+	}
+	var req struct {
+		Priority         *int    `json:"priority"`
+		ExpectedRevision *uint64 `json:"expected_revision"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		RespondErrorMsg(c, http.StatusBadRequest, "invalid priority update")
+		return
+	}
+	if req.Priority == nil || req.ExpectedRevision == nil || *req.ExpectedRevision == 0 {
+		RespondErrorMsg(c, http.StatusBadRequest, "priority and positive expected_revision are required")
+		return
+	}
+	updated, err := s.store.UpdateConfigPriority(c.Request.Context(), id, *req.Priority, *req.ExpectedRevision)
+	if err != nil {
+		if errors.Is(err, storage.ErrConfigRevisionConflict) {
+			s.respondChannelConfigConflict(c, id, []string{"routing"})
+			return
+		}
+		if strings.Contains(strings.ToLower(err.Error()), "not found") {
+			RespondError(c, http.StatusNotFound, fmt.Errorf("channel not found"))
+			return
+		}
+		log.Printf("[ERROR] 行内更新渠道优先级失败 (channel=%d): %v", id, err)
+		RespondError(c, http.StatusInternalServerError, err)
+		return
+	}
+	s.InvalidateChannelListCache()
+	RespondJSON(c, http.StatusOK, updated)
 }
 
 // HandleBatchSetEnabled 批量启用/禁用渠道

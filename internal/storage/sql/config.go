@@ -11,15 +11,25 @@ import (
 	"github.com/yzgolden86/PivotFlow/internal/model"
 )
 
+var ErrConfigRevisionConflict = errors.New("channel configuration revision conflict")
+
 // ==================== Config CRUD 实现 ====================
 
 // ListConfigs 获取所有渠道配置列表
 func (s *SQLStore) ListConfigs(ctx context.Context) ([]*model.Config, error) {
+	return s.listConfigs(ctx, true)
+}
+
+func (s *SQLStore) ListConfigMetadata(ctx context.Context) ([]*model.Config, error) {
+	return s.listConfigs(ctx, false)
+}
+
+func (s *SQLStore) listConfigs(ctx context.Context, includeSecrets bool) ([]*model.Config, error) {
 	// 添加 key_count 字段，避免 N+1 查询
 	// 使用 LEFT JOIN 支持查询有或无API Key的渠道
 	// 注意：不再从 channels 表读取 models 和 model_redirects
 	query := `
-			SELECT c.id, c.name, c.url, c.priority, c.rpm_limit, c.max_concurrency, c.auth_type, COALESCE(c.oauth_credential, ''), c.websockets, c.protocol_transform_mode, c.enabled,
+			SELECT c.id, c.config_revision, c.name, c.url, c.priority, c.rpm_limit, c.max_concurrency, c.auth_type, COALESCE(c.oauth_credential, ''), c.websockets, c.protocol_transform_mode, c.enabled,
 			       c.scheduled_check_enabled, c.scheduled_check_model,
 			       c.cooldown_until, c.cooldown_duration_ms, c.daily_cost_limit, c.cost_multiplier, c.custom_request_rules, c.cooldown_detection_rules, c.proxy_url, c.available_time_start, c.available_time_end, c.retry_other_keys_on_failure,
 			       SUM(CASE WHEN k.id IS NOT NULL AND k.disabled = 0 THEN 1 ELSE 0 END) as key_count,
@@ -29,6 +39,9 @@ func (s *SQLStore) ListConfigs(ctx context.Context) ([]*model.Config, error) {
 			GROUP BY c.id
 			ORDER BY c.priority DESC, c.id ASC
 	`
+	if !includeSecrets {
+		query = strings.Replace(query, "COALESCE(c.oauth_credential, '')", "''", 1)
+	}
 	rows, err := s.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -41,8 +54,10 @@ func (s *SQLStore) ListConfigs(ctx context.Context) ([]*model.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.decryptConfigs(configs); err != nil {
-		return nil, err
+	if includeSecrets {
+		if err := s.decryptConfigs(configs); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := s.loadConfigsAuxConcurrent(ctx, configs); err != nil {
@@ -57,7 +72,7 @@ func (s *SQLStore) GetConfig(ctx context.Context, id int64) (*model.Config, erro
 	// 使用 LEFT JOIN 以支持创建渠道时（尚无API Key）仍能获取配置
 	// 注意：不再从 channels 表读取 models 和 model_redirects
 	query := `
-			SELECT c.id, c.name, c.url, c.priority, c.rpm_limit, c.max_concurrency, c.auth_type, COALESCE(c.oauth_credential, ''), c.websockets, c.protocol_transform_mode, c.enabled,
+			SELECT c.id, c.config_revision, c.name, c.url, c.priority, c.rpm_limit, c.max_concurrency, c.auth_type, COALESCE(c.oauth_credential, ''), c.websockets, c.protocol_transform_mode, c.enabled,
 			       c.scheduled_check_enabled, c.scheduled_check_model,
 			       c.cooldown_until, c.cooldown_duration_ms, c.daily_cost_limit, c.cost_multiplier, c.custom_request_rules, c.cooldown_detection_rules, c.proxy_url, c.available_time_start, c.available_time_end, c.retry_other_keys_on_failure,
 			       SUM(CASE WHEN k.id IS NOT NULL AND k.disabled = 0 THEN 1 ELSE 0 END) as key_count,
@@ -98,7 +113,7 @@ func (s *SQLStore) GetEnabledChannelsByModel(ctx context.Context, modelName stri
 		// 通配符：返回所有启用的渠道
 		// 注意：不再从 channels 表读取 models 和 model_redirects
 		query = `
-	            SELECT c.id, c.name, c.url, c.priority, c.rpm_limit, c.max_concurrency,
+	            SELECT c.id, c.config_revision, c.name, c.url, c.priority, c.rpm_limit, c.max_concurrency,
 		                   c.auth_type, COALESCE(c.oauth_credential, ''), c.websockets, c.protocol_transform_mode, c.enabled, c.scheduled_check_enabled, c.scheduled_check_model,
 	                   c.cooldown_until, c.cooldown_duration_ms, c.daily_cost_limit, c.cost_multiplier, c.custom_request_rules, c.cooldown_detection_rules, c.proxy_url, c.available_time_start, c.available_time_end, c.retry_other_keys_on_failure,
 	                   SUM(CASE WHEN k.id IS NOT NULL AND k.disabled = 0 THEN 1 ELSE 0 END) as key_count,
@@ -112,7 +127,7 @@ func (s *SQLStore) GetEnabledChannelsByModel(ctx context.Context, modelName stri
 	} else {
 		// 精确匹配：使用 channel_models 索引表
 		query = `
-	            SELECT c.id, c.name, c.url, c.priority, c.rpm_limit, c.max_concurrency,
+	            SELECT c.id, c.config_revision, c.name, c.url, c.priority, c.rpm_limit, c.max_concurrency,
 		                   c.auth_type, COALESCE(c.oauth_credential, ''), c.websockets, c.protocol_transform_mode, c.enabled, c.scheduled_check_enabled, c.scheduled_check_model,
 	                   c.cooldown_until, c.cooldown_duration_ms, c.daily_cost_limit, c.cost_multiplier, c.custom_request_rules, c.cooldown_detection_rules, c.proxy_url, c.available_time_start, c.available_time_end, c.retry_other_keys_on_failure,
 	                   SUM(CASE WHEN k.id IS NOT NULL AND k.disabled = 0 THEN 1 ELSE 0 END) as key_count,
@@ -226,6 +241,7 @@ func (s *SQLStore) CreateConfig(ctx context.Context, c *model.Config) (*model.Co
 					INSERT INTO channels(id, name, url, priority, rpm_limit, max_concurrency, auth_type, oauth_credential, websockets, protocol_transform_mode, enabled, scheduled_check_enabled, scheduled_check_model, daily_cost_limit, cost_multiplier, custom_request_rules, cooldown_detection_rules, proxy_url, available_time_start, available_time_end, retry_other_keys_on_failure, created_at, updated_at)
 					VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 					ON CONFLICT(id) DO UPDATE SET
+						config_revision = channels.config_revision + 1,
 						name = excluded.name,
 						url = excluded.url,
 						priority = excluded.priority,
@@ -257,6 +273,7 @@ func (s *SQLStore) CreateConfig(ctx context.Context, c *model.Config) (*model.Co
 					INSERT INTO channels(id, name, url, priority, rpm_limit, max_concurrency, auth_type, oauth_credential, websockets, protocol_transform_mode, enabled, scheduled_check_enabled, scheduled_check_model, daily_cost_limit, cost_multiplier, custom_request_rules, cooldown_detection_rules, proxy_url, available_time_start, available_time_end, retry_other_keys_on_failure, created_at, updated_at)
 					VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 					ON DUPLICATE KEY UPDATE
+						config_revision = config_revision + 1,
 						name = VALUES(name),
 						url = VALUES(url),
 						priority = VALUES(priority),
@@ -294,6 +311,9 @@ func (s *SQLStore) CreateConfig(ctx context.Context, c *model.Config) (*model.Co
 			if err := s.syncPostgresIDSequence(ctx, tx, "channels"); err != nil {
 				return err
 			}
+		}
+		if err := s.restoreChannelIdentityTx(ctx, tx, id); err != nil {
+			return err
 		}
 
 		return nil
@@ -363,15 +383,31 @@ func (s *SQLStore) UpdateConfig(ctx context.Context, id int64, upd *model.Config
 				return err
 			}
 		}
-		// 更新渠道记录
-		_, err := s.execTx(ctx, tx, `
+		// 更新渠道记录。A supplied expected revision makes the write conditional
+		// on exactly the snapshot the editor loaded.
+		query := `
 			UPDATE channels
-			SET name=?, url=?, priority=?, rpm_limit=?, max_concurrency=?, websockets=?, protocol_transform_mode=?, enabled=?, scheduled_check_enabled=?, scheduled_check_model=?, daily_cost_limit=?, cost_multiplier=?, custom_request_rules=?, cooldown_detection_rules=?, proxy_url=?, available_time_start=?, available_time_end=?, retry_other_keys_on_failure=?, updated_at=?
-			WHERE id=?
-			`, name, urls, upd.Priority, upd.RPMLimit, upd.MaxConcurrency, upd.Websockets,
-			protocolTransformMode, upd.Enabled, upd.ScheduledCheckEnabled, upd.ScheduledCheckModel, upd.DailyCostLimit, normalizeCostMultiplier(upd.CostMultiplier), customRules, cooldownDetectionRules, upd.ProxyURL, upd.AvailableTimeStart, upd.AvailableTimeEnd, upd.RetryOtherKeysOnFailure, updatedAtUnix, id)
+			SET name=?, url=?, priority=?, rpm_limit=?, max_concurrency=?, websockets=?, protocol_transform_mode=?, enabled=?, scheduled_check_enabled=?, scheduled_check_model=?, daily_cost_limit=?, cost_multiplier=?, custom_request_rules=?, cooldown_detection_rules=?, proxy_url=?, available_time_start=?, available_time_end=?, retry_other_keys_on_failure=?, updated_at=?, config_revision=config_revision+1
+			WHERE id=?`
+		args := []any{name, urls, upd.Priority, upd.RPMLimit, upd.MaxConcurrency, upd.Websockets,
+			protocolTransformMode, upd.Enabled, upd.ScheduledCheckEnabled, upd.ScheduledCheckModel, upd.DailyCostLimit, normalizeCostMultiplier(upd.CostMultiplier), customRules, cooldownDetectionRules, upd.ProxyURL, upd.AvailableTimeStart, upd.AvailableTimeEnd, upd.RetryOtherKeysOnFailure, updatedAtUnix, id}
+		if upd.ExpectedRevision > 0 {
+			query += ` AND config_revision=?`
+			args = append(args, upd.ExpectedRevision)
+		}
+		result, err := s.execTx(ctx, tx, query, args...)
 		if err != nil {
 			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read channel update result: %w", err)
+		}
+		if affected != 1 {
+			if upd.ExpectedRevision > 0 {
+				return ErrConfigRevisionConflict
+			}
+			return errors.New("channel not found")
 		}
 
 		if existing.Enabled != upd.Enabled {
@@ -491,7 +527,7 @@ func (s *SQLStore) UpdateChannelEnabled(ctx context.Context, id int64, enabled b
 	err := s.WithTransaction(ctx, func(tx *sql.Tx) error {
 		if _, err := s.execTx(ctx, tx, `
 			UPDATE channels
-			SET enabled = ?, suspended_by_site = 0, updated_at = ?
+			SET enabled = ?, suspended_by_site = 0, updated_at = ?, config_revision = config_revision + 1
 			WHERE id = ?
 		`, enabled, updatedAtUnix, id); err != nil {
 			return fmt.Errorf("update channel enabled: %w", err)
@@ -507,6 +543,77 @@ func (s *SQLStore) UpdateChannelEnabled(ctx context.Context, id int64, enabled b
 		return nil, err
 	}
 	return config, nil
+}
+
+// UpdateConfigPriority is the low-risk inline editor write. A stale revision
+// returns the same conflict used by the full channel editor, and no other
+// channel field is rewritten.
+func (s *SQLStore) UpdateConfigPriority(ctx context.Context, id int64, priority int, expectedRevision uint64) (*model.Config, error) {
+	if expectedRevision == 0 {
+		return nil, fmt.Errorf("expected revision is required")
+	}
+	updatedAtUnix := timeToUnix(time.Now())
+	err := s.WithTransaction(ctx, func(tx *sql.Tx) error {
+		result, err := s.execTx(ctx, tx, `
+			UPDATE channels
+			SET priority = ?, updated_at = ?, config_revision = config_revision + 1
+			WHERE id = ? AND config_revision = ?
+		`, priority, updatedAtUnix, id, expectedRevision)
+		if err != nil {
+			return fmt.Errorf("update channel priority: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read channel priority update result: %w", err)
+		}
+		if affected == 1 {
+			return nil
+		}
+		var exists int
+		if err := s.queryRowTx(ctx, tx, `SELECT COUNT(1) FROM channels WHERE id = ?`, id).Scan(&exists); err != nil {
+			return fmt.Errorf("check channel after priority conflict: %w", err)
+		}
+		if exists == 0 {
+			return errors.New("channel not found")
+		}
+		return ErrConfigRevisionConflict
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetConfig(ctx, id)
+}
+
+// SyncConfigPriority mirrors the authoritative primary priority and revision
+// into the local cache. It intentionally does not use replica CAS: a replica
+// that fell behind must be repaired instead of remaining stale forever.
+func (s *SQLStore) SyncConfigPriority(ctx context.Context, id int64, priority int, revision uint64) (*model.Config, error) {
+	if revision == 0 {
+		return nil, fmt.Errorf("revision is required")
+	}
+	updatedAtUnix := timeToUnix(time.Now())
+	err := s.WithTransaction(ctx, func(tx *sql.Tx) error {
+		result, err := s.execTx(ctx, tx, `
+			UPDATE channels
+			SET priority = ?, updated_at = ?, config_revision = ?
+			WHERE id = ?
+		`, priority, updatedAtUnix, revision, id)
+		if err != nil {
+			return fmt.Errorf("sync channel priority: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read synced channel priority result: %w", err)
+		}
+		if affected != 1 {
+			return errors.New("channel not found")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetConfig(ctx, id)
 }
 
 // Only explicit enabled updates replace restoration intent. Metadata updates
@@ -585,7 +692,7 @@ func (s *SQLStore) BatchPatchConfigs(ctx context.Context, channelIDs []int64, pa
 
 			if _, err := s.execTx(ctx, tx, `
 				UPDATE channels
-				SET cost_multiplier = ?, protocol_transform_mode = ?, scheduled_check_model = ?, updated_at = ?
+				SET cost_multiplier = ?, protocol_transform_mode = ?, scheduled_check_model = ?, updated_at = ?, config_revision = config_revision + 1
 				WHERE id = ?
 			`, nextCostMultiplier, nextProtocolMode, nextScheduledCheckModel, timeToUnix(time.Now()), channelID); err != nil {
 				return fmt.Errorf("patch channel %d: %w", channelID, err)
@@ -764,6 +871,23 @@ func (s *SQLStore) DeleteConfig(ctx context.Context, id int64) error {
 // existing transaction. Callers are responsible for router invalidation.
 func (s *SQLStore) deleteConfigTx(ctx context.Context, tx *sql.Tx, id int64) (int64, error) {
 	var deletedRowsForVacuum int64
+	if !s.IsSQLite() {
+		if _, _, err := s.hybridChannelGenerationTx(ctx, tx, id); err != nil {
+			return 0, err
+		}
+	}
+	var revision uint64
+	err := s.queryRowTx(ctx, tx, `SELECT config_revision FROM channels WHERE id=?`, id).Scan(&revision)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	insert := `INSERT INTO hybrid_channel_tombstones(channel_id,last_config_revision) VALUES(?,?) ON CONFLICT(channel_id) DO UPDATE SET generation=hybrid_channel_tombstones.generation+CASE WHEN hybrid_channel_tombstones.deleted=0 THEN 1 ELSE 0 END,deleted=1,last_config_revision=CASE WHEN hybrid_channel_tombstones.last_config_revision<excluded.last_config_revision THEN excluded.last_config_revision ELSE hybrid_channel_tombstones.last_config_revision END`
+	if s.IsMySQL() {
+		insert = `INSERT INTO hybrid_channel_tombstones(channel_id,last_config_revision) VALUES(?,?) ON DUPLICATE KEY UPDATE generation=generation+IF(deleted=0,1,0),deleted=1,last_config_revision=GREATEST(last_config_revision,VALUES(last_config_revision))`
+	}
+	if _, err := s.execTx(ctx, tx, insert, id, revision); err != nil {
+		return 0, fmt.Errorf("mark hybrid channel deleted: %w", err)
+	}
 	if _, err := s.execTx(ctx, tx, `DELETE FROM site_channel_bindings WHERE channel_id = ?`, id); err != nil {
 		return 0, fmt.Errorf("delete channel site bindings: %w", err)
 	}
@@ -826,7 +950,7 @@ func (s *SQLStore) BatchUpdatePriority(ctx context.Context, updates []struct {
 		caseBuilder.WriteByte(' ')
 		args = append(args, update.ID, update.Priority)
 	}
-	caseBuilder.WriteString("END, updated_at = ? WHERE id IN (")
+	caseBuilder.WriteString("END, updated_at = ?, config_revision = config_revision + 1 WHERE id IN (")
 	args = append(args, updatedAtUnix)
 
 	for i, update := range updates {

@@ -1,0 +1,45 @@
+{
+  "contract": "pivotflow_four_protocol_replay_v1",
+  "provenance": {
+    "kind": "synthetic-regression-contract",
+    "recorded_at": "2026-12-11",
+    "upstream_commit": "2b9a9d23d2226efdea25d9710f217208cb52ff8b",
+    "note": "Hand-authored protocol boundary records. No CLI binary or deployed provider is certified by this corpus."
+  },
+  "requests": {
+    "openai": {"model":"source-model","stream":false,"messages":[{"role":"system","content":"contract-system"},{"role":"user","content":"contract-user"},{"role":"assistant","content":null,"tool_calls":[{"id":"call_contract_1","type":"function","function":{"name":"lookup","arguments":"{\"query\":\"go\",\"limit\":2}"}}]},{"role":"tool","tool_call_id":"call_contract_1","content":"contract-tool-result"}],"tools":[{"type":"function","function":{"name":"lookup","description":"contract-tool","parameters":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query","limit"]}}}]},
+    "codex": {"model":"source-model","stream":false,"instructions":"contract-system","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"contract-user"}]},{"type":"function_call","call_id":"call_contract_1","name":"lookup","arguments":"{\"query\":\"go\",\"limit\":2}"},{"type":"function_call_output","call_id":"call_contract_1","output":"contract-tool-result"}],"tools":[{"type":"function","name":"lookup","description":"contract-tool","parameters":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query","limit"]}}]},
+    "anthropic": {"model":"source-model","stream":false,"max_tokens":64,"system":"contract-system","messages":[{"role":"user","content":[{"type":"text","text":"contract-user"}]},{"role":"assistant","content":[{"type":"tool_use","id":"call_contract_1","name":"lookup","input":{"query":"go","limit":2}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_contract_1","content":"contract-tool-result"}]}],"tools":[{"name":"lookup","description":"contract-tool","input_schema":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query","limit"]}}]},
+    "gemini": {"model":"source-model","systemInstruction":{"parts":[{"text":"contract-system"}]},"contents":[{"role":"user","parts":[{"text":"contract-user"}]},{"role":"model","parts":[{"functionCall":{"id":"call_contract_1","name":"lookup","args":{"query":"go","limit":2}}}]},{"role":"user","parts":[{"functionResponse":{"id":"call_contract_1","name":"lookup","response":{"result":"contract-tool-result"}}}]}],"tools":[{"functionDeclarations":[{"name":"lookup","description":"contract-tool","parameters":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query","limit"]}}]}]}
+  },
+  "responses": {
+    "openai": {"id":"chatcmpl-contract","object":"chat.completion","created":1796947200,"model":"source-model","choices":[{"index":0,"message":{"role":"assistant","content":"contract-answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}},
+    "codex": {"id":"resp_contract","object":"response","created_at":1796947200,"status":"completed","model":"source-model","output":[{"id":"msg_contract","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"contract-answer","annotations":[]}]}],"usage":{"input_tokens":3,"output_tokens":5,"total_tokens":8}},
+    "anthropic": {"id":"msg_contract","type":"message","role":"assistant","model":"source-model","content":[{"type":"text","text":"contract-answer"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":3,"output_tokens":5}},
+    "gemini": {"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"contract-answer"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":5,"totalTokenCount":8},"modelVersion":"source-model","responseId":"gemini-contract"}
+  },
+  "streams": {
+    "openai": [
+      "data: {\"id\":\"chatcmpl-contract\",\"object\":\"chat.completion.chunk\",\"created\":1796947200,\"model\":\"source-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"contract-answer\"},\"finish_reason\":null}]}\n\n",
+      "data: {\"id\":\"chatcmpl-contract\",\"object\":\"chat.completion.chunk\",\"created\":1796947200,\"model\":\"source-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":5,\"total_tokens\":8}}\n\n",
+      "data: [DONE]\n\n"
+    ],
+    "codex": [
+      "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_contract\",\"created_at\":1796947200,\"model\":\"source-model\",\"status\":\"in_progress\"}}\n\n",
+      "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"item_id\":\"msg_contract\",\"delta\":\"contract-answer\"}\n\n",
+      "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_contract\",\"created_at\":1796947200,\"model\":\"source-model\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_contract\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"contract-answer\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":5,\"total_tokens\":8}}}\n\n"
+    ],
+    "anthropic": [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_contract\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"source-model\",\"content\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":0}}}\n\n",
+      "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+      "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"contract-answer\"}}\n\n",
+      "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+      "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":5}}\n\n",
+      "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+    ],
+    "gemini": [
+      "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"contract-answer\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":5,\"totalTokenCount\":8},\"modelVersion\":\"source-model\",\"responseId\":\"gemini-contract\"}\n\n",
+      "data: [DONE]\n\n"
+    ]
+  }
+}

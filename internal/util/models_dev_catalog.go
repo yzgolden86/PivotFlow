@@ -34,7 +34,14 @@ type ModelCatalogEntry struct {
 	ReleaseDate      string       `json:"release_date,omitempty"`
 	LastUpdated      string       `json:"last_updated,omitempty"`
 	Status           string       `json:"status,omitempty"`
+	Family           string       `json:"family,omitempty"`
+	InputModalities  []string     `json:"input_modalities,omitempty"`
 	OutputModalities []string     `json:"output_modalities,omitempty"`
+	ContextTokens    *int         `json:"context_tokens,omitempty"`
+	MaxOutputTokens  *int         `json:"max_output_tokens,omitempty"`
+	Tools            *bool        `json:"tools,omitempty"`
+	StructuredOutput *bool        `json:"structured_output,omitempty"`
+	Reasoning        *bool        `json:"reasoning,omitempty"`
 	Pricing          ModelPricing `json:"pricing"`
 }
 
@@ -54,15 +61,24 @@ type modelsDevProvider struct {
 }
 
 type modelsDevModel struct {
-	ID          string              `json:"id"`
-	ReleaseDate string              `json:"release_date"`
-	LastUpdated string              `json:"last_updated"`
-	Status      string              `json:"status"`
-	Modalities  modelsDevModalities `json:"modalities"`
-	Cost        *modelsDevCost      `json:"cost"`
+	ID               string `json:"id"`
+	ReleaseDate      string `json:"release_date"`
+	LastUpdated      string `json:"last_updated"`
+	Status           string `json:"status"`
+	Family           string `json:"family"`
+	Tools            *bool  `json:"tool_call"`
+	StructuredOutput *bool  `json:"structured_output"`
+	Reasoning        *bool  `json:"reasoning"`
+	Limit            struct {
+		Context *int `json:"context"`
+		Output  *int `json:"output"`
+	} `json:"limit"`
+	Modalities modelsDevModalities `json:"modalities"`
+	Cost       *modelsDevCost      `json:"cost"`
 }
 
 type modelsDevModalities struct {
+	Input  []string `json:"input"`
 	Output []string `json:"output"`
 }
 
@@ -201,7 +217,14 @@ func normalizeModelsDevModel(provider string, raw modelsDevModel) (ModelCatalogE
 		ReleaseDate:      raw.ReleaseDate,
 		LastUpdated:      raw.LastUpdated,
 		Status:           raw.Status,
+		Family:           raw.Family,
+		InputModalities:  append([]string(nil), raw.Modalities.Input...),
 		OutputModalities: append([]string(nil), raw.Modalities.Output...),
+		ContextTokens:    positiveCatalogLimit(raw.Limit.Context),
+		MaxOutputTokens:  positiveCatalogLimit(raw.Limit.Output),
+		Tools:            copyCatalogValue(raw.Tools),
+		StructuredOutput: copyCatalogValue(raw.StructuredOutput),
+		Reasoning:        copyCatalogValue(raw.Reasoning),
 		Pricing:          pricing,
 	}, true
 }
@@ -284,9 +307,30 @@ func (s *ModelCatalogSnapshot) Model(id string) (ModelCatalogEntry, bool) {
 }
 
 func cloneModelCatalogEntry(entry ModelCatalogEntry) ModelCatalogEntry {
+	entry.InputModalities = append([]string(nil), entry.InputModalities...)
 	entry.OutputModalities = append([]string(nil), entry.OutputModalities...)
+	entry.ContextTokens = copyCatalogValue(entry.ContextTokens)
+	entry.MaxOutputTokens = copyCatalogValue(entry.MaxOutputTokens)
+	entry.Tools = copyCatalogValue(entry.Tools)
+	entry.StructuredOutput = copyCatalogValue(entry.StructuredOutput)
+	entry.Reasoning = copyCatalogValue(entry.Reasoning)
 	entry.Pricing = cloneModelPricing(entry.Pricing)
 	return entry
+}
+
+func copyCatalogValue[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
+func positiveCatalogLimit(value *int) *int {
+	if value == nil || *value <= 0 {
+		return nil
+	}
+	return copyCatalogValue(value)
 }
 
 // InstallModelCatalog 验证并原子安装一份归一化模型目录。
@@ -381,6 +425,8 @@ func CurrentModelCatalogETag() string {
 
 // ModelCatalogSummary 是已安装目录的同步观测元数据。
 type ModelCatalogSummary struct {
+	Source            string
+	FetchedAt         time.Time
 	ModelCount        int
 	ProviderCount     int
 	SkippedModelCount int
@@ -399,9 +445,31 @@ func CurrentModelCatalogSummary() ModelCatalogSummary {
 		providers[entry.Provider] = struct{}{}
 	}
 	return ModelCatalogSummary{
+		Source:            snapshot.remoteSource,
+		FetchedAt:         snapshot.remoteFetchedAt,
 		ModelCount:        len(snapshot.metadata),
 		ProviderCount:     len(providers),
 		SkippedModelCount: snapshot.remoteSkippedModels,
 		ETag:              snapshot.remoteETag,
 	}
+}
+
+// CurrentModelCatalogEntries returns a defensive copy of the currently
+// installed remote catalog entries. Embedded pricing remains an internal
+// calculation fallback and is not exposed as a remote catalog fact.
+func CurrentModelCatalogEntries() []ModelCatalogEntry {
+	return CurrentModelCatalogSnapshot().Models
+}
+
+func CurrentModelCatalogSnapshot() *ModelCatalogSnapshot {
+	snapshot := activeModelPricing.Load()
+	if snapshot == nil || len(snapshot.metadata) == 0 {
+		return &ModelCatalogSnapshot{Version: ModelCatalogSchemaVersion, Models: []ModelCatalogEntry{}}
+	}
+	entries := make([]ModelCatalogEntry, 0, len(snapshot.metadata))
+	for _, entry := range snapshot.metadata {
+		entries = append(entries, cloneModelCatalogEntry(entry))
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	return &ModelCatalogSnapshot{Version: ModelCatalogSchemaVersion, Models: entries, Source: snapshot.remoteSource, FetchedAt: snapshot.remoteFetchedAt, ETag: snapshot.remoteETag, SkippedModels: snapshot.remoteSkippedModels}
 }

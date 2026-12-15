@@ -4,6 +4,7 @@ package schema
 func DefineChannelsTable() *TableBuilder {
 	return NewTable("channels").
 		Column("id INT PRIMARY KEY AUTO_INCREMENT").
+		Column("config_revision BIGINT NOT NULL DEFAULT 1").
 		Column("name VARCHAR(191) NOT NULL UNIQUE").
 		Column("url TEXT NOT NULL").
 		Column("priority INT NOT NULL DEFAULT 0").
@@ -256,6 +257,24 @@ func DefineSiteAccountModelsTable() *TableBuilder {
 		Index("idx_site_account_models_model", "model")
 }
 
+// DefineChannelCostEventsTable stores immutable request-level cost facts.
+// The stable identity prevents retries from double counting a daily budget.
+func DefineChannelCostEventsTable() *TableBuilder {
+	return NewTable("channel_cost_events").
+		Column("id VARCHAR(64) PRIMARY KEY").
+		Column("identity_key VARCHAR(64) NOT NULL").
+		Column("channel_id BIGINT NOT NULL").
+		Column("day_bucket VARCHAR(10) NOT NULL").
+		Column("currency VARCHAR(16) NOT NULL").
+		Column("amount_usd DOUBLE NOT NULL").
+		Column("request_id VARCHAR(191) NOT NULL").
+		Column("attempt_number INT NOT NULL").
+		Column("payload_hash CHAR(64) NOT NULL").
+		Column("occurred_at_ms BIGINT NOT NULL").
+		Column("UNIQUE KEY uk_channel_cost_identity (identity_key)").
+		Index("idx_channel_cost_events_day_channel", "day_bucket, channel_id")
+}
+
 // DefineSiteAccountBalanceSnapshotsTable defines the latest known balance for
 // each account and local calendar day.
 func DefineSiteAccountBalanceSnapshotsTable() *TableBuilder {
@@ -340,6 +359,7 @@ func DefineCheckinRunsTable() *TableBuilder {
 // DefineCheckinAttemptsTable defines account-level check-in results.
 func DefineCheckinAttemptsTable() *TableBuilder {
 	return NewTable("checkin_attempts").
+		Column("task_id VARCHAR(64) NOT NULL DEFAULT ''").
 		Column("id INT PRIMARY KEY AUTO_INCREMENT").
 		Column("run_id INT NOT NULL").
 		Column("site_account_id INT NOT NULL").
@@ -571,6 +591,13 @@ func DefineRequestTracesTable() *TableBuilder {
 		Column("truncated TINYINT NOT NULL DEFAULT 0").
 		Column("cache_status VARCHAR(16) NOT NULL DEFAULT ''").
 		Column("cache_reason VARCHAR(64) NOT NULL DEFAULT ''").
+		Column("quality_version INT NOT NULL DEFAULT 0").
+		Column("first_upstream_outcome VARCHAR(16) NOT NULL DEFAULT ''").
+		Column("upstream_401_count INT NOT NULL DEFAULT 0").
+		Column("upstream_429_count INT NOT NULL DEFAULT 0").
+		Column("upstream_timeout_count INT NOT NULL DEFAULT 0").
+		Column("upstream_ttfb_seconds DOUBLE NOT NULL DEFAULT 0").
+		Column("client_ttft_seconds DOUBLE NOT NULL DEFAULT 0").
 		Column("attempts_json LONGTEXT NOT NULL").
 		Index("idx_request_traces_started_at", "started_at").
 		Index("idx_request_traces_token_started_at", "auth_token_id, started_at").

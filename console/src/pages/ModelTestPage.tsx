@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Boxes,
   CalendarClock,
   CheckCircle2,
   Clock3,
@@ -20,7 +19,9 @@ import { getChannels, getSiteChannelBindings, getSiteInventory, getSiteModels, g
 import HelpTip from '../components/HelpTip'
 import type { Channel, ChannelTestResult, Site, SiteAccount, SiteAccountModel, SiteChannelBinding, SitePricingSnapshot } from '../types'
 import { EmptyState, ErrorState, formatMoney, formatNumber, formatTime, LoadingState, OperationNotice, PageHeader } from './shared'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import ModelWorkspaceTabs from './ModelWorkspaceTabs'
+import { modelWorkspaceHref, modelWorkspaceView } from './modelNavigation'
 import { VendorMark } from './vendorMarks'
 import { createModelPricingLoader, retainModelPricingSnapshot, type ModelPricingOutcomes } from './modelPricingLoader'
 import { catalogPricingFacts, catalogPricingSiteIds, modelPricingSources } from './modelPricingLoaderSources'
@@ -40,7 +41,6 @@ import {
   type ModelTestTarget,
 } from './modelTestEligibility'
 
-type ModelsView = 'catalog' | 'probe'
 type ProbeTarget = 'site_account' | 'channel'
 type ProbeResult = ChannelTestResult & { source_label: string; requested_model: string }
 type CatalogModel = {
@@ -59,8 +59,12 @@ const protocols = [
 
 export default function ModelTestPage() {
   const location = useLocation()
-  const params = useMemo(() => new URLSearchParams(location.search), [location.search])
-  const [view, setView] = useState<ModelsView>(() => params.has('channel') || params.has('account') || params.get('view') === 'probe' ? 'probe' : 'catalog')
+  const navigate = useNavigate()
+  const selectionParams = new URLSearchParams(location.search)
+  selectionParams.delete('view')
+  const selectionQuery = selectionParams.toString()
+  const params = useMemo(() => new URLSearchParams(selectionQuery), [selectionQuery])
+  const view = modelWorkspaceView(location.pathname, location.search)
   const [target, setTarget] = useState<ProbeTarget>(() => params.has('account') ? 'site_account' : 'channel')
   const [channels, setChannels] = useState<Channel[]>([])
   const [sites, setSites] = useState<Site[]>([])
@@ -187,7 +191,6 @@ export default function ModelTestPage() {
                 : 'channel'
         setChannelId(selectedChannel?.id || 0)
         setAccountId(selectedAccount?.id || 0)
-        if (params.has('account') || params.has('channel')) setView('probe')
         setTarget(nextTarget)
         if (nextTarget === 'site_account') {
           const selectedModels = selectedAccount?.models || []
@@ -283,7 +286,11 @@ export default function ModelTestPage() {
   const openProbe = (item: CatalogModel, fact: SiteAccountModel | undefined = item.fact, rowChannels: readonly Channel[] = item.channels) => {
     const selection = catalogTestSelection(item.model, fact, rowChannels, accountMap, siteMap)
     if (!selection) return
-    setView('probe')
+    const next = new URLSearchParams(location.search)
+    next.set('model', item.model)
+    next.delete(selection.kind === 'site_account' ? 'channel' : 'account')
+    next.set(selection.kind === 'site_account' ? 'account' : 'channel', String(selection.id))
+    navigate(modelWorkspaceHref('probe', next.toString()))
     if (selection.kind === 'site_account') {
       setTarget('site_account')
       setAccountId(selection.id)
@@ -332,15 +339,13 @@ export default function ModelTestPage() {
     <div className="workspace-page model-test-page">
       <PageHeader
         icon={FlaskConical}
-        title="模型测试"
+        title="模型"
         tone="graphite"
         actions={<button className="icon-button icon-button--surface" type="button" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await load(undefined, { force: true, keepSelection: true }) } finally { setRefreshing(false) } }} aria-label="刷新模型数据" title="刷新模型数据"><RefreshCw size={17} className={refreshing ? 'spin' : undefined} /></button>}
       />
 
-      <div className="view-tabs" role="tablist" aria-label="模型视图">
-        <button type="button" role="tab" aria-selected={view === 'catalog'} className={view === 'catalog' ? 'is-active' : ''} onClick={() => setView('catalog')}><Boxes size={15} />模型清单</button>
-        <button type="button" role="tab" aria-selected={view === 'probe'} className={view === 'probe' ? 'is-active' : ''} onClick={() => setView('probe')}><FlaskConical size={15} />连通测试</button>
-      </div>
+      <ModelWorkspaceTabs current={view} />
+      {view === 'probe' && <p className="model-facts-note">连通测试会向选定账号或渠道发送真实请求，可能消耗上游额度；一次成功不代表全部能力可用，也不鉴定模型身份。</p>}
 
       {loading ? <LoadingState label="正在汇总站点与渠道模型" /> : error && !channels.length && !accounts.length ? <ErrorState message={error} retry={() => void load()} /> : view === 'catalog' ? (
         <ModelCatalog models={siteModels} sites={sites} accounts={accounts} channels={channels} channelTargets={channelTargets} accountTargets={accountTargets} channelBindings={channelBindings} sitePricing={sitePricing} pendingPricingSites={pendingPricingSites} pricingOutcomes={pricingOutcomes} siteMap={siteMap} accountMap={accountMap} probe={openProbe} />
@@ -468,7 +473,7 @@ function ModelCatalog({ models: siteModels, sites, accounts, channels, channelTa
   const channelOnly = catalogModels.filter((item) => !item.fact && item.channels.length > 0).length
 
   return <>
-    <section className="compact-summary" aria-label="模型清单摘要"><span><strong>{unique}</strong>可测模型</span><span><strong>{siteModels.length}</strong>账号模型事实</span><span><strong>{projected}</strong>已进入渠道</span><span><strong>{channelOnly}</strong>渠道专属</span></section>
+    <section className="compact-summary" aria-label="模型清单摘要"><span><strong>{unique}</strong>可测模型</span><span><strong>{siteModels.length}</strong>账号模型记录</span><span><strong>{projected}</strong>已进入渠道</span><span><strong>{channelOnly}</strong>渠道专属</span></section>
     <div className="filter-bar model-catalog-filter">
       <label className="search-field"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索模型、站点、账号或渠道" aria-label="搜索模型清单" /></label>
       <select value={siteId} onChange={(event) => setSiteId(Number(event.target.value))} aria-label="模型站点"><option value={0}>全部来源</option>{sites.map((site) => <option value={site.id} key={site.id}>{site.name}</option>)}</select>

@@ -312,6 +312,14 @@ test('two-site channel fallback uses direct channel ownership and never leaks si
   )
 })
 
+test('unavailable account model messages explain the status without implying model identity checks', () => {
+  for (const [overrides, status] of [[{ disabled: true }, '停用'], [{ stale: true }, '过期']] as const) {
+    const message = catalogTestDisabledReason(fact(overrides), [], new Map(), new Map())
+    assert.ok(message.includes(status))
+    assert.doesNotMatch(message, /模型事实|鉴伪/)
+  }
+})
+
 test('two-site channel scoping honors binding ownership and direct ownership outranks it', () => {
   const accounts = accountMap([account({ id: 30, site_id: 20 }), account({ id: 31, site_id: 21 })])
   const sites = siteMap([site({ id: 20 }), site({ id: 21 })])

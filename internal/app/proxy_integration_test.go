@@ -2698,11 +2698,11 @@ func TestProxy_AutomaticProtocolFallback_OpenAIToAnthropic(t *testing.T) {
 			body, _ := io.ReadAll(r.Body)
 			gotPaths = append(gotPaths, r.URL.Path)
 			gotBodies = append(gotBodies, body)
-			if r.URL.Path == "/v1/chat/completions" {
+			if r.URL.Path != "/v1/messages" {
 				return &http.Response{
 					StatusCode: http.StatusNotFound,
 					Header:     http.Header{"Content-Type": []string{"text/plain; charset=utf-8"}},
-					Body:       io.NopCloser(bytes.NewReader([]byte("404: Not Found (DEPLOYMENT_NOT_FOUND)\n\nThe requested deployment does not exist."))),
+					Body:       io.NopCloser(bytes.NewReader([]byte("404: Not Found\n\nThe requested endpoint does not exist."))),
 				}, nil
 			}
 			return &http.Response{
@@ -2744,15 +2744,18 @@ func TestProxy_AutomaticProtocolFallback_OpenAIToAnthropic(t *testing.T) {
 	request()
 	request()
 
-	if got := strings.Join(gotPaths, ","); got != "/v1/chat/completions,/v1/messages,/v1/messages" {
-		t.Fatalf("upstream paths=%s, want native OpenAI then cached Anthropic fallback", got)
+	if got := strings.Join(gotPaths, ","); got != "/v1/responses,/v1/chat/completions,/v1/messages,/v1/messages" {
+		t.Fatalf("upstream paths=%s, want Responses, Chat, Anthropic, then cached Anthropic", got)
 	}
-	if !bytes.Contains(gotBodies[0], []byte(`"messages"`)) || bytes.Contains(gotBodies[0], []byte(`"text":"hi"`)) {
-		t.Fatalf("native request is not OpenAI: %s", gotBodies[0])
+	if !bytes.Contains(gotBodies[0], []byte(`"input_text"`)) {
+		t.Fatalf("first request is not Responses: %s", gotBodies[0])
 	}
-	for i, body := range gotBodies[1:] {
+	if !bytes.Contains(gotBodies[1], []byte(`"messages"`)) || bytes.Contains(gotBodies[1], []byte(`"text":"hi"`)) {
+		t.Fatalf("second request is not legacy OpenAI Chat: %s", gotBodies[1])
+	}
+	for i, body := range gotBodies[2:] {
 		if !bytes.Contains(body, []byte(`"messages"`)) || !bytes.Contains(body, []byte(`"text":"hi"`)) {
-			t.Fatalf("fallback request body %d is not Anthropic: %s", i+1, body)
+			t.Fatalf("Anthropic fallback request body %d is invalid: %s", i+1, body)
 		}
 	}
 	entry := waitForProxyLog(t, env, "claude-3-5-sonnet")
@@ -2876,7 +2879,7 @@ func TestProxy_AutomaticProtocolFallback_AllClientProtocolsCacheLearnedPath(t *t
 			name: "OpenAI", clientPath: "/v1/chat/completions", upstreamProtocol: "anthropic", localPath: "/v1/messages",
 			requestBody:  map[string]any{"model": modelName, "messages": []map[string]string{{"role": "user", "content": "hi"}}},
 			upstreamBody: `{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"shared-model","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`,
-			wantPaths:    "/v1/chat/completions,/v1/messages,/v1/messages",
+			wantPaths:    "/v1/responses,/v1/chat/completions,/v1/messages,/v1/messages",
 		},
 		{
 			name: "Anthropic", clientPath: "/v1/messages", upstreamProtocol: "openai", localPath: "/v1/chat/completions",
@@ -3171,8 +3174,8 @@ func TestProxy_AutoModePrioritizesAutomaticURLBeforeDeclaredConversion(t *testin
 	automaticPathsMu.Lock()
 	gotAutomaticPaths := append([]string(nil), automaticPaths...)
 	automaticPathsMu.Unlock()
-	if !slices.Equal(gotAutomaticPaths, []string{"/v1/chat/completions"}) {
-		t.Fatalf("automatic paths=%v, want original client protocol first", gotAutomaticPaths)
+	if !slices.Equal(gotAutomaticPaths, []string{"/v1/responses", "/v1/chat/completions"}) {
+		t.Fatalf("automatic paths=%v, want Responses first and OpenAI Chat fallback", gotAutomaticPaths)
 	}
 	if got := declaredHits.Load(); got != 0 {
 		t.Fatalf("declared conversion URL hits=%d, want 0 when automatic URL accepts original protocol", got)
@@ -3239,9 +3242,9 @@ func TestProxy_AutomaticProtocolFallback_CacheIsolatedByURL(t *testing.T) {
 		return newTestHTTPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			*paths = append(*paths, r.URL.Path)
 			w.Header().Set("Content-Type", "application/json")
-			if r.URL.Path == "/v1/chat/completions" {
+			if r.URL.Path != "/v1/messages" {
 				w.WriteHeader(http.StatusNotFound)
-				_, _ = io.WriteString(w, `{"error":{"message":"Invalid URL (POST /v1/chat/completions)"}}`)
+				_, _ = io.WriteString(w, fmt.Sprintf(`{"error":{"message":"Invalid URL (POST %s)"}}`, r.URL.Path))
 				return
 			}
 			_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-3-5-sonnet","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
@@ -3278,11 +3281,11 @@ func TestProxy_AutomaticProtocolFallback_CacheIsolatedByURL(t *testing.T) {
 	env.server.urlSelector.DisableURL(channelID, upstreamA.URL)
 	request()
 
-	if got := strings.Join(pathsA, ","); got != "/v1/chat/completions,/v1/messages,/v1/messages" {
-		t.Fatalf("URL A paths=%s, want native discovery then cached Anthropic", got)
+	if got := strings.Join(pathsA, ","); got != "/v1/responses,/v1/chat/completions,/v1/messages,/v1/messages" {
+		t.Fatalf("URL A paths=%s, want modern compatibility discovery then cached Anthropic", got)
 	}
-	if got := strings.Join(pathsB, ","); got != "/v1/chat/completions,/v1/messages" {
-		t.Fatalf("URL B paths=%s, want independent native discovery", got)
+	if got := strings.Join(pathsB, ","); got != "/v1/responses,/v1/chat/completions,/v1/messages" {
+		t.Fatalf("URL B paths=%s, want independent modern compatibility discovery", got)
 	}
 }
 
@@ -3292,9 +3295,9 @@ func TestProxy_AutomaticProtocolFallback_CacheIsolatedByRequestFamily(t *testing
 		paths = append(paths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/v1/chat/completions":
+		case "/v1/responses", "/v1/chat/completions":
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = io.WriteString(w, `{"error":{"message":"Invalid URL (POST /v1/chat/completions)"}}`)
+			_, _ = io.WriteString(w, fmt.Sprintf(`{"error":{"message":"Invalid URL (POST %s)"}}`, r.URL.Path))
 		case "/v1/messages":
 			_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-3-5-sonnet","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 		case "/v1/embeddings":
@@ -3328,7 +3331,7 @@ func TestProxy_AutomaticProtocolFallback_CacheIsolatedByRequestFamily(t *testing
 		t.Fatalf("cached chat status=%d body=%s", chat.Code, chat.Body.String())
 	}
 
-	if got := strings.Join(paths, ","); got != "/v1/chat/completions,/v1/messages,/v1/embeddings,/v1/messages" {
+	if got := strings.Join(paths, ","); got != "/v1/responses,/v1/chat/completions,/v1/messages,/v1/embeddings,/v1/messages" {
 		t.Fatalf("upstream paths=%s, want Chat cache isolated from Embeddings", got)
 	}
 }
@@ -3340,6 +3343,7 @@ func TestProxy_AutomaticProtocolFallback_DoesNotTranslateOrdinaryErrors(t *testi
 		body       string
 		wantStatus int
 	}{
+		{name: "request validation", status: http.StatusBadRequest, body: `{"error":{"message":"input is required"}}`, wantStatus: http.StatusBadRequest},
 		{name: "model 404", status: http.StatusNotFound, body: `{"error":{"message":"model claude-3-5-sonnet not found","type":"invalid_request_error","code":"model_not_found"}}`, wantStatus: http.StatusNotFound},
 		{name: "unauthorized", status: http.StatusUnauthorized, body: `{"error":{"message":"unauthorized"}}`, wantStatus: http.StatusUnauthorized},
 		{name: "forbidden", status: http.StatusForbidden, body: `{"error":{"message":"forbidden"}}`, wantStatus: http.StatusForbidden},
@@ -3367,8 +3371,82 @@ func TestProxy_AutomaticProtocolFallback_DoesNotTranslateOrdinaryErrors(t *testi
 			if w.Code != tc.wantStatus {
 				t.Fatalf("status=%d want=%d body=%s", w.Code, tc.wantStatus, w.Body.String())
 			}
-			if got := strings.Join(paths, ","); got != "/v1/chat/completions" {
+			if got := strings.Join(paths, ","); got != "/v1/responses" {
 				t.Fatalf("upstream paths=%s, ordinary error must stop protocol fallback", got)
+			}
+		})
+	}
+}
+
+func TestProxy_AutomaticProtocolFallback_ExplicitHintDoesNotOverrideUnsafeStatus(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		body       string
+		wantStatus int
+	}{
+		{
+			name:       "unauthorized",
+			status:     http.StatusUnauthorized,
+			body:       `{"error":{"message":"本站已停用 /v1/responses 接口，请改用 /v1/chat/completions"}}`,
+			wantStatus: http.StatusUnauthorized,
+		},
+		{
+			name:       "rate limited",
+			status:     http.StatusTooManyRequests,
+			body:       `{"error":{"message":"本站已停用 /v1/responses 接口，请改用 /v1/chat/completions"}}`,
+			wantStatus: http.StatusTooManyRequests,
+		},
+		{
+			name:       "model unavailable",
+			status:     http.StatusNotFound,
+			body:       `{"error":{"message":"model synthetic-model does not exist; 本站已停用 /v1/responses 接口，请改用 /v1/chat/completions","code":"model_not_found"}}`,
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "structured endpoint rejection on unauthorized",
+			status:     http.StatusUnauthorized,
+			body:       `{"error":{"code":"endpoint_disabled","message":"Responses endpoint is disabled"}}`,
+			wantStatus: http.StatusUnauthorized,
+		},
+		{
+			name:       "structured model rejection on rate limit",
+			status:     http.StatusTooManyRequests,
+			body:       `{"error":{"code":"RESPONSES_MODEL_NOT_SUPPORTED","message":"model does not support responses"}}`,
+			wantStatus: http.StatusTooManyRequests,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				pathsMu sync.Mutex
+				paths   []string
+			)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				pathsMu.Lock()
+				paths = append(paths, r.URL.Path)
+				pathsMu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer upstream.Close()
+			env := setupProxyTestEnv(t, []testChannel{{
+				name: "unsafe-explicit-hint", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-model",
+			}}, map[int]string{0: upstream.URL})
+			env.server.client = upstream.Client()
+
+			w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+				"model": "synthetic-model", "messages": []map[string]string{{"role": "user", "content": "hi"}},
+			}, nil)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status=%d want=%d body=%s", w.Code, tc.wantStatus, w.Body.String())
+			}
+			pathsMu.Lock()
+			gotPaths := append([]string(nil), paths...)
+			pathsMu.Unlock()
+			if !slices.Equal(gotPaths, []string{"/v1/responses"}) {
+				t.Fatalf("upstream paths=%v, unsafe status must not trigger protocol replay", gotPaths)
 			}
 		})
 	}
@@ -3425,46 +3503,933 @@ func TestProxy_AutomaticProtocolFallback_UnsupportedAnthropicBeta(t *testing.T) 
 }
 
 func TestProxy_AutomaticProtocolFallback_ResponsesModelNotSupported(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{
+			name:   "nested error object",
+			status: http.StatusBadRequest,
+			body:   `{"error":{"message":"当前模型不支持 Responses API：deepseek-v4-flash","type":"invalid_request_error","param":null,"code":"RESPONSES_MODEL_NOT_SUPPORTED"}}`,
+		},
+		{
+			name:   "top-level code and message",
+			status: http.StatusBadRequest,
+			body:   `{"code":"RESPONSES_MODEL_NOT_SUPPORTED","message":"model does not support responses"}`,
+		},
+		{
+			name:   "string error",
+			status: http.StatusNotFound,
+			body:   `{"error":"模型不支持 Responses API"}`,
+		},
+		{
+			name:   "string error code",
+			status: http.StatusNotFound,
+			body:   `{"error":"RESPONSES_MODEL_NOT_SUPPORTED"}`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/v1/responses" {
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.body)
+					return
+				}
+				_, _ = io.WriteString(w, `{"id":"chatcmpl_1","object":"chat.completion","model":"deepseek-v4-flash","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+			}))
+			defer upstream.Close()
+
+			env := setupProxyTestEnv(t, []testChannel{{
+				name: "responses-model-not-supported", protocolTransformMode: model.ProtocolTransformModeAuto, models: "deepseek-v4-flash",
+			}}, map[int]string{0: upstream.URL})
+			env.server.client = upstream.Client()
+
+			request := func() {
+				t.Helper()
+				w := doProxyRequest(t, env.engine, "/v1/responses", map[string]any{
+					"model": "deepseek-v4-flash",
+					"input": []map[string]any{{
+						"type": "message", "role": "user",
+						"content": []map[string]string{{"type": "input_text", "text": "hi"}},
+					}},
+				}, nil)
+				if w.Code != http.StatusOK {
+					t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+				}
+				if got := gjson.GetBytes(w.Body.Bytes(), "output.0.content.0.text").String(); got != "ok" {
+					t.Fatalf("translated Codex response text=%q body=%s", got, w.Body.String())
+				}
+			}
+
+			request()
+			request()
+
+			if got := strings.Join(paths, ","); got != "/v1/responses,/v1/chat/completions,/v1/responses,/v1/chat/completions" {
+				t.Fatalf("upstream paths=%s, a model-specific Responses rejection must not poison protocol capability cache", got)
+			}
+		})
+	}
+}
+
+func TestProxy_AutoOpenAIChatStopsOnReverseProtocolRecommendation(t *testing.T) {
 	var paths []string
-	upstream := newTestHTTPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/responses":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"message":"endpoint not found"}}`)
+		case "/v1/chat/completions":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":"/v1/chat/completions 已停用，请改用 /v1/responses"}`)
+		default:
+			t.Errorf("reverse recommendation incorrectly tried %s", r.URL.Path)
+			http.Error(w, "unexpected fallback", http.StatusInternalServerError)
+		}
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "reverse-protocol-recommendation", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-reverse",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+
+	w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+		"model": "synthetic-reverse", "messages": []map[string]string{{"role": "user", "content": "hello"}},
+	}, nil)
+	if w.Code == http.StatusOK {
+		t.Fatalf("reverse recommendation must return its error: %s", w.Body.String())
+	}
+	if !slices.Equal(paths, []string{"/v1/responses", "/v1/chat/completions"}) {
+		t.Fatalf("reverse recommendation paths=%v, must not try unrelated protocols", paths)
+	}
+}
+
+func TestProxy_AutoOpenAIChatStopsOnReverseRecommendationAfterGenericRejection(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		stream bool
+	}{
+		{name: "chat 404 hint", status: http.StatusNotFound},
+		{name: "chat 405 hint", status: http.StatusMethodNotAllowed},
+		{name: "chat SSE hint", status: http.StatusOK, stream: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				switch r.URL.Path {
+				case "/v1/responses":
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = io.WriteString(w, `{"error":{"message":"endpoint not found"}}`)
+				case "/v1/chat/completions":
+					if tc.stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = io.WriteString(w, "event: error\n"+
+							`data: {"type":"error","error":{"message":"/v1/chat/completions is disabled; please use /v1/responses"}}`+"\n\n")
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, `{"error":"/v1/chat/completions is disabled; please use /v1/responses"}`)
+				default:
+					t.Errorf("reverse recommendation incorrectly tried %s", r.URL.Path)
+					http.Error(w, "unexpected fallback", http.StatusInternalServerError)
+				}
+			}))
+			defer upstream.Close()
+			env := setupProxyTestEnv(t, []testChannel{{
+				name: "reverse-generic-rejection", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-reverse-generic",
+			}}, map[int]string{0: upstream.URL})
+			env.server.client = upstream.Client()
+
+			w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+				"model": "synthetic-reverse-generic", "stream": tc.stream, "messages": []map[string]string{{"role": "user", "content": "hello"}},
+			}, nil)
+			if w.Code == http.StatusOK && !tc.stream {
+				t.Fatalf("reverse recommendation unexpectedly succeeded: %s", w.Body.String())
+			}
+			if !slices.Equal(paths, []string{"/v1/responses", "/v1/chat/completions"}) {
+				t.Fatalf("reverse recommendation paths=%v, must stop the candidate chain", paths)
+			}
+		})
+	}
+}
+
+func TestProxy_AutoOpenAIChatStopsOnOrdinaryChat400AfterResponsesMissing(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/responses":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"message":"endpoint not found"}}`)
+		case "/v1/chat/completions":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"invalid messages"}}`)
+		default:
+			t.Errorf("ordinary Chat 400 incorrectly tried %s", r.URL.Path)
+			http.Error(w, "unexpected fallback", http.StatusInternalServerError)
+		}
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "chat-ordinary-400", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-chat-400",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+
+	w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+		"model": "synthetic-chat-400", "messages": []map[string]string{{"role": "user", "content": "hello"}},
+	}, nil)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !slices.Equal(paths, []string{"/v1/responses", "/v1/chat/completions"}) {
+		t.Fatalf("ordinary Chat 400 paths=%v, must not try unrelated protocols", paths)
+	}
+}
+
+func TestProxy_AutoOpenAIChatDoesNotCacheFailedFallbackProtocol(t *testing.T) {
+	var (
+		mu               sync.Mutex
+		paths            []string
+		responsesHealthy bool
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		healthy := responsesHealthy
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/responses":
+			if !healthy {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"code":"endpoint_disabled","message":"Responses endpoint is disabled"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"id":"resp_recovered","object":"response","status":"completed","model":"synthetic-cache-recovery","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"responses recovered"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`)
+		case "/v1/chat/completions":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"code":"model_not_found","message":"model does not exist"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "fallback-failure-cache", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-cache-recovery",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+	request := func() *httptest.ResponseRecorder {
+		return doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+			"model": "synthetic-cache-recovery", "messages": []map[string]string{{"role": "user", "content": "hello"}},
+		}, nil)
+	}
+
+	if w := request(); w.Code != http.StatusNotFound {
+		t.Fatalf("first status=%d body=%s", w.Code, w.Body.String())
+	}
+	configs, err := env.store.ListConfigs(context.Background())
+	if err != nil || len(configs) != 1 {
+		t.Fatalf("ListConfigs: configs=%d err=%v", len(configs), err)
+	}
+	if err := env.server.cooldownManager.ClearAllCooldowns(context.Background(), configs[0].ID); err != nil {
+		t.Fatalf("clear cooldowns: %v", err)
+	}
+	mu.Lock()
+	responsesHealthy = true
+	mu.Unlock()
+	if w := request(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "responses recovered") {
+		t.Fatalf("second status=%d body=%s", w.Code, w.Body.String())
+	}
+	mu.Lock()
+	gotPaths := append([]string(nil), paths...)
+	mu.Unlock()
+	if !slices.Equal(gotPaths, []string{"/v1/responses", "/v1/chat/completions", "/v1/responses"}) {
+		t.Fatalf("fallback failure poisoned capability cache: paths=%v", gotPaths)
+	}
+}
+
+func TestProxy_AutoOpenAIChatDoesNotCacheCommittedFallbackFailure(t *testing.T) {
+	var (
+		mu               sync.Mutex
+		paths            []string
+		responsesHealthy bool
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		healthy := responsesHealthy
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/v1/responses":
+			if !healthy {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"code":"endpoint_disabled","message":"Responses endpoint is disabled"}}`)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"resp_cache_recovered","object":"response","status":"completed","model":"synthetic-committed-cache","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"responses recovered"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`)
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: "+`{"id":"chat_partial","object":"chat.completion.chunk","model":"synthetic-committed-cache","choices":[{"index":0,"delta":{"role":"assistant","content":"partial"},"finish_reason":null}]}`+"\n\n")
+			if !bytes.Contains(body, []byte(`"stream":false`)) {
+				return
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "committed-fallback-cache", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-committed-cache",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+	request := func(stream bool) *httptest.ResponseRecorder {
+		return doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+			"model": "synthetic-committed-cache", "stream": stream, "messages": []map[string]string{{"role": "user", "content": "hello"}},
+		}, nil)
+	}
+
+	if w := request(true); !strings.Contains(w.Body.String(), "partial") {
+		t.Fatalf("first partial stream missing: status=%d body=%s", w.Code, w.Body.String())
+	}
+	configs, err := env.store.ListConfigs(context.Background())
+	if err != nil || len(configs) != 1 {
+		t.Fatalf("ListConfigs: configs=%d err=%v", len(configs), err)
+	}
+	if err := env.server.cooldownManager.ClearAllCooldowns(context.Background(), configs[0].ID); err != nil {
+		t.Fatalf("clear cooldowns: %v", err)
+	}
+	mu.Lock()
+	responsesHealthy = true
+	mu.Unlock()
+	if w := request(false); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "responses recovered") {
+		t.Fatalf("second status=%d body=%s", w.Code, w.Body.String())
+	}
+	mu.Lock()
+	gotPaths := append([]string(nil), paths...)
+	mu.Unlock()
+	if !slices.Equal(gotPaths, []string{"/v1/responses", "/v1/chat/completions", "/v1/responses"}) {
+		t.Fatalf("committed fallback failure poisoned capability cache: paths=%v", gotPaths)
+	}
+}
+
+func TestProxy_AutoOpenAIChatDoesNotCacheTextualModelScopedRejection(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/v1/responses" {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, `{"error":{"message":"当前模型不支持 Responses API：deepseek-v4-flash","type":"invalid_request_error","param":null,"code":"RESPONSES_MODEL_NOT_SUPPORTED"}}`)
+			w.WriteHeader(http.StatusGone)
+			_, _ = io.WriteString(w, `{"error":"模型不支持 /v1/responses API，请改用 /v1/chat/completions"}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"id":"chatcmpl_1","object":"chat.completion","model":"deepseek-v4-flash","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		_, _ = io.WriteString(w, `{"id":"chat_textual_model","object":"chat.completion","model":"synthetic-text-model","choices":[{"index":0,"message":{"role":"assistant","content":"chat ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
 	}))
 	defer upstream.Close()
-
 	env := setupProxyTestEnv(t, []testChannel{{
-		name: "responses-model-not-supported", protocolTransformMode: model.ProtocolTransformModeAuto, models: "deepseek-v4-flash",
+		name: "textual-model-rejection", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-text-model",
 	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+	request := func() {
+		t.Helper()
+		w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+			"model": "synthetic-text-model", "messages": []map[string]string{{"role": "user", "content": "hello"}},
+		}, nil)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "chat ok") {
+			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+		}
+	}
+	request()
+	request()
+	if !slices.Equal(paths, []string{
+		"/v1/responses", "/v1/chat/completions",
+		"/v1/responses", "/v1/chat/completions",
+	}) {
+		t.Fatalf("textual model rejection poisoned endpoint capability: paths=%v", paths)
+	}
+}
+
+func TestProxy_AutoOpenAIChatDoesNotLearnProtocolFromIncompleteResponses(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: response.created\n"+
+			`data: {"type":"response.created","response":{"id":"resp_incomplete","model":"synthetic-incomplete","status":"in_progress","output":[]}}`+"\n\n"+
+			"event: response.output_text.delta\n"+
+			`data: {"type":"response.output_text.delta","delta":"partial","output_index":0,"content_index":0,"item_id":"msg_incomplete"}`+"\n\n"+
+			"event: response.incomplete\n"+
+			`data: {"type":"response.incomplete","response":{"id":"resp_incomplete","model":"synthetic-incomplete","status":"incomplete","output":[]}}`+"\n\n")
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "incomplete-responses", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-incomplete",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+
+	w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+		"model": "synthetic-incomplete", "stream": true, "messages": []map[string]string{{"role": "user", "content": "hello"}},
+	}, nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "partial") {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !slices.Equal(paths, []string{"/v1/responses"}) {
+		t.Fatalf("incomplete Responses paths=%v, must not replay protocols", paths)
+	}
+	_, known := env.server.protocolCapabilities.get(protocolCapabilityKey{
+		channelID:      1,
+		baseURL:        upstream.URL,
+		clientProtocol: protocol.OpenAI,
+		requestFamily:  protocol.RequestFamilyChatCompletions,
+	})
+	if known {
+		t.Fatal("response.incomplete terminal incorrectly taught successful URL protocol capability")
+	}
+}
+
+func TestProxy_AutoOpenAIChatDoesNotLearnProtocolFromNonStreamIncompleteResponses(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/v1/responses" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"resp_incomplete_json","object":"response","type":"response","model":"synthetic-incomplete-json","status":"incomplete","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`)
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "incomplete-responses-json", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-incomplete-json",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
 
 	request := func() {
 		t.Helper()
-		w := doProxyRequest(t, env.engine, "/v1/responses", map[string]any{
-			"model": "deepseek-v4-flash",
-			"input": []map[string]any{{
-				"type": "message", "role": "user",
-				"content": []map[string]string{{"type": "input_text", "text": "hi"}},
-			}},
+		w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+			"model": "synthetic-incomplete-json", "messages": []map[string]string{{"role": "user", "content": "hello"}},
 		}, nil)
 		if w.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 		}
-		if got := gjson.GetBytes(w.Body.Bytes(), "output.0.content.0.text").String(); got != "ok" {
-			t.Fatalf("translated Codex response text=%q body=%s", got, w.Body.String())
+	}
+	request()
+	request()
+
+	if !slices.Equal(paths, []string{"/v1/responses", "/v1/responses"}) {
+		t.Fatalf("non-stream incomplete Responses paths=%v, must remain a protocol probe", paths)
+	}
+	_, known := env.server.protocolCapabilities.get(protocolCapabilityKey{
+		channelID:      1,
+		baseURL:        upstream.URL,
+		clientProtocol: protocol.OpenAI,
+		requestFamily:  protocol.RequestFamilyChatCompletions,
+	})
+	if known {
+		t.Fatal("non-stream response.incomplete incorrectly taught successful URL protocol capability")
+	}
+}
+
+func TestProxy_AutoResponsesDoesNotFallbackOrLearnFromOrdinaryModelNotFound(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":{"message":"model synthetic-native-missing not found","type":"invalid_request_error","code":"model_not_found"}}`)
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "native-responses-model-not-found", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-native-missing",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+
+	request := func() {
+		t.Helper()
+		w := doProxyRequest(t, env.engine, "/v1/responses", map[string]any{
+			"model": "synthetic-native-missing",
+			"input": "hello",
+		}, nil)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+		}
+	}
+	request()
+	request()
+
+	if !slices.Equal(paths, []string{"/v1/responses", "/v1/responses"}) {
+		t.Fatalf("ordinary Responses model_not_found paths=%v, must not replay another protocol", paths)
+	}
+	_, known := env.server.protocolCapabilities.get(protocolCapabilityKey{
+		channelID:      1,
+		baseURL:        upstream.URL,
+		clientProtocol: protocol.Codex,
+		requestFamily:  protocol.RequestFamilyResponses,
+	})
+	if known {
+		t.Fatal("ordinary model_not_found incorrectly taught URL protocol capability")
+	}
+}
+
+func TestProxy_AutoOpenAIChatFallsBackOnEnglishModelScopedResponsesRejection(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound, http.StatusGone, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var paths []string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/v1/responses" {
+					w.WriteHeader(status)
+					_, _ = io.WriteString(w, `{"error":"The model does not support /v1/responses; please use /v1/chat/completions"}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"id":"chat_model_english","object":"chat.completion","model":"synthetic-model-english","choices":[{"index":0,"message":{"role":"assistant","content":"chat english"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+			}))
+			defer upstream.Close()
+			env := setupProxyTestEnv(t, []testChannel{{
+				name: "english-model-rejection", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-model-english",
+			}}, map[int]string{0: upstream.URL})
+			env.server.client = upstream.Client()
+			request := func() {
+				t.Helper()
+				w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+					"model": "synthetic-model-english", "messages": []map[string]string{{"role": "user", "content": "hello"}},
+				}, nil)
+				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "chat english") {
+					t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+				}
+			}
+
+			request()
+			request()
+
+			if !slices.Equal(paths, []string{
+				"/v1/responses", "/v1/chat/completions",
+				"/v1/responses", "/v1/chat/completions",
+			}) {
+				t.Fatalf("English model-scoped Responses rejection paths=%v", paths)
+			}
+		})
+	}
+}
+
+func TestProxy_AutomaticProtocolFallback_StructuredResponsesEndpointDisabled(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(map[bool]string{false: "json 400", true: "uncommitted SSE"}[stream], func(t *testing.T) {
+			var paths []string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				if r.URL.Path == "/v1/responses" {
+					w.Header().Set("Content-Type", "text/event-stream")
+					if stream {
+						_, _ = io.WriteString(w, "event: response.created\n"+
+							`data: {"type":"response.created","response":{"id":"resp_disabled","status":"in_progress"}}`+"\n\n")
+						_, _ = io.WriteString(w, "event: response.failed\n"+
+							`data: {"type":"response.failed","response":{"id":"resp_disabled","error":{"code":"endpoint_disabled","message":"Responses endpoint is disabled"}}}`+"\n\n")
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = io.WriteString(w, `{"error":{"code":"endpoint_disabled","message":"Responses endpoint is disabled"}}`)
+					return
+				}
+				if !stream {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"id":"chat_endpoint_fallback","object":"chat.completion","model":"synthetic-disabled-endpoint","choices":[{"index":0,"message":{"role":"assistant","content":"chat fallback"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w,
+					"data: "+`{"id":"chat_endpoint_fallback","object":"chat.completion.chunk","model":"synthetic-disabled-endpoint","choices":[{"index":0,"delta":{"role":"assistant","content":"chat fallback"},"finish_reason":null}]}`+"\n\n"+
+						"data: "+`{"id":"chat_endpoint_fallback","object":"chat.completion.chunk","model":"synthetic-disabled-endpoint","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n"+
+						"data: [DONE]\n\n")
+			}))
+			defer upstream.Close()
+			env := setupProxyTestEnv(t, []testChannel{{
+				name: "responses-endpoint-disabled", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-disabled-endpoint",
+			}}, map[int]string{0: upstream.URL})
+			env.server.client = upstream.Client()
+
+			request := func() {
+				t.Helper()
+				w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+					"model": "synthetic-disabled-endpoint", "stream": stream, "messages": []map[string]string{{"role": "user", "content": "hello"}},
+				}, nil)
+				if w.Code != http.StatusOK {
+					t.Fatalf("status=%d body=%s paths=%v", w.Code, w.Body.String(), paths)
+				}
+				if !strings.Contains(w.Body.String(), "chat fallback") {
+					t.Fatalf("Chat fallback missing: %s", w.Body.String())
+				}
+			}
+
+			request()
+			request()
+			if !slices.Equal(paths, []string{"/v1/responses", "/v1/chat/completions", "/v1/chat/completions"}) {
+				t.Fatalf("protocol paths=%v, endpoint-wide rejection should fall back and cache Chat", paths)
+			}
+		})
+	}
+}
+
+func TestProxy_AutoOpenAIChatRetriesBeforeCommitOnExplicitResponsesSSERejection(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if r.URL.Path == "/v1/responses" {
+			_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_pending\"}}\n\n")
+			_, _ = io.WriteString(w, "event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"本站已停用 /v1/responses 接口，请改用 /v1/chat/completions\"}}\n\n")
+			return
+		}
+		_, _ = io.WriteString(w,
+			"data: "+`{"id":"chat_sse_fallback","object":"chat.completion.chunk","model":"synthetic-sse-model","choices":[{"index":0,"delta":{"role":"assistant","content":"retried safely"},"finish_reason":null}]}`+"\n\n"+
+				"data: "+`{"id":"chat_sse_fallback","object":"chat.completion.chunk","model":"synthetic-sse-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n"+
+				"data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "responses-sse-rejection", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-sse-model",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+	request := func() {
+		t.Helper()
+		w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+			"model": "synthetic-sse-model", "stream": true, "messages": []map[string]string{{"role": "user", "content": "hello"}},
+		}, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s paths=%v", w.Code, w.Body.String(), paths)
+		}
+		if !strings.Contains(w.Body.String(), `"content":"retried safely"`) || !strings.Contains(w.Body.String(), "data: [DONE]") {
+			t.Fatalf("safe fallback stream missing translated response: %s", w.Body.String())
+		}
+	}
+
+	request()
+	request()
+	if !slices.Equal(paths, []string{
+		"/v1/responses", "/v1/chat/completions",
+		"/v1/chat/completions",
+	}) {
+		t.Fatalf("protocol paths=%v, expected one pre-commit retry then cached Chat", paths)
+	}
+	requireNoReliabilityCooldowns(t, env)
+}
+
+func TestProxy_AutoOpenAIChatDoesNotRetryProtocolOnGenericUncommittedSSEError(t *testing.T) {
+	tests := []struct {
+		name  string
+		event string
+	}{
+		{
+			name: "standalone error",
+			event: "event: error\n" +
+				`data: {"type":"error","error":{"message":"temporary upstream failure"}}` + "\n\n",
+		},
+		{
+			name: "response failed",
+			event: "event: response.failed\n" +
+				`data: {"type":"response.failed","response":{"id":"resp_failed","error":{"code":"upstream_error","message":"temporary upstream failure"}}}` + "\n\n",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				w.Header().Set("Content-Type", "text/event-stream")
+				if r.URL.Path != "/v1/responses" {
+					t.Errorf("generic SSE error incorrectly retried protocol at %s", r.URL.Path)
+					return
+				}
+				_, _ = io.WriteString(w, "event: response.created\n"+
+					`data: {"type":"response.created","response":{"id":"resp_generic_error","status":"in_progress"}}`+"\n\n")
+				_, _ = io.WriteString(w, tc.event)
+			}))
+			defer upstream.Close()
+			env := setupProxyTestEnv(t, []testChannel{{
+				name: "responses-generic-sse-error", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-generic-error",
+			}}, map[int]string{0: upstream.URL})
+			env.server.client = upstream.Client()
+
+			w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+				"model": "synthetic-generic-error", "stream": true, "messages": []map[string]string{{"role": "user", "content": "hello"}},
+			}, nil)
+			if w.Code == http.StatusOK {
+				t.Fatalf("generic SSE failure must not become a successful response: body=%s paths=%v", w.Body.String(), paths)
+			}
+			if !slices.Equal(paths, []string{"/v1/responses"}) {
+				t.Fatalf("protocol paths=%v, generic terminal errors must not trigger protocol replay", paths)
+			}
+		})
+	}
+}
+
+func TestProxy_AutoOpenAIChatDoesNotRetryAfterResponsesStreamCommits(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if r.URL.Path != "/v1/responses" {
+			t.Errorf("unexpected retry path %s", r.URL.Path)
+			return
+		}
+		_, _ = io.WriteString(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "responses-partial-stream", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-partial-model",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+	w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+		"model": "synthetic-partial-model", "stream": true, "messages": []map[string]string{{"role": "user", "content": "hello"}},
+	}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s paths=%v", w.Code, w.Body.String(), paths)
+	}
+	if !strings.Contains(w.Body.String(), `"content":"partial"`) {
+		t.Fatalf("partial Responses output missing: %s", w.Body.String())
+	}
+	if !slices.Equal(paths, []string{"/v1/responses"}) {
+		t.Fatalf("protocol paths=%v, must not replay after client output", paths)
+	}
+}
+
+func TestProxy_AutoOpenAIChatDoesNotRetryAfterTerminalFailureFollowingResponsesOutput(t *testing.T) {
+	const rejection = `"/v1/responses is disabled; please use /v1/chat/completions"`
+	tests := []struct {
+		name  string
+		event string
+	}{
+		{
+			name: "response failed",
+			event: `event: response.failed
+data: {"type":"response.failed","response":{"id":"resp_partial","status":"failed","error":{"code":"endpoint_disabled","message":` + rejection + `}}}
+
+`,
+		},
+		{
+			name: "error",
+			event: `event: error
+data: {"type":"error","error":{"message":` + rejection + `}}
+
+`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				pathsMu sync.Mutex
+				paths   []string
+			)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				pathsMu.Lock()
+				paths = append(paths, r.URL.Path)
+				pathsMu.Unlock()
+				if r.URL.Path != "/v1/responses" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
+				_, _ = io.WriteString(w, tc.event)
+			}))
+			defer upstream.Close()
+			env := setupProxyTestEnv(t, []testChannel{{
+				name: "responses-partial-terminal", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-partial-terminal",
+			}}, map[int]string{0: upstream.URL})
+			env.server.client = upstream.Client()
+
+			w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+				"model": "synthetic-partial-terminal", "stream": true,
+				"messages": []map[string]string{{"role": "user", "content": "hello"}},
+			}, nil)
+			if !strings.Contains(w.Body.String(), `"content":"partial"`) {
+				t.Fatalf("partial Responses output missing: status=%d body=%s", w.Code, w.Body.String())
+			}
+			pathsMu.Lock()
+			gotPaths := append([]string(nil), paths...)
+			pathsMu.Unlock()
+			if !slices.Equal(gotPaths, []string{"/v1/responses"}) {
+				t.Fatalf("protocol paths=%v, terminal failure after output must not be replayed", gotPaths)
+			}
+		})
+	}
+}
+
+func TestProxy_AutoOpenAIChatStopsOnClientCancellationWithoutProtocolFallback(t *testing.T) {
+	var (
+		responsesHits atomic.Int64
+		chatHits      atomic.Int64
+		started       = make(chan struct{})
+		startedOnce   sync.Once
+		release       = make(chan struct{})
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/responses":
+			responsesHits.Add(1)
+			startedOnce.Do(func() { close(started) })
+			<-release
+		case "/v1/chat/completions":
+			chatHits.Add(1)
+			http.Error(w, "unexpected protocol fallback", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer func() {
+		close(release)
+		upstream.Close()
+	}()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "responses-client-cancel", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-cancel-model",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	body, err := json.Marshal(map[string]any{
+		"model": "synthetic-cancel-model", "stream": true,
+		"messages": []map[string]string{{"role": "user", "content": "wait"}},
+	})
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer test-api-key")
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		env.engine.ServeHTTP(w, req)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Responses request did not reach the upstream")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("proxy did not stop after client cancellation")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := responsesHits.Load(); got != 1 {
+		t.Fatalf("Responses hits=%d, want 1", got)
+	}
+	if got := chatHits.Load(); got != 0 {
+		t.Fatalf("client cancellation incorrectly retried Chat %d time(s)", got)
+	}
+}
+
+func TestProxy_AutoOpenAIChatRetriesBeforeCommitOnResponsesModelNotSupportedSSE(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if r.URL.Path == "/v1/responses" {
+			_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_pending\"}}\n\n")
+			_, _ = io.WriteString(w, "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_pending\",\"error\":{\"code\":\"RESPONSES_MODEL_NOT_SUPPORTED\",\"message\":\"model does not support responses\"}}}\n\n")
+			return
+		}
+		_, _ = io.WriteString(w,
+			"data: "+`{"id":"chat_model_fallback","object":"chat.completion.chunk","model":"synthetic-model-rejected","choices":[{"index":0,"delta":{"role":"assistant","content":"model fallback"},"finish_reason":null}]}`+"\n\n"+
+				"data: "+`{"id":"chat_model_fallback","object":"chat.completion.chunk","model":"synthetic-model-rejected","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n"+
+				"data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "responses-model-sse-rejection", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-model-rejected",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+	request := func() {
+		t.Helper()
+		w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+			"model": "synthetic-model-rejected", "stream": true, "messages": []map[string]string{{"role": "user", "content": "hello"}},
+		}, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s paths=%v", w.Code, w.Body.String(), paths)
+		}
+		if !strings.Contains(w.Body.String(), `"content":"model fallback"`) || !strings.Contains(w.Body.String(), "data: [DONE]") {
+			t.Fatalf("model fallback stream missing translated response: %s", w.Body.String())
 		}
 	}
 
 	request()
 	request()
 
-	if got := strings.Join(paths, ","); got != "/v1/responses,/v1/chat/completions,/v1/chat/completions" {
-		t.Fatalf("upstream paths=%s, want client Codex then cached OpenAI", got)
+	if !slices.Equal(paths, []string{
+		"/v1/responses", "/v1/chat/completions",
+		"/v1/responses", "/v1/chat/completions",
+	}) {
+		t.Fatalf("protocol paths=%v, model-scoped Responses rejection must not poison endpoint capability cache", paths)
 	}
+	requireNoReliabilityCooldowns(t, env)
+}
+
+func TestProxy_AutoOpenAIChatRetriesBeforeCommitOnExactEnglishModelScopedResponsesSSE(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if r.URL.Path == "/v1/responses" {
+			_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_english_pending\"}}\n\n")
+			_, _ = io.WriteString(w, "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_english_pending\",\"error\":{\"message\":\"The model does not support /v1/responses; please use /v1/chat/completions\"}}}\n\n")
+			return
+		}
+		_, _ = io.WriteString(w,
+			"data: "+`{"id":"chat_english_fallback","object":"chat.completion.chunk","model":"synthetic-english-sse","choices":[{"index":0,"delta":{"role":"assistant","content":"english sse fallback"},"finish_reason":null}]}`+"\n\n"+
+				"data: "+`{"id":"chat_english_fallback","object":"chat.completion.chunk","model":"synthetic-english-sse","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n"+
+				"data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "responses-english-model-sse-rejection", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-english-sse",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+	request := func() {
+		t.Helper()
+		w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+			"model": "synthetic-english-sse", "stream": true, "messages": []map[string]string{{"role": "user", "content": "hello"}},
+		}, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s paths=%v", w.Code, w.Body.String(), paths)
+		}
+		if !strings.Contains(w.Body.String(), `"content":"english sse fallback"`) || !strings.Contains(w.Body.String(), "data: [DONE]") {
+			t.Fatalf("English model fallback stream missing translated response: %s", w.Body.String())
+		}
+	}
+
+	request()
+	request()
+
+	if !slices.Equal(paths, []string{
+		"/v1/responses", "/v1/chat/completions",
+		"/v1/responses", "/v1/chat/completions",
+	}) {
+		t.Fatalf("protocol paths=%v, exact model-scoped Responses rejection must not poison endpoint capability cache", paths)
+	}
+	requireNoReliabilityCooldowns(t, env)
 }
 
 func TestProxy_AutomaticProtocolFallback_ConvertRequestNotImplemented(t *testing.T) {
@@ -3473,16 +4438,19 @@ func TestProxy_AutomaticProtocolFallback_ConvertRequestNotImplemented(t *testing
 		paths = append(paths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/v1/responses":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"error":{"message":"not implemented (request id: req_test)","type":"new_api_error","param":"","code":"convert_request_failed"}}`)
+			return
 		case "/v1/chat/completions":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":{"message":"Invalid URL (POST /v1/chat/completions)"}}`)
 			return
 		case "/v1/messages":
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = io.WriteString(w, `{"error":{"message":"not implemented (request id: req_test)","type":"new_api_error","param":"","code":"convert_request_failed"}}`)
+			_, _ = io.WriteString(w, `{"id":"msg_test","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-4.5-haiku","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"id":"resp_test","object":"response","status":"completed","model":"claude-4.5-haiku","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`)
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer upstream.Close()
 
@@ -3505,8 +4473,8 @@ func TestProxy_AutomaticProtocolFallback_ConvertRequestNotImplemented(t *testing
 	request()
 	request()
 
-	if got := strings.Join(paths, ","); got != "/v1/chat/completions,/v1/messages,/v1/responses,/v1/responses" {
-		t.Fatalf("upstream paths=%s, want client OpenAI failure, Anthropic failure, then cached Codex", got)
+	if got := strings.Join(paths, ","); got != "/v1/responses,/v1/chat/completions,/v1/messages,/v1/messages" {
+		t.Fatalf("upstream paths=%s, want Responses conversion failure, Chat endpoint failure, then cached Anthropic", got)
 	}
 }
 
@@ -3866,7 +4834,140 @@ func TestProxy_OpenAIShapedBodyOnGeminiPathIsRejected(t *testing.T) {
 	}
 }
 
-func TestProxy_AutomaticProtocolFallback_UsesNativeProtocolFirst(t *testing.T) {
+func TestProxy_AutoOpenAIChatPrefersResponsesBeforeChatCompletions(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/responses":
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read Responses body: %v", err)
+			}
+			if !bytes.Contains(body, []byte(`"type":"input_text"`)) {
+				t.Errorf("request was not translated to Responses: %s", body)
+			}
+			_, _ = io.WriteString(w, `{"id":"resp_priority","object":"response","status":"completed","model":"synthetic-modern-model","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"responses first"}]}],"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}`)
+		case "/v1/chat/completions":
+			_, _ = io.WriteString(w, `{"id":"chat_fallback","object":"chat.completion","model":"synthetic-modern-model","choices":[{"index":0,"message":{"role":"assistant","content":"chat fallback"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "modern-protocol-first", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-modern-model",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+
+	request := func() {
+		t.Helper()
+		w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+			"model": "synthetic-modern-model", "messages": []map[string]string{{"role": "user", "content": "hello"}},
+		}, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+		}
+		if got := gjson.GetBytes(w.Body.Bytes(), "choices.0.message.content").String(); got != "responses first" {
+			t.Fatalf("translated response=%q paths=%v body=%s", got, paths, w.Body.String())
+		}
+	}
+	request()
+	capability, known := env.server.protocolCapabilities.get(protocolCapabilityKey{
+		channelID:      1,
+		baseURL:        upstream.URL,
+		clientProtocol: protocol.OpenAI,
+		requestFamily:  protocol.RequestFamilyChatCompletions,
+	})
+	if !known || capability != protocol.Codex {
+		t.Fatalf("native non-stream Responses completion capability=(%q, %t), want (%q, true)", capability, known, protocol.Codex)
+	}
+	request()
+	if !slices.Equal(paths, []string{"/v1/responses", "/v1/responses"}) {
+		t.Fatalf("protocol paths=%v, want Responses reused without Chat", paths)
+	}
+}
+
+func TestProxy_AutoResponsesLearnsNativeNonStreamCompletion(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/v1/responses" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"resp_native_json","object":"response","status":"completed","model":"synthetic-native-responses","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`)
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "native-responses-json", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-native-responses",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+
+	w := doProxyRequest(t, env.engine, "/v1/responses", map[string]any{
+		"model": "synthetic-native-responses",
+		"input": "hello",
+	}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !slices.Equal(paths, []string{"/v1/responses"}) {
+		t.Fatalf("upstream paths=%v", paths)
+	}
+	capability, known := env.server.protocolCapabilities.get(protocolCapabilityKey{
+		channelID:      1,
+		baseURL:        upstream.URL,
+		clientProtocol: protocol.Codex,
+		requestFamily:  protocol.RequestFamilyResponses,
+	})
+	if !known || capability != protocol.Codex {
+		t.Fatalf("native non-stream Responses completion capability=(%q, %t), want (%q, true)", capability, known, protocol.Codex)
+	}
+}
+
+func TestProxy_AutoOpenAIChatFallsBackWhenResponsesEndpointIsDisabled(t *testing.T) {
+	var paths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/responses" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":"本站已停用 /v1/responses 接口，请改用 /v1/chat/completions"}`)
+			return
+		}
+		if r.URL.Path != "/v1/chat/completions" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"chat_fallback","object":"chat.completion","model":"synthetic-legacy-model","choices":[{"index":0,"message":{"role":"assistant","content":"chat fallback"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`)
+	}))
+	defer upstream.Close()
+	env := setupProxyTestEnv(t, []testChannel{{
+		name: "responses-disabled-fallback", protocolTransformMode: model.ProtocolTransformModeAuto, models: "synthetic-legacy-model",
+	}}, map[int]string{0: upstream.URL})
+	env.server.client = upstream.Client()
+	request := func() {
+		t.Helper()
+		w := doProxyRequest(t, env.engine, "/v1/chat/completions", map[string]any{
+			"model": "synthetic-legacy-model", "messages": []map[string]string{{"role": "user", "content": "hello"}},
+		}, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+		}
+		if got := gjson.GetBytes(w.Body.Bytes(), "choices.0.message.content").String(); got != "chat fallback" {
+			t.Fatalf("fallback response=%q body=%s", got, w.Body.String())
+		}
+	}
+	request()
+	request()
+	if got := strings.Join(paths, ","); got != "/v1/responses,/v1/chat/completions,/v1/chat/completions" {
+		t.Fatalf("protocol paths=%s, want Responses probe, Chat fallback, cached Chat", got)
+	}
+}
+
+func TestProxy_AutomaticProtocolFallback_UsesResponsesBeforeLegacyChat(t *testing.T) {
 	t.Parallel()
 
 	var gotPath string
@@ -3888,7 +4989,7 @@ func TestProxy_AutomaticProtocolFallback_UsesNativeProtocolFirst(t *testing.T) {
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"application/json"}},
 				Body: io.NopCloser(bytes.NewReader([]byte(
-					`{"id":"chatcmpl-upstream","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"openai native"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`,
+					`{"id":"resp-modern","object":"response","status":"completed","model":"gpt-4o","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"responses default"}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}`,
 				))),
 			}, nil
 		}),
@@ -3918,17 +5019,17 @@ func TestProxy_AutomaticProtocolFallback_UsesNativeProtocolFirst(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-	if gotPath != "/v1/chat/completions" {
-		t.Fatalf("expected native OpenAI upstream path, got %s", gotPath)
+	if gotPath != "/v1/responses" {
+		t.Fatalf("expected modern Responses upstream path, got %s", gotPath)
 	}
 	if gotAuth != "Bearer sk-openai-upstream" {
 		t.Fatalf("expected bearer auth header, got %q", gotAuth)
 	}
-	if gotAPIKey != "sk-openai-upstream" {
-		t.Fatalf("expected configured x-api-key header, got %q", gotAPIKey)
+	if gotAPIKey != "" {
+		t.Fatalf("Responses request unexpectedly used legacy x-api-key header, got %q", gotAPIKey)
 	}
-	if !bytes.Contains(gotBody, []byte(`"messages"`)) {
-		t.Fatalf("expected OpenAI request body, got %s", gotBody)
+	if !bytes.Contains(gotBody, []byte(`"input_text"`)) {
+		t.Fatalf("expected translated Responses request body, got %s", gotBody)
 	}
 
 	var resp struct {
@@ -3939,7 +5040,7 @@ func TestProxy_AutomaticProtocolFallback_UsesNativeProtocolFirst(t *testing.T) {
 		t.Fatalf("unmarshal response: %v", err)
 	}
 	if resp.Object != "chat.completion" || resp.Model != "gpt-4o" {
-		t.Fatalf("expected response translated back to OpenAI, got %+v", resp)
+		t.Fatalf("expected Responses reply translated back to OpenAI Chat, got %+v", resp)
 	}
 }
 

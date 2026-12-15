@@ -2,15 +2,16 @@ import type {
   RuntimeComponentId, RuntimeHealthComponent, RuntimeHealthReason, RuntimeHealthState,
   RuntimeMetrics, RuntimeOperationStats, RuntimeQueueStats, RuntimeReplicationStats,
   RuntimeCleanupStats, RuntimeStorageStats, RuntimeStartupRecovery, RuntimeFreshness,
+  RuntimeHybridReplicationStats,
 } from '../types.ts'
 import { parseRequestCacheObservation } from './requestCache.ts'
 
-const componentIds: RuntimeComponentId[] = ['billing', 'request_history', 'logs', 'token_stats', 'log_replication', 'trace_replication', 'cache_sync', 'log_cleanup', 'debug_cleanup', 'startup_recovery', 'websocket']
+const componentIds: RuntimeComponentId[] = ['billing', 'request_history', 'logs', 'token_stats', 'log_replication', 'trace_replication', 'hybrid_replication', 'cache_sync', 'log_cleanup', 'debug_cleanup', 'startup_recovery', 'websocket']
 const statePriority: Record<RuntimeHealthState, number> = { disabled: -1, idle: 0, healthy: 1, working: 2, unknown: 3, warning: 4, error: 5, blocked: 6 }
 const reasons = new Set<RuntimeHealthReason>([
   'not_enabled', 'awaiting_work', 'processing', 'write_failed', 'queue_pressure', 'recent_drop', 'ready',
   'shutting_down', 'billing_blocked', 'billing_unpersisted', 'settlement_failed', 'journal_failed',
-  'billing_backlog', 'pending_settlement', 'replication_failed', 'cache_sync_failed', 'cache_needs_reconcile',
+  'billing_backlog', 'pending_settlement', 'replication_failed', 'replication_gap', 'cache_sync_failed', 'cache_needs_reconcile',
   'cleanup_failed', 'debug_disabled_cleared', 'retention_disabled', 'not_hybrid', 'storage_unknown',
   'recovery_unobserved', 'configuration_recovery_failed', 'history_recovery_failed', 'restoring',
   'no_sessions', 'websocket_pressure', 'replication_unobserved', 'unknown',
@@ -21,6 +22,7 @@ const queueNumbers = ['queued', 'capacity', 'buffered', 'dropped', 'write_failed
 const replicationNumbers = ['queued', 'capacity', 'dropped', 'failed', 'last_dropped_at'] as const
 const billingNumbers = ['pending', 'unpersisted', 'journal_failures', 'store_failures', 'invalid_cost_events', 'settled', 'deleted_token_events', 'last_success_at', 'oldest_pending_at'] as const
 const cleanupNumbers = ['retention_days', 'retention_minutes', 'interval_ms', 'next_run_at', 'deleted'] as const
+const hybridReplicationNumbers = ['gap_count', 'oldest_missing_at', 'outbox_pending'] as const
 const websocketNumbers = ['sessions', 'active_attachments', 'downstream_connections', 'rejected_downstream_connections', 'max_downstream_connections', 'max_downstream_connections_per_token', 'upstream_connections', 'upstream_handshakes', 'upstream_reuses', 'upstream_heartbeat_failures', 'upstream_queued_read_bytes', 'oldest_upstream_connection_seconds', 'reconnects', 'transcript_bytes', 'max_transcript_bytes', 'max_sessions', 'ttl_expired', 'capacity_rejected', 'budget_rejected', 'previous_response_misses'] as const
 
 function incomplete(): never {
@@ -103,6 +105,18 @@ function storage(value: unknown): RuntimeStorageStats {
   }
 }
 
+function hybridReplication(value: unknown): RuntimeHybridReplicationStats {
+  const source = record(value)
+  return {
+    ...numbers(source, hybridReplicationNumbers), enabled: flag(source, 'enabled'),
+    state_unavailable: source.state_unavailable === undefined ? false : flag(source, 'state_unavailable'),
+    durable_cursor_lane: ['', 'logs', 'request_traces'].includes(String(source.durable_cursor_lane))
+      ? source.durable_cursor_lane as RuntimeHybridReplicationStats['durable_cursor_lane'] : '',
+    settlement_separate: flag(source, 'settlement_separate'),
+    local_history_authority: flag(source, 'local_history_authority'),
+  }
+}
+
 /** Explicit projection is also the diagnostic allowlist. Missing values must
  * stay unavailable; neither the screen nor copied JSON fills them with zero. */
 export function parseRuntimeMetrics(value: unknown): RuntimeMetrics {
@@ -137,6 +151,7 @@ export function parseRuntimeMetrics(value: unknown): RuntimeMetrics {
     logs: queue(source.logs), token_failure_stats: queue(source.token_failure_stats),
     cleanup: { logs: cleanup(cleaning.logs), debug_logs: cleanup(cleaning.debug_logs) },
     storage: storage(source.storage), responses_websocket: numbers(record(source.responses_websocket), websocketNumbers),
+    hybrid_replication: hybridReplication(source.hybrid_replication),
     ...(source.request_cache === undefined ? {} : {
       request_cache: source.request_cache === null ? null : parseRequestCacheObservation(source.request_cache),
     }),
@@ -186,6 +201,7 @@ export const runtimeHeadlines: Record<RuntimeHealthState, string> = {
 export const runtimeComponentTitles: Record<RuntimeComponentId, string> = {
   billing: '可靠结算', request_history: '请求历史写入', logs: '上游日志写入', token_stats: '失败请求统计',
   log_replication: '日志同步到主库', trace_replication: '请求历史同步到主库', cache_sync: 'SQLite 副本同步',
+  hybrid_replication: '历史复制缺口',
   log_cleanup: '日志与请求历史清理', debug_cleanup: '调试日志清理', startup_recovery: '启动恢复', websocket: 'WebSocket 资源',
 }
 
@@ -200,7 +216,8 @@ export const runtimeReasonText: Record<RuntimeHealthReason, string> = {
   settlement_failed: '主库结算最近失败，已保存的事件会继续重试；请检查主库及副本写入。',
   journal_failed: '待结算文件最近访问失败，请检查持久卷、磁盘空间与写入权限。',
   billing_backlog: '最老待确认结算已等待超过 30 秒，请观察积压是否持续增长。', pending_settlement: '已有持久结算事件等待确认，后台正在处理。',
-  replication_failed: '主库复制最近失败，本地记录独立保存；失败批次不会自动补发。',
+  replication_failed: '主库复制最近失败，本地历史与 outbox 独立保存并按批次重试；请结合历史复制缺口核对恢复进度。',
+  replication_gap: '本地权威历史与主库副本之间存在缺口，可按持久游标和 outbox 核对；不要把它当作远端备份完整。',
   cache_sync_failed: '副本同步最近失败，部分本地查询可能仍是旧值，请检查本地存储并核对副本。',
   cache_needs_reconcile: '后续同步已成功，但不能证明此前的数据差异已修复，副本仍需核对。',
   cleanup_failed: '最近清理未成功，后台会按原周期重试；请检查配置读取、数据库及磁盘状态。',

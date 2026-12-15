@@ -707,8 +707,24 @@ func setRawAt(jsonStr, path, value string) string {
 	return string(result)
 }
 
+var schemaNameMapKeywords = map[string]struct{}{
+	"properties":        {},
+	"patternProperties": {},
+	"dependentSchemas":  {},
+	"$defs":             {},
+	"definitions":       {},
+}
+
 func isPropertyDefinition(path string) bool {
-	return path == "properties" || strings.HasSuffix(path, ".properties")
+	segments := splitGJSONPath(path)
+	trailing := 0
+	for index := len(segments) - 1; index >= 0; index-- {
+		if _, exists := schemaNameMapKeywords[unescapeGJSONPathKey(segments[index])]; !exists {
+			break
+		}
+		trailing++
+	}
+	return trailing%2 == 1
 }
 
 func descriptionPath(parentPath string) string {

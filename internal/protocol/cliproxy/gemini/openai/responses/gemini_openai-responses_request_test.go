@@ -12,6 +12,62 @@ import (
 
 const testResponsesGeminiThoughtSignature = "EjQKMgEMOdbHO0Gd+c9Mxk4ELwPGbpCEcp2mFfYYLix2UVtBH3fL8GECc4+JITVnHF4qZDsA"
 
+func TestResponsesGeminiToolOutputParts(test *testing.T) {
+	const data = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAHElEQVR4nGJhYMiXZ2DARCwgAhsYnBKAAAAA//9V5wJCb8hY5QAAAABJRU5ErkJggg=="
+	const imageBlock = `{"type":"input_image","image_url":"data:image/png;base64,` + data + `","detail":"high"}`
+	for _, scenario := range []struct {
+		name, output, wantResult string
+		image                    bool
+	}{
+		{"image", `[` + imageBlock + `]`, `""`, true},
+		{"text_and_image", `[{"type":"input_text","text":"before"},` + imageBlock + `,{"type":"input_text","text":"after"}]`, `[{"type":"input_text","text":"before"},{"type":"input_text","text":"after"}]`, true},
+		{"structured", `[{"type":"input_text","text":"ok"}]`, `[{"type":"input_text","text":"ok"}]`, false},
+		{"empty", `[]`, `[]`, false},
+		{"remote", `[{"type":"input_image","image_url":"https://example.invalid/a.png"}]`, `[{"type":"input_image","image_url":"https://example.invalid/a.png"}]`, false},
+		{"json_string", `"{\"ok\":true}"`, `{"ok":true}`, false},
+		{"plain_text", `"one"`, `"one"`, false},
+	} {
+		test.Run(scenario.name, func(test *testing.T) {
+			input := `{"input":[{"type":"function_call","name":"view_image","arguments":"{}","call_id":"call_1"},{"type":"function_call_output","call_id":"call_1","output":` + scenario.output + `}]}`
+			for _, stream := range []bool{false, true} {
+				converted := ConvertOpenAIResponsesRequestToGemini("gemini-flash", []byte(input), stream)
+				parts := gjson.GetBytes(converted, "contents.1.parts")
+				response := parts.Get("0.functionResponse")
+				if response.Get("id").String() != "call_1" || response.Get("name").String() != "view_image" || response.Get("response.result").Raw != scenario.wantResult {
+					test.Errorf("stream=%v, response=%s, want result %s", stream, response, scenario.wantResult)
+				}
+				if scenario.image {
+					if len(parts.Array()) != 2 || parts.Get("1.inline_data.mime_type").String() != "image/png" || parts.Get("1.inline_data.data").String() != data {
+						test.Errorf("stream=%v, expected one inline PNG next to the function response: %s", stream, parts)
+					}
+				} else if len(parts.Array()) != 1 {
+					test.Errorf("stream=%v, unexpected parts: %s", stream, parts)
+				}
+			}
+		})
+	}
+}
+
+func TestResponsesGeminiToolImagesRemainWithOrderedCalls(test *testing.T) {
+	input := `{"input":[
+		{"type":"function_call","name":"one","call_id":"first","arguments":"{}"},
+		{"type":"function_call","name":"two","call_id":"second","arguments":"{}"},
+		{"type":"function_call_output","call_id":"second","output":[{"type":"input_image","image_url":"data:image/jpeg;base64,Yw=="}]},
+		{"type":"function_call_output","call_id":"first","output":[{"type":"input_image","image_url":"data:image/png;base64,YQ=="},{"type":"input_image","image_url":"data:image/png;base64,Yg=="}]}
+	]}`
+	converted := ConvertOpenAIResponsesRequestToGemini("gemini-flash", []byte(input), true)
+	contents := gjson.GetBytes(converted, "contents").Array()
+	if len(contents) == 0 {
+		test.Fatalf("missing tool results: %s", converted)
+	}
+	parts := contents[len(contents)-1].Get("parts")
+	if len(parts.Array()) != 5 || parts.Get("0.functionResponse.id").String() != "first" || parts.Get("1.inline_data.data").String() != "YQ==" ||
+		parts.Get("2.inline_data.data").String() != "Yg==" || parts.Get("3.functionResponse.id").String() != "second" ||
+		parts.Get("4.inline_data.data").String() != "Yw==" || parts.Get("4.inline_data.mime_type").String() != "image/jpeg" {
+		test.Fatalf("tool images interleaved across calls: %s", parts)
+	}
+}
+
 func TestReorderOpenAIResponsesDetachedReasoningDoesNotCrossUserMessage(t *testing.T) {
 	items := gjson.Parse(`[
 		{"type":"message","role":"user","content":[{"type":"input_text","text":"next"}]},
@@ -24,6 +80,20 @@ func TestReorderOpenAIResponsesDetachedReasoningDoesNotCrossUserMessage(t *testi
 	}
 	if got := reordered[1].Get("type").String(); got != "reasoning" {
 		t.Fatalf("item 1 = %q, want reasoning", got)
+	}
+}
+
+func TestConvertOpenAIResponsesRequestToGemini_RemoteImageURLUsesFileData(t *testing.T) {
+	const imageURL = "https://images.example.test/private/photo.png"
+	inputJSON := `{"input":[{"type":"message","role":"user","content":[{"type":"input_image","image_url":"` + imageURL + `"}]}]}`
+
+	result := ConvertOpenAIResponsesRequestToGemini("gemini-3.6-flash-high", []byte(inputJSON), false)
+	part := gjson.GetBytes(result, "contents.0.parts.0")
+	if got := part.Get("fileData.fileUri").String(); got != imageURL {
+		t.Fatalf("fileData.fileUri = %q, want %q; result=%s", got, imageURL, result)
+	}
+	if part.Get("inline_data").Exists() || part.Get("inlineData").Exists() {
+		t.Fatalf("remote image URL must not be treated as inline data: %s", part.Raw)
 	}
 }
 

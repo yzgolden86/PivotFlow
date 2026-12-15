@@ -216,8 +216,8 @@ export function catalogTestDisabledReason(
   accounts: ReadonlyMap<number, SiteAccount>,
   sites: ReadonlyMap<number, Site>,
 ): string {
-  if (fact?.disabled) return '站点模型事实已停用，且没有可测试渠道'
-  if (fact?.stale) return '站点模型事实已过期，请刷新账号模型或选择可测试渠道'
+  if (fact?.disabled) return '账号模型已停用，且没有可测试渠道'
+  if (fact?.stale) return '账号模型记录已过期，请刷新账号模型或选择可测试渠道'
   if (fact) {
     const account = accounts.get(fact.site_account_id)
     if (!account) return '站点账号已停用或不在当前可用清单'

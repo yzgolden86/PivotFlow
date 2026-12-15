@@ -99,7 +99,9 @@ type fwResult struct {
 	siteEstimateResolved     bool
 
 	// 转发诊断信息（2025-12新增）
-	StreamDiagMsg string // 诊断消息（例如：流中断/不完整、上游响应体读取失败），合并到日志的 Message 字段
+	StreamDiagMsg   string // 诊断消息（例如：流中断/不完整、上游响应体读取失败），合并到日志的 Message 字段
+	StreamComplete  bool   // SSE/流式响应观察到终止语义（包括 incomplete）
+	ProtocolSuccess bool   // 观察到协议定义的完整成功终止；仅用于协议能力学习等可靠性判断
 
 	// 重试策略（例如 Codex 400 后剥离 reasoning/thinking 再成功）
 	RetryStrategy string
@@ -191,19 +193,23 @@ func requestCostMultiplier(reqCtx *proxyRequestContext, cfg *model.Config) float
 
 // proxyResult 代理请求结果
 type proxyResult struct {
-	status                    int
-	header                    http.Header
-	body                      []byte
-	channelID                 *int64
-	duration                  float64
-	firstByteTime             float64
-	succeeded                 bool
-	isClientCanceled          bool              // 客户端主动取消请求(context.Canceled)
-	nextAction                cooldown.Decision // 统一重试决策:Decision API (Retry + Effect)
-	deferredCooldown          *cooldown.ErrorInput
-	protocolCapabilityMissing bool
-	responsesTurn             responsesWebsocketTurnResult
-	hasResponsesTurn          bool
+	status                        int
+	header                        http.Header
+	body                          []byte
+	channelID                     *int64
+	duration                      float64
+	costSnapshot                  *requestCostSnapshot
+	firstByteTime                 float64
+	succeeded                     bool
+	protocolCapabilityLearnable   bool              // only a complete 2xx response may teach URL protocol capability
+	isClientCanceled              bool              // 客户端主动取消请求(context.Canceled)
+	nextAction                    cooldown.Decision // 统一重试决策:Decision API (Retry + Effect)
+	deferredCooldown              *cooldown.ErrorInput
+	protocolCapabilityMissing     bool
+	protocolCapabilityUnlearnable bool // request/model-specific rejection; retry, but do not cache endpoint capability
+	requestTranslationUnsupported bool
+	responsesTurn                 responsesWebsocketTurnResult
+	hasResponsesTurn              bool
 }
 
 // ErrorAction 已迁移到 cooldown.Action (internal/cooldown/manager.go)
@@ -838,14 +844,14 @@ func extractThinkingEffortFromPayload(payload map[string]any) string {
 		}
 	}
 
-	if reasoning, ok := payload["reasoning"].(map[string]any); ok {
-		if effort := firstStringMapValue(reasoning, "effort", "level", "thinkingLevel", "thinking_level", "type"); effort != "" {
+	if outputConfig, ok := payload["output_config"].(map[string]any); ok {
+		if effort := firstStringMapValue(outputConfig, "effort", "level", "thinkingLevel", "thinking_level", "type"); effort != "" {
 			return normalizeThinkingEffort(effort)
 		}
 	}
 
-	if outputConfig, ok := payload["output_config"].(map[string]any); ok {
-		if effort := firstStringMapValue(outputConfig, "effort", "level", "thinkingLevel", "thinking_level", "type"); effort != "" {
+	if reasoning, ok := payload["reasoning"].(map[string]any); ok {
+		if effort := firstStringMapValue(reasoning, "effort", "level", "thinkingLevel", "thinking_level", "type"); effort != "" {
 			return normalizeThinkingEffort(effort)
 		}
 	}

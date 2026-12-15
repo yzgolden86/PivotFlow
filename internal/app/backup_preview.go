@@ -243,7 +243,7 @@ func accountImportFields(v *model.SiteAccount) map[string]any {
 	return map[string]any{"site_id": v.SiteID, "label": v.Label, "credential_type": v.CredentialType, "enabled": v.Enabled, "auto_checkin": v.AutoCheckin, "auto_refresh": v.AutoRefresh, "timezone": v.Timezone}
 }
 func channelImportFields(v *model.Config) map[string]any {
-	return importFields(v, "id", "created_at", "updated_at", "key_count", "cooldown_until", "cooldown_duration_ms")
+	return importFields(v, "id", "created_at", "updated_at", "key_count", "cooldown_until", "cooldown_duration_ms", "revision")
 }
 func keyImportFields(keys []*model.APIKey) []map[string]any {
 	items := make([]map[string]any, 0, len(keys))

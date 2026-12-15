@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // BillingModelSearchCall 是 Codex /v1/alpha/search 的按次计费标识。
@@ -752,6 +753,8 @@ type modelPricingSnapshot struct {
 	metadata            map[string]ModelCatalogEntry
 	remoteETag          string
 	remoteSkippedModels int
+	remoteSource        string
+	remoteFetchedAt     time.Time
 }
 
 var activeModelPricing atomic.Pointer[modelPricingSnapshot]
@@ -774,9 +777,13 @@ func buildModelPricingSnapshot(catalog *ModelCatalogSnapshot) *modelPricingSnaps
 	metadata := make(map[string]ModelCatalogEntry)
 	remoteETag := ""
 	remoteSkippedModels := 0
+	remoteSource := ""
+	remoteFetchedAt := time.Time{}
 	if catalog != nil {
 		remoteETag = catalog.ETag
 		remoteSkippedModels = catalog.SkippedModels
+		remoteSource = catalog.Source
+		remoteFetchedAt = catalog.FetchedAt
 		for _, entry := range catalog.Models {
 			// 远端精确模型 ID 是当前目录的权威值，不能再被同名本地别名重定向。
 			delete(aliases, entry.ID)
@@ -792,6 +799,8 @@ func buildModelPricingSnapshot(catalog *ModelCatalogSnapshot) *modelPricingSnaps
 		metadata:            metadata,
 		remoteETag:          remoteETag,
 		remoteSkippedModels: remoteSkippedModels,
+		remoteSource:        remoteSource,
+		remoteFetchedAt:     remoteFetchedAt,
 	}
 }
 

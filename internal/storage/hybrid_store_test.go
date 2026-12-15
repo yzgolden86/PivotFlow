@@ -592,7 +592,7 @@ func TestHybridStore_ChannelReadsUsePrimaryState(t *testing.T) {
 	}
 }
 
-func TestHybridStoreCleanupLogsBeforeReportsSQLiteCacheFailure(t *testing.T) {
+func TestHybridStoreCleanupLogsBeforePreservesPrimaryWhenLocalRecoveryStateIsUnavailable(t *testing.T) {
 	mysql := createTestSQLiteStore(t)
 	sqlite := createTestSQLiteStore(t)
 	hybrid := NewHybridStore(sqlite, mysql)
@@ -622,8 +622,8 @@ func TestHybridStoreCleanupLogsBeforeReportsSQLiteCacheFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListLogs from mysql failed: %v", err)
 	}
-	if len(logs) != 0 {
-		t.Fatalf("mysql still has %d old logs, want 0", len(logs))
+	if len(logs) != 1 {
+		t.Fatalf("mysql cleanup proceeded while local recovery state was unavailable: %d old logs remain", len(logs))
 	}
 }
 

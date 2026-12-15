@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,135 @@ func TestAnyRouterCheckinContract(t *testing.T) {
 	result, err := adapter.Checkin(context.Background(), AccountRequest{BaseURL: server.URL, Credentials: Credentials{Cookie: "session=ok", UserID: 42}})
 	if err != nil || result.Status != CheckinSuccess {
 		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}
+
+func TestAnyRouterMalformedBearerResponseDoesNotFallbackToASecondPOST(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "truncated", body: `{"success":true`},
+		{name: "empty"},
+		{name: "malformed_with_credential_words", body: `{"success":false,"message":"Unauthorized forbidden 未登录"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				posts.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/user/checkin":
+					_, _ = w.Write([]byte(tc.body))
+				case "/api/user/sign_in":
+					_, _ = w.Write([]byte(`{"success":true,"message":"签到成功"}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			result, err := NewAnyRouter(ClientFactory{AllowPrivate: true}).Checkin(context.Background(), AccountRequest{
+				BaseURL: server.URL, Credentials: Credentials{AccessToken: "synthetic-access", UserID: 42},
+			})
+			if got := ErrorCode(err); got != CodeInvalidResponse {
+				t.Fatalf("error code=%q, want %q; result=%+v", got, CodeInvalidResponse, result)
+			}
+			if result.OutcomeKnown {
+				t.Fatalf("malformed response must remain outcome-unknown: %+v", result)
+			}
+			if got := posts.Load(); got != 1 {
+				t.Fatalf("check-in POST count=%d, want exactly 1", got)
+			}
+		})
+	}
+}
+
+func TestAnyRouterCanceledOrTimedOutBearerRequestDoesNotStartCookiePOST(t *testing.T) {
+	for _, mode := range []string{"canceled", "timed_out"} {
+		t.Run(mode, func(t *testing.T) {
+			var posts atomic.Int32
+			started := make(chan struct{}, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				posts.Add(1)
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				if r.URL.Path == "/api/user/sign_in" {
+					_, _ = w.Write([]byte(`{"success":true,"message":"签到成功"}`))
+					return
+				}
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+
+			ctx := context.Background()
+			var cancel context.CancelFunc
+			if mode == "canceled" {
+				ctx, cancel = context.WithCancel(ctx)
+			} else {
+				var timeoutCancel context.CancelFunc
+				ctx, timeoutCancel = context.WithTimeout(ctx, 50*time.Millisecond)
+				cancel = func() {
+					if ctx.Err() == nil {
+						t.Fatal("timeout test canceled the request before its deadline")
+					}
+					timeoutCancel()
+				}
+			}
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				result, err := NewAnyRouter(ClientFactory{AllowPrivate: true}).Checkin(ctx, AccountRequest{
+					BaseURL: server.URL, Credentials: Credentials{AccessToken: "synthetic-access", UserID: 42},
+				})
+				if result.OutcomeKnown {
+					t.Errorf("interrupted response invented an outcome: %+v", result)
+				}
+				done <- err
+			}()
+			select {
+			case <-started:
+				if mode == "canceled" {
+					cancel()
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("bearer request did not reach the provider")
+			}
+			if err := <-done; err == nil {
+				t.Fatal("interrupted request reported success")
+			} else if mode == "timed_out" && ErrorCode(err) != CodeTimeout {
+				t.Fatalf("natural timeout error code=%q, want %q", ErrorCode(err), CodeTimeout)
+			}
+			if got := posts.Load(); got != 1 {
+				t.Fatalf("check-in POST count=%d, want exactly 1", got)
+			}
+		})
+	}
+}
+
+func TestAnyRouterDecodedLegacyAuthenticationFailureCanFallbackToCookie(t *testing.T) {
+	var posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/user/checkin":
+			_, _ = w.Write([]byte(`{"success":false,"message":"not logged in"}`))
+		case "/api/user/sign_in":
+			_, _ = w.Write([]byte(`{"success":true,"message":"签到成功"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	result, err := NewAnyRouter(ClientFactory{AllowPrivate: true}).Checkin(context.Background(), AccountRequest{
+		BaseURL: server.URL, Credentials: Credentials{AccessToken: "synthetic-access", UserID: 42},
+	})
+	if err != nil || result.Status != CheckinSuccess || posts.Load() != 2 {
+		t.Fatalf("legacy fallback result=%+v err=%v posts=%d", result, err, posts.Load())
 	}
 }
 

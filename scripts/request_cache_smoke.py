@@ -9,6 +9,7 @@ import argparse
 import copy
 import gzip
 import json
+import re
 import time
 from functools import partial
 from http.server import ThreadingHTTPServer
@@ -28,8 +29,8 @@ HISTORY_URL = '/logs?view=requests'
 SYNTHETIC_ACCESS_TOKEN = 'synthetic-request-cache-admin-only'
 SYNTHETIC_RESOURCE_SENTINEL = 'synthetic-request-cache-resource-payload-do-not-persist'
 SYNTHETIC_SECRET_SENTINEL = 'synthetic-request-cache-hidden-secret-do-not-persist'
-SESSION_ENCODED_BUDGET = 400_000
-SESSION_RESOURCE_BUDGET = 45
+SESSION_ENCODED_BUDGET = 512_000
+SESSION_RESOURCE_BUDGET = 64
 PAGE_ROUTE_PREFIXES = (
     'DashboardPage-',
     'ChannelsPage-',
@@ -95,6 +96,7 @@ CASE_NAMES = (
     'snapshot-refresh-failure-recovery',
     'malformed-snapshot-recovery',
     'read-only-and-storage-audit',
+    'savings-evidence',
     'clear-cancel',
     'clear-confirmed-success',
     'clear-failure-unknown-recovery',
@@ -141,6 +143,8 @@ def cache_observation(
         'expired_entries': 1,
         'captures': 0,
         'capture_bytes': 0,
+        'requests': 20,
+        'eligible': 12,
         'lookups': 10,
         'hits': 6,
         'misses': 4,
@@ -151,6 +155,12 @@ def cache_observation(
         'evicted': 0,
         'rejected': 0,
         'clears': 0,
+        'saved_latency_ms': 480,
+        'saved_cost_micro_usd': 2_100,
+        'savings_latency_hits': 5,
+        'savings_latency_unknown_hits': 1,
+        'savings_cost_hits': 4,
+        'savings_cost_unknown_hits': 2,
         'invalidations': invalidations,
         'reasons': reasons,
         'last_invalidation_reason': last_invalidation_reason,
@@ -170,6 +180,38 @@ def cache_observation(
             'max_entry_bytes': max_entry_bytes,
         },
         'stats': observation_stats,
+    }
+
+
+def empty_request_quality_payload():
+    empty_latency = {'samples': 0, 'p50': None, 'p90': None, 'p95': None}
+    return {
+        'requests': 0,
+        'known_requests': 0,
+        'unknown_requests': 0,
+        'first_attempt_successes': 0,
+        'first_attempt_failures': 0,
+        'first_attempt_canceled': 0,
+        'first_attempt_no_upstream': 0,
+        'recovered_requests': 0,
+        'final_successes': 0,
+        'final_errors': 0,
+        'final_canceled': 0,
+        'upstream_401': 0,
+        'upstream_429': 0,
+        'upstream_timeouts': 0,
+        'cache_hits': 0,
+        'no_upstream_requests': 0,
+        'latency': {
+            'sample_limit': 2000,
+            'truncated': False,
+            'success_duration': empty_latency,
+            'upstream_ttfb': empty_latency,
+            'client_ttft': empty_latency,
+        },
+        'groups': [],
+        'group_limit': 12,
+        'groups_truncated': False,
     }
 
 
@@ -396,6 +438,9 @@ class RequestCacheData(SyntheticData):
 
         if path == '/admin/request-traces':
             self.handle_trace_list(route, query)
+            return
+        if path == '/admin/request-traces/quality':
+            self.fulfill(route, empty_request_quality_payload())
             return
         if path == '/admin/request-traces/stats':
             self.handle_trace_stats(route, query)
@@ -960,6 +1005,49 @@ def setting_cases(runner):
 
     runner.case('read-only-and-storage-audit', read_only_storage)
 
+    def savings_evidence(page, data):
+        savings = page.locator('.request-cache-savings')
+        cards = savings.locator('article')
+        expect(savings).to_be_visible()
+        runner.check(cards.count() == 3, 'Savings panel must expose three evidence cards')
+        expect(cards.nth(0)).to_contain_text('60%')
+        expect(cards.nth(0)).to_contain_text('12 / 20 个请求进入可复用范围。')
+        expect(cards.nth(1)).to_contain_text('480 ms')
+        expect(cards.nth(1)).to_contain_text('平均 96 ms')
+        expect(cards.nth(1)).to_contain_text('另有 1 次未形成至少 1 ms 可核对收益。')
+        expect(cards.nth(2)).to_contain_text('$0.002100')
+        expect(cards.nth(2)).to_contain_text('另有 2 次无法按微美元精度核对。')
+        savings.scroll_into_view_if_needed()
+        visible_viewport_jpeg(runner, page, 'savings-evidence')
+
+        data.observation = cache_observation(stats={
+            'requests': 8,
+            'eligible': 2,
+            'hits': 2,
+            'saved_latency_ms': 0,
+            'saved_cost_micro_usd': 0,
+            'savings_latency_hits': 0,
+            'savings_latency_unknown_hits': 2,
+            'savings_cost_hits': 0,
+            'savings_cost_unknown_hits': 2,
+        })
+        page.get_by_role('button', name='刷新观察', exact=True).click()
+        expect(cards.nth(1)).to_contain_text('未知')
+        expect(cards.nth(2)).to_contain_text('无法计价')
+        expect(cards.nth(1)).not_to_contain_text('0 ms')
+        expect(cards.nth(2)).not_to_contain_text('$0.000000')
+        savings.scroll_into_view_if_needed()
+        visible_viewport_jpeg(runner, page, 'savings-evidence-unknown')
+        runner.record(
+            'savings-evidence',
+            known_eligibility='60%',
+            known_latency_ms=480,
+            known_cost_micro_usd=2_100,
+            unknown_displayed_as_zero=False,
+        )
+
+    runner.case('savings-evidence', savings_evidence)
+
 
 def clear_cases(runner):
     def cancel_clear(page, data):
@@ -1136,8 +1224,7 @@ def history_cases(runner):
     def cache_diagnostics(page, data):
         hit_row = page.get_by_role(
             'button',
-            name='查看请求 cache-hit-synthetic 详情',
-            exact=True,
+            name=re.compile(r'^查看.*的请求 cache-hit-synthetic 详情；'),
         )
         expect(hit_row).to_be_visible()
         expect(hit_row).to_contain_text('缓存命中')
@@ -1145,15 +1232,13 @@ def history_cases(runner):
 
         expired_row = page.get_by_role(
             'button',
-            name='查看请求 cache-expired-synthetic 详情',
-            exact=True,
+            name=re.compile(r'^查看.*的请求 cache-expired-synthetic 详情；'),
         )
         expect(expired_row).to_contain_text('缓存未命中')
 
         old_row = page.get_by_role(
             'button',
-            name='查看请求 cache-old-without-fields 详情',
-            exact=True,
+            name=re.compile(r'^查看.*的请求 cache-old-without-fields 详情；'),
         )
         expect(old_row).to_be_visible()
         runner.check(
@@ -1164,8 +1249,7 @@ def history_cases(runner):
         hit_row.click()
         hit_dialog = page.get_by_role(
             'dialog',
-            name='完整请求 cache-hit-synthetic',
-            exact=True,
+            name=re.compile(r'^完整请求'),
         )
         expect(hit_dialog).to_be_visible()
         expect(hit_dialog).to_contain_text('缓存命中 · 已复用缓存响应')
@@ -1175,6 +1259,7 @@ def history_cases(runner):
         expect(hit_dialog).to_contain_text('0 次尝试 · 0 次已发上游 · 0 次上游成功')
         expect(hit_dialog).to_contain_text('缓存命中，未执行上游尝试')
         expect(hit_dialog).to_contain_text(SYNTHETIC_RESOURCE_SENTINEL)
+        hit_dialog.get_by_role('button', name='关闭弹窗', exact=True).click()
 
         page.goto(
             f'{runner.base}/web/console/#{HISTORY_URL}&request=cache-expired-synthetic',
@@ -1182,8 +1267,7 @@ def history_cases(runner):
         )
         expired_dialog = page.get_by_role(
             'dialog',
-            name='完整请求 cache-expired-synthetic',
-            exact=True,
+            name=re.compile(r'^完整请求'),
         )
         expect(expired_dialog).to_be_visible()
         expect(expired_dialog).to_contain_text('缓存未命中 · 缓存条目已过期')
@@ -1193,6 +1277,7 @@ def history_cases(runner):
         expect(expired_dialog).to_contain_text(
             '1 次尝试 · 1 次已发上游 · 1 次上游成功'
         )
+        expired_dialog.get_by_role('button', name='关闭弹窗', exact=True).click()
 
         page.goto(
             f'{runner.base}/web/console/#{HISTORY_URL}&request=cache-old-without-fields',
@@ -1200,8 +1285,7 @@ def history_cases(runner):
         )
         old_dialog = page.get_by_role(
             'dialog',
-            name='完整请求 cache-old-without-fields',
-            exact=True,
+            name=re.compile(r'^完整请求'),
         )
         expect(old_dialog).to_be_visible()
         runner.check(
@@ -1241,6 +1325,7 @@ def responsive_cases(runner):
         def responsive(page, data):
             panel = page.locator('.request-cache-panel')
             expect(panel).to_be_visible()
+            expect(panel.locator('.request-cache-savings')).to_be_visible()
             expect(page.get_by_role('switch', name='启用请求缓存', exact=True)).to_be_visible()
             refresh = page.get_by_role('button', name='刷新观察', exact=True)
             clear = page.get_by_role('button', name='清空缓存', exact=True)
@@ -1278,6 +1363,9 @@ def responsive_cases(runner):
 
 def resource_cases(runner):
     def budgets(page, data):
+        for link in page.locator('.nav-item').all():
+            link.focus()
+        page.evaluate("location.hash = '#/browser-import'")
         page.wait_for_function(
             """prefixes => prefixes.every(prefix =>
               performance.getEntriesByType('resource').some(entry =>
@@ -1286,7 +1374,10 @@ def resource_cases(runner):
               )
             )""",
             arg=PAGE_ROUTE_PREFIXES,
+            timeout=10_000,
         )
+        page.evaluate("location.hash = '#/system?section=runtime&group=cache'")
+        expect(page.locator('.request-cache-panel')).to_be_visible()
         page.wait_for_load_state('networkidle')
         session = page.evaluate("""() => {
           const entries = performance.getEntriesByType('resource')

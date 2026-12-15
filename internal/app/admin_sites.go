@@ -117,6 +117,13 @@ func (s *siteControlService) cancelTask(taskID string) {
 func (s *siteControlService) stopTasks() {
 	s.taskMu.Lock()
 	s.stopped = true
+	s.webhookInitMu.Lock()
+	s.webhookStopped = true
+	webhookCancel := s.webhookCancel
+	s.webhookInitMu.Unlock()
+	if webhookCancel != nil {
+		webhookCancel()
+	}
 	cancels := make([]context.CancelFunc, 0, len(s.tasks))
 	for id, cancel := range s.tasks {
 		if stop := s.taskStopCauses[id]; stop != nil {
@@ -661,7 +668,7 @@ func (s *siteControlService) handleSiteTaskCancel(c *gin.Context) {
 		RespondErrorMsg(c, 404, "not_found")
 		return
 	}
-	if run := s.registeredSiteTask(id); run != nil && (task.Status == model.SiteTaskStatusQueued || task.Status == model.SiteTaskStatusRunning) {
+	if run := s.registeredSiteTask(id); run != nil && (task.Status == model.SiteTaskStatusQueued || task.Status == model.SiteTaskStatusRunning || (task.Status == model.SiteTaskStatusPartial && task.Error == "checkin_balance_pending")) {
 		// Request cancellation, then let the worker report whether it stopped or
 		// had already observed success. Never persist a speculative terminal state.
 		s.cancelTask(id)

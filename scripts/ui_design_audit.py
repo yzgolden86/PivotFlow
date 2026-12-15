@@ -69,6 +69,7 @@ ROUTES = [
     ("models", "/models"),
     ("announcements", "/announcements"),
     ("settings", "/system"),
+    ("design-system", "/design-system"),
 ]
 
 
@@ -185,6 +186,11 @@ def main():
                     context, page, errors = open_page(browser, base, route, dark)
                     try:
                         record = page.evaluate(AUDIT_SCRIPT)
+                        if name == "design-system":
+                            before = page.locator(".pf-page").evaluate("el => getComputedStyle(el).gap")
+                            page.get_by_text("紧凑", exact=True).click()
+                            after = page.locator(".pf-page").evaluate("el => getComputedStyle(el).gap")
+                            record["density"] = {"before": before, "after": after}
                         record["route"] = name
                         record["theme"] = "dark" if dark else "light"
                         record["pageErrors"] = errors
@@ -207,7 +213,15 @@ def main():
         "overflow": sum(len(page["overflow"]) for page in report["pages"]),
         "smallText": sum(len(page["smallText"]) for page in report["pages"]),
         "centeredIconIssues": sum(len(page["centeredIconIssues"]) for page in report["pages"]),
-        "toneMismatch": sum(page.get("headerIcon", {}).get("color") != page.get("activeNav", {}).get("color") for page in report["pages"]),
+        "toneMismatch": sum(
+            page.get("activeNav") is not None
+            and (page.get("headerIcon") or {}).get("color") != page["activeNav"].get("color")
+            for page in report["pages"]
+        ),
+        "density": sum(
+            "density" in page and page["density"]["before"] == page["density"]["after"]
+            for page in report["pages"]
+        ),
     }
     print(json.dumps({"passed": not any(problems.values()), "pages": len(report["pages"]), "captures": len(captures), "problems": problems, "output": str(args.out.resolve())}, ensure_ascii=False))
 

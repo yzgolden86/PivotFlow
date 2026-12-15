@@ -1766,6 +1766,12 @@ func TestHandleError_ChineseRelativeQuotaCooldown(t *testing.T) {
 
 	beforeExpected := nextBeijingTime(before, 3, 13)
 	afterExpected := nextBeijingTime(after, 3, 13)
+	if beforeExpected.After(before.Add(time.Hour)) {
+		beforeExpected = before.Add(time.Hour)
+	}
+	if afterExpected.After(after.Add(time.Hour)) {
+		afterExpected = after.Add(time.Hour)
+	}
 	if !sameTimeSecond(cooldownUntil, beforeExpected) &&
 		!sameTimeSecond(cooldownUntil, afterExpected) {
 		t.Fatalf("cooldownUntil=%s, want %s or %s",

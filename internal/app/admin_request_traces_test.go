@@ -20,22 +20,32 @@ type requestTraceAPIStore struct {
 
 	mu                sync.Mutex
 	listFilter        *model.RequestTraceFilter
+	listSince         time.Time
+	listUntil         time.Time
+	listLimit         int
+	listOffset        int
 	statsFilter       *model.RequestTraceFilter
+	qualityFilter     *model.RequestTraceFilter
 	detailAuthTokenID *int64
 	traces            []*model.RequestTrace
 	stats             *model.RequestTraceStats
+	quality           *model.RequestTraceQuality
 	detail            *model.RequestTrace
 }
 
 func (s *requestTraceAPIStore) ListRequestTraces(
 	_ context.Context,
-	_, _ time.Time,
-	_, _ int,
+	since, until time.Time,
+	limit, offset int,
 	filter *model.RequestTraceFilter,
 ) ([]*model.RequestTrace, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.listFilter = cloneRequestTraceAPIFilter(filter)
+	s.listSince = since
+	s.listUntil = until
+	s.listLimit = limit
+	s.listOffset = offset
 	return append([]*model.RequestTrace(nil), s.traces...), len(s.traces), nil
 }
 
@@ -68,6 +78,20 @@ func (s *requestTraceAPIStore) GetRequestTrace(
 		s.detailAuthTokenID = &value
 	}
 	return s.detail, nil
+}
+
+func (s *requestTraceAPIStore) GetRequestTraceQuality(
+	_ context.Context,
+	_, _ time.Time,
+	filter *model.RequestTraceFilter,
+) (*model.RequestTraceQuality, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.qualityFilter = cloneRequestTraceAPIFilter(filter)
+	if s.quality == nil {
+		return &model.RequestTraceQuality{}, nil
+	}
+	return s.quality, nil
 }
 
 func cloneRequestTraceAPIFilter(filter *model.RequestTraceFilter) *model.RequestTraceFilter {

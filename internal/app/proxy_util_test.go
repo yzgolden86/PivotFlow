@@ -212,6 +212,7 @@ func TestExtractThinkingEffortPrefersOutputConfigEffortOverThinkingType(t *testi
 
 	got := extractThinkingEffortFromJSON([]byte(`{
 		"thinking": {"type": "disabled"},
+		"reasoning": {"effort": "low"},
 		"output_config": {"effort": "high"},
 		"stream": true
 	}`))

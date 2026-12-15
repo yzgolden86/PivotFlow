@@ -126,6 +126,7 @@ func newUpstreamCheckinService(t *testing.T, adapter provider.SiteAdapter, platf
 		store: store, cipher: cipher, registry: provider.NewRegistry(adapter),
 		baseCtx: ctx, configService: config,
 	}
+	configureSiteOutcomeJournalForTest(t, service)
 	return service, account
 }
 

@@ -46,7 +46,7 @@ func (s *SQLStore) CascadeSiteSuspend(ctx context.Context, siteID int64, enable 
 			SET enabled = CASE WHEN id IN (
 				SELECT channel_id FROM site_channel_bindings
 				WHERE ownership = 'projected' AND status = 'inactive'
-			) THEN 0 ELSE 1 END, suspended_by_site = 0, updated_at = ?
+			) THEN 0 ELSE 1 END, suspended_by_site = 0, updated_at = ?, config_revision = config_revision + 1
 			WHERE suspended_by_site = 1
 			  AND id IN (
 			    SELECT b.channel_id FROM site_channel_bindings b
@@ -60,7 +60,7 @@ func (s *SQLStore) CascadeSiteSuspend(ctx context.Context, siteID int64, enable 
 	} else {
 		channelSQL = `
 			UPDATE channels
-			SET enabled = 0, suspended_by_site = 1, updated_at = ?
+			SET enabled = 0, suspended_by_site = 1, updated_at = ?, config_revision = config_revision + 1
 			WHERE enabled = 1
 			  AND id IN (
 			    SELECT b.channel_id FROM site_channel_bindings b

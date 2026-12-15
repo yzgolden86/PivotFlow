@@ -110,10 +110,12 @@ function accountCount(value: unknown): number | null {
 
 export function formatDailyDelta(value: number | null, currency: string): string {
   if (value == null || !Number.isFinite(value)) return '未知'
-  const [mantissa, exponentText] = Math.abs(value).toString().split('e')
+  const rounded = Number(value.toFixed(8))
+  const amount = rounded !== 0 && Math.abs(value - rounded) < 1e-12 ? rounded : value
+  const [mantissa, exponentText] = Math.abs(amount).toString().split('e')
   const decimals = Math.max(0, (mantissa.split('.')[1]?.length ?? 0) - Number(exponentText ?? 0))
   if (decimals > 20) return `${value > 0 ? '+' : ''}${value} ${currency || '（币种未知）'}`
-  return formatBalanceAmount(value, currency, Math.max(2, decimals), true)
+  return formatBalanceAmount(amount, currency, Math.max(2, decimals), true)
 }
 
 export function formatBalanceSampleTime(value: unknown): string {

@@ -80,6 +80,14 @@ dist
 .omx/
 /.superpowers/
 /superpowers/
+/.tmp-*.txt
+/.tmp-*.py
+/R07-LOCAL-PREVIEW.md
+/docs/research/*/l02-cli-matrix/
+/docs/research/*/l07-*smoke*/
+/docs/research/*/l07-browser-debug/
+/docs/research/*/o08-soak/
+/scripts/o08rehearsal/logs/
 .omc
 .qoder
 .workbuddy-ai/

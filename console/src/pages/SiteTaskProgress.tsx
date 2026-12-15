@@ -3,6 +3,7 @@ import { getActiveSiteTasks } from '../api'
 import OperationDetails from '../components/OperationDetails'
 import type { TaskKind } from '../siteTaskRunner'
 import { siteTaskRunner } from '../siteTasks'
+import { canForgetUnknownTask } from '../checkinRecovery'
 import { siteErrorMessage } from './siteShared'
 import { createSiteTaskDiscovery, routeTaskSummary, siteTaskCompletionKey, siteTaskNoticeState, siteTaskLabels, siteTaskRecovery, type SiteTaskScope } from './siteTaskObservation'
 import './maintenanceCheckins.css'
@@ -73,7 +74,8 @@ export function SiteTaskNotice(scope: SiteTaskScope) {
         {active.length > 0 && <button className="secondary-button" type="button" disabled={active.every((item) => item.cancelling || item.cancelRequested)} onClick={() => void act(() => Promise.all(active.map((item) => siteTaskRunner.cancel(item.target.key))))}>取消进行中操作</button>}
         {(unknown.length > 0 || error) && <button className="secondary-button" type="button" disabled={discovering} onClick={() => void act(() => discovery.refresh())}>{discovering ? '读取中' : '重新读取活动任务'}</button>}
         {unknown[0]?.taskId && <button className="secondary-button" type="button" onClick={() => void act(() => siteTaskRunner.resume(unknown[0].target.key))}>重新观察原任务</button>}
-        {unknown[0] && <button className="secondary-button" type="button" onClick={() => {
+        {unknown[0]?.target.kind === 'checkin' && <a className="secondary-button" href="#/checkins">打开待确认签到记录</a>}
+        {unknown[0] && canForgetUnknownTask(unknown[0].target.kind) && <button className="secondary-button" type="button" onClick={() => {
           if (window.confirm('请先核实上游操作结果。移除此记录后可重新发起，可能重复已经完成的操作。确认已核实并移除？')) siteTaskRunner.forgetUnknown(unknown[0].target.key)
         }}>核实后解除锁定</button>}
       </div>

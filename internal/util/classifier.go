@@ -552,16 +552,18 @@ func classifyHTTPResponseWithMetaAt(statusCode int, headers map[string][]string,
 // parseRateLimitResetHeaders 从标准 rate-limit 头部解析 reset 时间。
 // 按优先级尝试多种头部格式，返回第一个有效的未来时刻。
 // 支持的头部（按检查顺序）：
-//   - anthropic-ratelimit-requests-reset (Unix 秒)
-//   - anthropic-ratelimit-tokens-reset (Unix 秒)
-//   - x-ratelimit-reset-requests (Unix 秒)
-//   - x-ratelimit-reset (Unix 秒)
+//   - anthropic-ratelimit-requests/tokens/input-tokens/output-tokens-reset (RFC3339 或 Unix 秒)
+//   - x-ratelimit-reset-requests/tokens/project-tokens 或 x-ratelimit-reset (duration 或 Unix 秒)
 func parseRateLimitResetHeaders(headers map[string][]string, now time.Time) (time.Time, bool) {
 	// 定义待检查的头部（按优先级顺序）
 	headerNames := []string{
 		"anthropic-ratelimit-requests-reset",
 		"anthropic-ratelimit-tokens-reset",
+		"anthropic-ratelimit-input-tokens-reset",
+		"anthropic-ratelimit-output-tokens-reset",
 		"x-ratelimit-reset-requests",
+		"x-ratelimit-reset-tokens",
+		"x-ratelimit-reset-project-tokens",
 		"x-ratelimit-reset",
 	}
 
@@ -571,18 +573,28 @@ func parseRateLimitResetHeaders(headers map[string][]string, now time.Time) (tim
 				continue
 			}
 			for _, value := range values {
-				resetUnix, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-				if err != nil {
-					continue
-				}
-				until := time.Unix(resetUnix, 0)
-				if until.After(now) {
-					return ClampUpstreamResetTime(until, now), true
+				if until, ok := parseRateLimitResetValue(value, headerName, now); ok {
+					return until, true
 				}
 			}
 			// 找到匹配的头部但值不可用时，尝试下一个头部
 			break
 		}
+	}
+	return time.Time{}, false
+}
+
+func parseRateLimitResetValue(value, headerName string, now time.Time) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if resetUnix, err := strconv.ParseInt(value, 10, 64); err == nil {
+		return upstreamResetFromUnixSeconds(resetUnix, now)
+	}
+	if strings.HasPrefix(headerName, "anthropic-") {
+		if until, err := time.Parse(time.RFC3339Nano, value); err == nil && until.After(now) {
+			return ClampUpstreamResetTime(until, now), true
+		}
+	} else if duration, err := time.ParseDuration(value); err == nil && duration > 0 {
+		return ClampUpstreamResetTime(now.Add(duration), now), true
 	}
 	return time.Time{}, false
 }
@@ -665,9 +677,8 @@ func parseAnthropicRateLimitReset(headers map[string][]string, now time.Time) (t
 			if err != nil {
 				continue
 			}
-			until := time.Unix(resetUnix, 0)
-			if until.After(now) {
-				return ClampUpstreamResetTime(until, now), true
+			if until, ok := upstreamResetFromUnixSeconds(resetUnix, now); ok {
+				return until, true
 			}
 		}
 		return time.Time{}, false
@@ -948,14 +959,13 @@ func structuredScalarString(value any) string {
 
 func parseStructuredCooldownUntil(quotaErr structuredQuotaError, now time.Time) (time.Time, bool) {
 	if quotaErr.resetSeconds > 0 {
-		return ClampUpstreamResetTime(now.Add(time.Duration(quotaErr.resetSeconds)*time.Second), now), true
+		return upstreamResetAfterSeconds(quotaErr.resetSeconds, now), true
 	}
 
 	// resets_at: unix 时间戳（秒），必须在当前时刻之后
 	if quotaErr.resetsAt > 0 {
-		until := time.Unix(quotaErr.resetsAt, 0)
-		if until.After(now) {
-			return ClampUpstreamResetTime(until, now), true
+		if until, ok := upstreamResetFromUnixSeconds(quotaErr.resetsAt, now); ok {
+			return until, true
 		}
 	}
 
@@ -983,6 +993,22 @@ func parseStructuredCooldownUntil(quotaErr structuredQuotaError, now time.Time) 
 	return time.Time{}, false
 }
 
+func upstreamResetAfterSeconds(seconds int64, now time.Time) time.Time {
+	boundedSeconds := min(seconds, int64(MaxUpstreamResetDuration/time.Second))
+	return now.Add(time.Duration(boundedSeconds) * time.Second)
+}
+
+func upstreamResetFromUnixSeconds(seconds int64, now time.Time) (time.Time, bool) {
+	if seconds <= now.Unix() {
+		return time.Time{}, false
+	}
+	maximum := now.Add(MaxUpstreamResetDuration)
+	if seconds > maximum.Unix() {
+		return maximum, true
+	}
+	return time.Unix(seconds, 0), true
+}
+
 func parseRetryInCooldownUntil(message string, now time.Time) (time.Time, bool) {
 	matches := retryInDurationRegex.FindStringSubmatch(message)
 	if matches == nil {
@@ -993,7 +1019,7 @@ func parseRetryInCooldownUntil(message string, now time.Time) (time.Time, bool) 
 	if err != nil || duration <= 0 {
 		return time.Time{}, false
 	}
-	return now.Add(duration), true
+	return ClampUpstreamResetTime(now.Add(duration), now), true
 }
 
 func parseRetryAfterSecondsCooldownUntil(message string, now time.Time) (time.Time, bool) {
@@ -1002,11 +1028,11 @@ func parseRetryAfterSecondsCooldownUntil(message string, now time.Time) (time.Ti
 		return time.Time{}, false
 	}
 
-	seconds, err := strconv.Atoi(matches[1])
+	seconds, err := strconv.ParseInt(matches[1], 10, 64)
 	if err != nil || seconds <= 0 {
 		return time.Time{}, false
 	}
-	return now.Add(time.Duration(seconds) * time.Second), true
+	return upstreamResetAfterSeconds(seconds, now), true
 }
 
 func parseGlobalFixedWindowQuotaCooldownUntil(message string, now time.Time) (time.Time, bool) {
@@ -1075,7 +1101,7 @@ func parseBeijingTomorrowResetTime(message string, now time.Time) (time.Time, bo
 	loc := time.FixedZone("Asia/Shanghai", 8*60*60)
 	local := now.In(loc)
 	y, mon, d := local.Date()
-	return time.Date(y, mon, d+1, hour, minute, 0, 0, loc), true
+	return ClampUpstreamResetTime(time.Date(y, mon, d+1, hour, minute, 0, 0, loc), now), true
 }
 
 // classify404Error 根据响应体内容智能分类 404 错误

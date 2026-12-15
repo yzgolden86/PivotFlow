@@ -83,6 +83,7 @@ func TestCredentialImportFindsDifferentEditorCandidateOutcome(t *testing.T) {
 					t.Fatal("expected one uncertain or uncommitted candidate exchange")
 				}
 				previous := s.siteControl
+				defer func() { s.siteControl = previous }()
 				s.siteControl = &siteControlService{store: primary, cipher: previous.cipher, registry: previous.registry, baseCtx: ctx}
 				_, err = s.applyConfigPreview(ctx, preview.ID)
 				if err == nil {

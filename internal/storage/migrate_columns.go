@@ -12,24 +12,25 @@ import (
 // sqliteMigratableTables 允许增量迁移的SQLite表名白名单
 // 安全设计：防止SQL注入，新增表时需在此处注册
 var sqliteMigratableTables = map[string]bool{
-	"web_sessions":             true,
-	"logs":                     true,
-	"request_traces":           true,
-	"auth_tokens":              true,
-	"channel_models":           true,
-	"channel_model_cooldowns":  true,
-	"api_keys":                 true,
-	"channels":                 true,
-	"debug_logs":               true,
-	"fingerprint_test_results": true,
-	"model_fingerprints":       true,
-	"schema_migrations":        true,
-	"checkin_attempts":         true,
-	"sites":                    true,
-	"site_accounts":            true,
-	"site_channel_bindings":    true,
-	"webhook_endpoints":        true,
-	"backup_settings":          true,
+	"web_sessions":              true,
+	"logs":                      true,
+	"request_traces":            true,
+	"auth_tokens":               true,
+	"channel_models":            true,
+	"channel_model_cooldowns":   true,
+	"api_keys":                  true,
+	"channels":                  true,
+	"hybrid_channel_tombstones": true,
+	"debug_logs":                true,
+	"fingerprint_test_results":  true,
+	"model_fingerprints":        true,
+	"schema_migrations":         true,
+	"checkin_attempts":          true,
+	"sites":                     true,
+	"site_accounts":             true,
+	"site_channel_bindings":     true,
+	"webhook_endpoints":         true,
+	"backup_settings":           true,
 }
 
 type sqliteColumnDef struct {
@@ -211,6 +212,24 @@ func ensureRequestCacheHistoryColumns(ctx context.Context, db *sql.DB, dialect D
 		{"cache_reason", "VARCHAR(64) NOT NULL DEFAULT ''"},
 	} {
 		if err := ensureColumn(ctx, db, dialect, "request_traces", column.name, column.mysqlDef, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	qualityColumns := []struct {
+		name      string
+		mysqlDef  string
+		sqliteDef string
+	}{
+		{"quality_version", "INT NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"},
+		{"first_upstream_outcome", "VARCHAR(16) NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
+		{"upstream_401_count", "INT NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"},
+		{"upstream_429_count", "INT NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"},
+		{"upstream_timeout_count", "INT NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"},
+		{"upstream_ttfb_seconds", "DOUBLE NOT NULL DEFAULT 0", "REAL NOT NULL DEFAULT 0"},
+		{"client_ttft_seconds", "DOUBLE NOT NULL DEFAULT 0", "REAL NOT NULL DEFAULT 0"},
+	}
+	for _, column := range qualityColumns {
+		if err := ensureColumn(ctx, db, dialect, "request_traces", column.name, column.mysqlDef, column.sqliteDef); err != nil {
 			return err
 		}
 	}
@@ -727,6 +746,15 @@ func ensureChannelsDailyCostLimit(ctx context.Context, db *sql.DB, dialect Diale
 	return ensureColumn(ctx, db, dialect, "channels", "daily_cost_limit",
 		"DOUBLE NOT NULL DEFAULT 0",
 		"REAL NOT NULL DEFAULT 0")
+}
+
+// ensureChannelsConfigRevision adds the opaque optimistic-concurrency version
+// used by the channel editor. Existing rows become revision 1, not 0, so an
+// omitted expected revision remains distinguishable from a stale explicit one.
+func ensureChannelsConfigRevision(ctx context.Context, db *sql.DB, dialect Dialect) error {
+	return ensureColumn(ctx, db, dialect, "channels", "config_revision",
+		"BIGINT NOT NULL DEFAULT 1",
+		"INTEGER NOT NULL DEFAULT 1")
 }
 
 // ensureChannelsRPMLimit 确保channels表有rpm_limit字段（0=无限制）。

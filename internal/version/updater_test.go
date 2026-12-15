@@ -237,9 +237,10 @@ func TestUpdateManagerPreviewChannelSelectsHighestPublishedRelease(t *testing.T)
 	}
 
 	updater, err := NewUpdateManager(UpdateManagerOptions{
-		Interval:     time.Hour,
-		Channel:      ReleaseChannelPreview,
-		ApplyUpdates: true,
+		Interval:         time.Hour,
+		Channel:          ReleaseChannelPreview,
+		ApplyUpdates:     true,
+		UpgradeReadiness: o07ReadinessEvidence(ReleaseChannelPreview, map[string][]byte{"v1.1.0-beta.2": binary}),
 		ReleaseSources: []ReleaseSource{{
 			Name:            "test",
 			ReleasesURL:     server.URL + "/releases",
@@ -320,9 +321,10 @@ func TestUpdateManagerRetriesReleaseAssetPropagationFailure(t *testing.T) {
 	}
 
 	updater, err := NewUpdateManager(UpdateManagerOptions{
-		Interval:     time.Hour,
-		Channel:      ReleaseChannelPreview,
-		ApplyUpdates: true,
+		Interval:         time.Hour,
+		Channel:          ReleaseChannelPreview,
+		ApplyUpdates:     true,
+		UpgradeReadiness: o07ReadinessEvidence(ReleaseChannelPreview, map[string][]byte{"v1.1.0-beta.1": binary}),
 		RetryDelays: []time.Duration{
 			time.Millisecond,
 			time.Millisecond,
@@ -407,8 +409,9 @@ func TestUpdateManagerDoesNotRetryInvalidChecksums(t *testing.T) {
 	}
 
 	updater, err := NewUpdateManager(UpdateManagerOptions{
-		Interval:     time.Hour,
-		ApplyUpdates: true,
+		Interval:         time.Hour,
+		ApplyUpdates:     true,
+		UpgradeReadiness: o07ReadinessEvidence(ReleaseChannelStable, nil),
 		RetryDelays: []time.Duration{
 			time.Millisecond,
 			time.Millisecond,
@@ -617,6 +620,7 @@ func TestUpdateOnceReplacesPendingVersionWithNewerDownloadedRelease(t *testing.T
 	updater, err := NewUpdateManager(UpdateManagerOptions{
 		Interval:            time.Hour,
 		ApplyUpdates:        true,
+		UpgradeReadiness:    o07ReadinessEvidence(ReleaseChannelStable, binaries),
 		RestartPollInterval: time.Millisecond,
 		ReleaseSources: []ReleaseSource{{
 			Name:            "test",
@@ -718,6 +722,7 @@ func TestUpdateManagerFallsBackToNextReleaseSource(t *testing.T) {
 			updater, err := NewUpdateManager(UpdateManagerOptions{
 				Interval:            time.Hour,
 				ApplyUpdates:        true,
+				UpgradeReadiness:    o07ReadinessEvidence(ReleaseChannelStable, map[string][]byte{"v1.0.1": binary}),
 				RestartPollInterval: time.Millisecond,
 				ReleaseSources: []ReleaseSource{
 					{Name: "proxy", LatestURL: server.URL + "/proxy/latest", DownloadBaseURL: server.URL + "/proxy/releases/download"},

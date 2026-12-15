@@ -274,3 +274,15 @@ func newRawPayloadServer(t *testing.T, status int, contentType, body string) *ht
 	t.Cleanup(server.Close)
 	return server
 }
+
+func TestR07CheckinExplicitRejectionHasKnownOutcome(t *testing.T) {
+	server := newCheckinPayloadServer(t, `{"success":false,"message":"签到未开放"}`)
+	for _, adapter := range []SiteAdapter{NewNewAPI(ClientFactory{AllowPrivate: true}), NewVeloera(ClientFactory{AllowPrivate: true}), NewAnyRouter(ClientFactory{AllowPrivate: true})} {
+		t.Run(adapter.ID(), func(t *testing.T) {
+			result, err := adapter.Checkin(context.Background(), AccountRequest{BaseURL: server.URL, Credentials: Credentials{AccessToken: "synthetic", UserID: 42}})
+			if err == nil || result.Status != CheckinFailed || !result.OutcomeKnown {
+				t.Fatalf("explicit rejected response must not become ambiguous: %+v %v", result, err)
+			}
+		})
+	}
+}

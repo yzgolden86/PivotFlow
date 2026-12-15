@@ -19,6 +19,7 @@ import (
 // ChannelRequest 渠道创建/更新请求结构
 type ChannelRequest struct {
 	ExpectedOAuthModelRevision string                        `json:"expected_oauth_model_revision,omitempty"`
+	ExpectedRevision           uint64                        `json:"expected_revision,omitempty"`
 	Name                       string                        `json:"name" binding:"required"`
 	AuthType                   string                        `json:"auth_type,omitempty"`
 	APIKey                     string                        `json:"api_key"`
@@ -381,6 +382,7 @@ func (cr *ChannelRequest) ToConfig() *model.Config {
 
 	return &model.Config{
 		Name:                    strings.TrimSpace(cr.Name),
+		ExpectedRevision:        cr.ExpectedRevision,
 		AuthType:                cr.AuthType,
 		Websockets:              cr.Websockets,
 		ProtocolTransformMode:   cr.ProtocolTransformMode,
@@ -564,7 +566,8 @@ type CooldownRequest struct {
 
 // SettingUpdateRequest 系统配置更新请求
 type SettingUpdateRequest struct {
-	Value string `json:"value" binding:"required"`
+	Value            string `json:"value" binding:"required"`
+	ExpectedRevision string `json:"expected_revision,omitempty"`
 }
 
 // CheckDuplicateRequest 渠道重复检测请求

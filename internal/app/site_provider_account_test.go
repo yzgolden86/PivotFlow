@@ -435,8 +435,8 @@ func TestCheckinBalanceFreshness(t *testing.T) {
 				t.Errorf("balance before=%v, want %v", attempt.BalanceBefore, wantBefore)
 			}
 			if tt.wantPostRefresh {
-				if attempt.BalanceAfter == nil || *attempt.BalanceAfter != tt.wantBalance || attempt.BalanceDelta == nil || *attempt.BalanceDelta != tt.wantBalance-wantBefore {
-					t.Errorf("post-checkin balance/reward delta not preserved: %+v", attempt)
+				if attempt.BalanceAfter == nil || *attempt.BalanceAfter != tt.wantBalance || attempt.BalanceDelta != nil {
+					t.Errorf("cross-currency observation must preserve balance without fabricating reward delta: %+v", attempt)
 				}
 			} else if attempt.BalanceAfter != nil || attempt.BalanceDelta != nil {
 				t.Error("no successful post refresh: do not fabricate balance after or reward delta")
@@ -640,7 +640,10 @@ func TestSub2APIOpaqueExpiredTokenRefreshesReactively(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task := &model.SiteTask{ID: newSiteTaskID(), Kind: "refresh", Status: model.SiteTaskStatusRunning}
+	task := &model.SiteTask{ID: newSiteTaskID(), Kind: "refresh", Status: model.SiteTaskStatusRunning, SiteID: site.ID, SiteAccountID: account.ID, ProgressJSON: "{}"}
+	if err := srv.store.CreateSiteTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
 	srv.siteControl.refreshAccount(ctx, task, account.ID, false)
 	if task.Status != model.SiteTaskStatusSuccess || refreshCalls != 1 {
 		t.Fatalf("task=%+v refreshCalls=%d", task, refreshCalls)

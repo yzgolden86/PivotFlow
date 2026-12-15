@@ -19,6 +19,7 @@ import (
 const (
 	webhookEventLowBalance    = "low_balance"
 	webhookEventCheckinFailed = "checkin_failed"
+	webhookQueueCapacity      = 64
 )
 
 type webhookSecret struct {
@@ -57,6 +58,84 @@ type webhookPayload struct {
 	Title         string         `json:"title"`
 	Message       string         `json:"message"`
 	Data          map[string]any `json:"data"`
+}
+
+type webhookDeliveryJob struct {
+	Config    model.WebhookConfig
+	EventKey  string
+	EventType string
+	AccountID int64
+	Payload   webhookPayload
+	Sync      chan webhookDeliveryResult
+}
+
+type webhookDeliveryResult struct {
+	Attempts int
+	Err      error
+}
+
+func (s *siteControlService) ensureWebhookWorker() chan webhookDeliveryJob {
+	s.webhookInitMu.Lock()
+	defer s.webhookInitMu.Unlock()
+	if s.webhookQueue == nil {
+		s.webhookQueue = make(chan webhookDeliveryJob, webhookQueueCapacity)
+	}
+	if s.webhookStarted || s.webhookStopped {
+		return s.webhookQueue
+	}
+	parent := s.baseCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	workerCtx, cancel := context.WithCancel(parent)
+	s.webhookStarted = true
+	s.webhookCancel = cancel
+	s.webhookWg.Add(1)
+	go s.runWebhookWorker(workerCtx, s.webhookQueue)
+	return s.webhookQueue
+}
+
+func (s *siteControlService) runWebhookWorker(ctx context.Context, queue <-chan webhookDeliveryJob) {
+	defer s.webhookWg.Done()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case job, ok := <-queue:
+			if !ok {
+				return
+			}
+			result := s.deliverWebhookJob(ctx, job)
+			if job.Sync != nil {
+				select {
+				case job.Sync <- result:
+				case <-ctx.Done():
+				}
+			}
+		}
+	}
+}
+
+func (s *siteControlService) webhookRuntimeStats(now time.Time) queueRuntimeStats {
+	s.webhookInitMu.Lock()
+	queue := s.webhookQueue
+	enabled := s.webhookStarted && !s.webhookStopped
+	s.webhookInitMu.Unlock()
+	capacity := webhookQueueCapacity
+	if queue != nil {
+		capacity = cap(queue)
+	}
+	stats := queueRuntimeStats{
+		Enabled:       enabled,
+		Capacity:      capacity,
+		Dropped:       s.webhookDropped.Load(),
+		LastDroppedAt: s.webhookLastDroppedAt.Load(),
+		Operation:     s.webhookOperation.Snapshot(),
+	}
+	if enabled {
+		stats.Queued = len(queue)
+	}
+	return stats
 }
 
 func defaultWebhookConfig() *model.WebhookConfig {
@@ -283,8 +362,6 @@ func (s *siteControlService) updateWebhook(c *gin.Context) {
 }
 
 func (s *siteControlService) handleWebhookTest(c *gin.Context) {
-	s.webhookMu.Lock()
-	defer s.webhookMu.Unlock()
 	config, err := s.loadWebhookConfig(c.Request.Context())
 	if err != nil {
 		RespondError(c, http.StatusInternalServerError, err)
@@ -301,31 +378,38 @@ func (s *siteControlService) handleWebhookTest(c *gin.Context) {
 		Data:          map[string]any{},
 	}
 	target := strings.ToLower(strings.TrimSpace(c.Query("target")))
-	var attempts int
-	var sendErr error
-	if target == "telegram" {
-		attempts, sendErr = s.sendTelegram(c.Request.Context(), config, payload)
-	} else {
-		endpoint, endpointErr := s.webhookEndpoint(config)
-		if endpointErr != nil {
-			RespondErrorMsg(c, http.StatusBadRequest, endpointErr.Error())
+	if target != "telegram" {
+		if _, err := s.webhookEndpoint(config); err != nil {
+			RespondErrorMsg(c, http.StatusBadRequest, err.Error())
 			return
 		}
-		attempts, sendErr = s.webhookSender.Send(c.Request.Context(), endpoint, payload)
-	}
-	config.LastDeliveryAt = time.Now().UnixMilli()
-	config.LastDeliveryStatus, config.LastError = "success", ""
-	if sendErr != nil {
-		config.LastDeliveryStatus, config.LastError = "failed", sanitizeWebhookError(sendErr)
-	}
-	persistCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_ = s.store.UpsertWebhookConfig(persistCtx, config)
-	cancel()
-	if sendErr != nil {
-		RespondErrorMsg(c, http.StatusBadGateway, config.LastError)
+	} else if _, _, err := s.telegramCredentials(config); err != nil {
+		RespondErrorMsg(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	RespondJSON(c, http.StatusOK, gin.H{"status": "success", "attempts": attempts})
+
+	queue := s.ensureWebhookWorker()
+	resultCh := make(chan webhookDeliveryResult, 1)
+	job := webhookDeliveryJob{Config: *config, EventKey: payload.EventKey, EventType: payload.EventType, Payload: payload, Sync: resultCh}
+	select {
+	case queue <- job:
+	case <-c.Request.Context().Done():
+		RespondErrorMsg(c, http.StatusRequestTimeout, "notification_queue_timeout")
+		return
+	default:
+		RespondErrorMsg(c, http.StatusServiceUnavailable, "notification_queue_full")
+		return
+	}
+	select {
+	case result := <-resultCh:
+		if result.Err != nil {
+			RespondErrorMsg(c, http.StatusBadGateway, sanitizeWebhookError(result.Err))
+			return
+		}
+		RespondJSON(c, http.StatusOK, gin.H{"status": "success", "attempts": result.Attempts})
+	case <-c.Request.Context().Done():
+		RespondErrorMsg(c, http.StatusRequestTimeout, "notification_delivery_timeout")
+	}
 }
 
 func (s *siteControlService) sendTelegram(ctx context.Context, config *model.WebhookConfig, payload webhookPayload) (int, error) {
@@ -350,32 +434,63 @@ func notificationConfigActive(config *model.WebhookConfig) bool {
 }
 
 func (s *siteControlService) dispatchWebhookEvent(config *model.WebhookConfig, eventKey, eventType string, accountID int64, payload webhookPayload) {
-	s.webhookMu.Lock()
-	defer s.webhookMu.Unlock()
-	now := time.Now()
+	queue := s.ensureWebhookWorker()
+	resultCh := make(chan webhookDeliveryResult, 1)
+	job := webhookDeliveryJob{Config: *config, EventKey: eventKey, EventType: eventType, AccountID: accountID, Payload: payload, Sync: resultCh}
+	select {
+	case queue <- job:
+		if s.webhookInline.Load() {
+			select {
+			case result := <-resultCh:
+				_ = result
+			case <-time.After(20 * time.Second):
+			}
+		}
+		return
+	default:
+	}
+	if s.webhookDropped.Add(1) == 1 || time.Since(time.UnixMilli(s.webhookLastDroppedAt.Load())) > time.Minute {
+		s.webhookLastDroppedAt.Store(time.Now().UnixMilli())
+	}
 	state, err := s.store.GetWebhookEventState(s.baseCtx, eventKey)
 	if err != nil {
 		state = &model.WebhookEventState{EventKey: eventKey, EventType: eventType, SiteAccountID: accountID}
 	}
+	state.Status, state.LastAttemptAt = "dropped", time.Now().UnixMilli()
+	state.LastError = "notification_queue_full"
+	_ = s.store.UpsertWebhookEventState(s.baseCtx, state)
+}
+
+func (s *siteControlService) deliverWebhookJob(ctx context.Context, job webhookDeliveryJob) webhookDeliveryResult {
+	if ctx.Err() != nil {
+		return webhookDeliveryResult{Err: ctx.Err()}
+	}
+	finish := s.webhookOperation.Begin()
+	config := job.Config
+	now := time.Now()
+	state, err := s.store.GetWebhookEventState(s.baseCtx, job.EventKey)
+	if err != nil {
+		state = &model.WebhookEventState{EventKey: job.EventKey, EventType: job.EventType, SiteAccountID: job.AccountID}
+	}
 	cooldown := time.Duration(config.CooldownMinutes) * time.Minute
 	if state.LastAttemptAt > 0 && now.Sub(time.UnixMilli(state.LastAttemptAt)) < cooldown && state.Status != "resolved" {
-		return
+		finish(nil)
+		return webhookDeliveryResult{}
 	}
 	state.Status, state.LastAttemptAt, state.LastError = "sending", now.UnixMilli(), ""
 	_ = s.store.UpsertWebhookEventState(s.baseCtx, state)
 	attempts := 0
 	var deliveryErrors []string
-	delivered := 0
-	notifyCtx, cancel := context.WithTimeout(s.baseCtx, 20*time.Second)
+	expectedDeliveries := 0
+	notifyCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if config.Enabled && config.URLConfigured {
-		endpoint, endpointErr := s.webhookEndpoint(config)
+		expectedDeliveries++
+		endpoint, endpointErr := s.webhookEndpoint(&config)
 		if endpointErr == nil {
-			count, sendErr := s.webhookSender.Send(notifyCtx, endpoint, payload)
+			count, sendErr := s.webhookSender.Send(notifyCtx, endpoint, job.Payload)
 			attempts += count
-			if sendErr == nil {
-				delivered++
-			} else {
+			if sendErr != nil {
 				deliveryErrors = append(deliveryErrors, sanitizeWebhookError(sendErr))
 			}
 		} else {
@@ -383,11 +498,10 @@ func (s *siteControlService) dispatchWebhookEvent(config *model.WebhookConfig, e
 		}
 	}
 	if config.TelegramEnabled && config.TelegramConfigured {
-		count, sendErr := s.sendTelegram(notifyCtx, config, payload)
+		expectedDeliveries++
+		count, sendErr := s.sendTelegram(notifyCtx, &config, job.Payload)
 		attempts += count
-		if sendErr == nil {
-			delivered++
-		} else {
+		if sendErr != nil {
 			deliveryErrors = append(deliveryErrors, sanitizeWebhookError(sendErr))
 		}
 	}
@@ -395,7 +509,7 @@ func (s *siteControlService) dispatchWebhookEvent(config *model.WebhookConfig, e
 	if len(deliveryErrors) > 0 {
 		deliveryErr = errors.New(strings.Join(deliveryErrors, "; "))
 	}
-	if delivered == 0 && deliveryErr == nil {
+	if expectedDeliveries == 0 && deliveryErr == nil {
 		deliveryErr = errors.New("notification_not_configured")
 	}
 	state.Attempts += attempts
@@ -408,7 +522,9 @@ func (s *siteControlService) dispatchWebhookEvent(config *model.WebhookConfig, e
 		config.LastDeliveryStatus, config.LastError = "failed", state.LastError
 	}
 	_ = s.store.UpsertWebhookEventState(s.baseCtx, state)
-	_ = s.store.UpsertWebhookConfig(s.baseCtx, config)
+	_ = s.store.UpsertWebhookConfig(s.baseCtx, &config)
+	finish(deliveryErr)
+	return webhookDeliveryResult{Attempts: attempts, Err: deliveryErr}
 }
 
 func (s *siteControlService) evaluateLowBalance(account *model.SiteAccount, site *model.Site) {

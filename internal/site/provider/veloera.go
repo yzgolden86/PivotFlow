@@ -117,7 +117,7 @@ func (p *Veloera) Checkin(ctx context.Context, req AccountRequest) (CheckinResul
 		return CheckinResult{Status: CheckinSuccess, RewardText: checkinRewardText(payload.Data), Message: message}, nil
 	}
 	failure := responseError(payload, http.StatusOK)
-	return CheckinResult{Status: checkinStatusFromCode(ErrorCode(failure)), Message: message}, failure
+	return CheckinResult{OutcomeKnown: true, Status: checkinStatusFromCode(ErrorCode(failure)), Message: message}, failure
 }
 
 // CheckedInToday reports whether the credential already checked in today.

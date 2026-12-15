@@ -108,6 +108,24 @@ class HistoryData(RefinementData):
             else:
                 self.fulfill(route, history_stats(self._history_items(query)))
             return
+        if path == '/admin/request-traces/quality':
+            self.calls.append({'path': path, 'method': route.request.method, 'query': query})
+            items = self._history_items(query)
+            empty_percentiles = {'samples': 0, 'p50': None, 'p90': None, 'p95': None}
+            self.fulfill(route, {
+                'requests': len(items), 'known_requests': 0, 'unknown_requests': len(items),
+                'first_attempt_successes': 0, 'first_attempt_failures': 0,
+                'first_attempt_canceled': 0, 'first_attempt_no_upstream': 0,
+                'recovered_requests': 0, 'final_successes': 0, 'final_errors': 0,
+                'final_canceled': 0, 'upstream_401': 0, 'upstream_429': 0,
+                'upstream_timeouts': 0, 'cache_hits': 0, 'no_upstream_requests': 0,
+                'latency': {'sample_limit': 2000, 'truncated': False,
+                            'success_duration': empty_percentiles,
+                            'upstream_ttfb': empty_percentiles,
+                            'client_ttft': empty_percentiles},
+                'groups': [], 'group_limit': 12, 'groups_truncated': False,
+            })
+            return
         if path.startswith('/admin/request-traces/'):
             self.calls.append({'path': path, 'method': route.request.method, 'query': query})
             request_id = path.rsplit('/', 1)[-1]

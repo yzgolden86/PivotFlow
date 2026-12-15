@@ -46,8 +46,10 @@ func TestRegisteredSystemSettingsHaveRuntimeConsumers(t *testing.T) {
 		// 消费方真的会在保存后重建派生状态 —— 见 Server.applyLiveSettings。
 		// 否则只是把「重启后生效」变成「永远不生效」，后者更难发现。
 		liveSettings := map[string]bool{
-			"auto_refresh_interval_seconds": true,
-			modelAliasGroupsSettingKey:      true,
+			"auto_refresh_interval_seconds":       true,
+			modelAliasGroupsSettingKey:            true,
+			model.ModelCatalogOverridesSettingKey: true,
+			model.ModelRoutePoliciesSettingKey:    true,
 		}
 		wantRestart := !liveSettings[setting.Key]
 		if activation.requiresRestart != wantRestart {

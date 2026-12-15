@@ -16,6 +16,7 @@ import {
   cacheReasonLabel,
   createRequestCacheCoordinator,
 } from './requestCache'
+import { requestCacheSavings } from './requestCacheSavings'
 import HelpTip from '../components/HelpTip'
 import type {
   RequestCacheCoordinator,
@@ -117,6 +118,7 @@ function RequestCacheObservationView({ observation, stale }: { observation: Requ
   const { config, stats } = observation
   const reasonEntries = Object.entries(stats.reasons).filter(([, count]) => count > 0)
   const invalidationEntries = Object.entries(stats.invalidations).filter(([, count]) => count > 0)
+  const savings = requestCacheSavings(stats)
 
   return <div className={`request-cache-readout${stale ? ' is-stale' : ''}`}>
     <div className="request-cache-status-line">
@@ -159,6 +161,12 @@ function RequestCacheObservationView({ observation, stale }: { observation: Requ
       <CacheMetric label="写入" value={stats.stored} detail="成功保存的安全响应" icon={Database} />
     </div>
 
+    <section className="request-cache-savings" aria-label="请求缓存收益">
+      <SavingsMetric label="适用比例" metric={savings.eligibility} icon={Gauge} />
+      <SavingsMetric label="避免时延" metric={savings.latency} icon={Clock3} />
+      <SavingsMetric label="避免记账金额" metric={savings.cost} icon={ShieldCheck} />
+    </section>
+
     <div className="request-cache-ledger">
       <section>
         <div className="request-cache-section-title"><div><TimerReset size={17} /><h4>条目流转</h4></div><span>本次进程累计</span></div>
@@ -188,10 +196,24 @@ function RequestCacheObservationView({ observation, stale }: { observation: Requ
       <footer className="request-cache-footnote">
       <span>统计计数器只表示当前进程；重启后清零。</span>
       <span>条目数包含仍驻留的过期项；正文与捕获容量分开计量。</span>
+      <span>时延收益按首次填充请求耗时减去本次命中请求耗时，只有至少 1 ms 的正收益才累计；金额按首次填充的本地记账口径估算，不是账单。</span>
+      <span>命中保留原响应 usage；下游 SDK 不应把复用响应当作新增 token。</span>
+      <span>未知价目、未知耗时、低于显示精度或非正收益不按 0 计，面板会明确显示未知或无法计价。</span>
       <span>管理读取不会触发清理、探测数据库或执行维护。</span>
       </footer>
     </details>
   </div>
+}
+
+function SavingsMetric({ label, metric, icon: Icon }: {
+  label: string
+  metric: { value: string; detail: string; known: boolean }
+  icon: typeof Activity
+}) {
+  return <article className={metric.known ? 'is-known' : 'is-unknown'}>
+    <div><span><Icon size={15} aria-hidden="true" />{label}<HelpTip label={label} text={metric.detail} /></span><strong>{metric.value}</strong></div>
+    <p>{metric.detail}</p>
+  </article>
 }
 
 function CapacityMeter({ label, value, capacity, format, detail }: {

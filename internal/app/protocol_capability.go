@@ -1,6 +1,9 @@
 package app
 
 import (
+	"encoding/json"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +17,13 @@ const unsupportedProtocolCapabilityTTL = 10 * time.Minute
 // 与「无缓存条目」（尚未探测，get 返回 known=false）区分开。
 const protocolUnsupported protocol.Protocol = ""
 
+var negatedEnglishProtocolUnavailability = regexp.MustCompile(`(?i)\b(?:not(?:\s+(?:currently|yet|actually|presently))?(?:\s+been)?|(?:isn['’]t|aren['’]t|wasn['’]t|weren['’]t)(?:\s+(?:currently|yet|actually|presently))?(?:\s+been)?|(?:hasn['’]t|haven['’]t|hadn['’]t)(?:\s+(?:currently|yet|actually|presently))?\s+been)\s+(?:disabled|unavailable|unsupported)\b`)
+
+var (
+	englishResponsesModelRejection = regexp.MustCompile(`(?i)\bmodel\b[^\n]{0,96}\b(?:does\s+not|doesn['’]t|is\s+not|isn['’]t|not)\s+support\b[^.\n]{0,96}/v1/responses\b`)
+	chineseResponsesModelRejection = regexp.MustCompile(`模型[^。\n]{0,48}不支持[^。\n]{0,48}/v1/responses\b`)
+)
+
 var automaticFallbackProtocolOrder = [...]protocol.Protocol{
 	protocol.OpenAI,
 	protocol.Anthropic,
@@ -26,6 +36,177 @@ var localFallbackProtocolOrder = [...]protocol.Protocol{
 	protocol.Codex,
 	protocol.OpenAI,
 	protocol.Gemini,
+}
+
+func explicitProtocolFallbackHint(body []byte, upstreamPath string) bool {
+	lowerBody := strings.ToLower(string(body))
+	current, alternate := "", ""
+	switch {
+	case strings.Contains(upstreamPath, "/v1/responses"):
+		current, alternate = "/v1/responses", "/v1/chat/completions"
+	case strings.Contains(upstreamPath, "/v1/chat/completions"):
+		current, alternate = "/v1/chat/completions", "/v1/responses"
+	default:
+		return false
+	}
+	currentIndex := strings.Index(lowerBody, current)
+	alternateIndex := strings.Index(lowerBody, alternate)
+	if currentIndex < 0 || alternateIndex <= currentIndex {
+		return false
+	}
+	contextStart := max(0, currentIndex-96)
+	currentContext := lowerBody[contextStart:alternateIndex]
+	if containsNegatedProtocolUnavailability(currentContext) {
+		return false
+	}
+	if containsAnyText(currentContext,
+		"is supported", "is available", "is enabled", "still works", "remains supported",
+	) ||
+		containsAffirmativeAvailability(currentContext, "可用") ||
+		containsAffirmativeAvailability(currentContext, "受支持") {
+		return false
+	}
+	disabled := containsAnyText(currentContext,
+		"已停用", "已禁用", "不可用", "未可用", "不支持", "未受支持",
+		"disabled", "unsupported", "not supported", "not available", "unavailable", "not enabled",
+	)
+	if !disabled {
+		return false
+	}
+	recommendationStart := currentIndex + len(current)
+	recommendationEnd := min(len(lowerBody), alternateIndex+len(alternate)+48)
+	recommendationContext := lowerBody[recommendationStart:recommendationEnd]
+	recommended := containsAnyText(recommendationContext,
+		"请改用", "请使用", "请调用", "改用", "切换到",
+		"please use", "please switch", "switch to", "use "+alternate,
+	)
+	return disabled && recommended
+}
+
+func containsNegatedProtocolUnavailability(value string) bool {
+	return negatedEnglishProtocolUnavailability.MatchString(value) ||
+		containsAnyText(value,
+			"并非不可用", "并非不可支持", "并非不支持",
+			"并不是不可用", "并不是不支持", "不是不可用", "不是不支持",
+			"未停用", "尚未停用", "并未停用", "没有被停用",
+		)
+}
+
+func containsAffirmativeAvailability(value, marker string) bool {
+	for offset := 0; offset < len(value); {
+		index := strings.Index(value[offset:], marker)
+		if index < 0 {
+			return false
+		}
+		index += offset
+		prefix := strings.TrimSpace(value[:index])
+		if !strings.HasSuffix(prefix, "不") && !strings.HasSuffix(prefix, "未") {
+			return true
+		}
+		offset = index + len(marker)
+	}
+	return false
+}
+
+func containsAnyText(value string, candidates ...string) bool {
+	for _, candidate := range candidates {
+		if strings.Contains(value, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+func isResponsesModelUnsupportedError(body []byte) bool {
+	fields, ok := parseProtocolErrorFields(body)
+	if !ok {
+		return false
+	}
+	for _, code := range fields.codes {
+		if strings.EqualFold(strings.TrimSpace(code), "RESPONSES_MODEL_NOT_SUPPORTED") {
+			return true
+		}
+	}
+	for _, message := range fields.messages {
+		lowerMessage := strings.ToLower(message)
+		if strings.EqualFold(strings.TrimSpace(message), "RESPONSES_MODEL_NOT_SUPPORTED") ||
+			strings.Contains(lowerMessage, "model does not support responses") ||
+			strings.Contains(lowerMessage, "模型不支持 responses api") {
+			return true
+		}
+	}
+	return false
+}
+
+// isResponsesModelScopedProtocolRejection distinguishes a model-specific
+// Responses refusal from an endpoint-wide protocol rejection. Only the latter
+// may teach the URL capability cache that Responses is unavailable.
+func isResponsesModelScopedProtocolRejection(body []byte) bool {
+	fields, ok := parseProtocolErrorFields(body)
+	if !ok {
+		return false
+	}
+	for _, message := range fields.messages {
+		message = strings.TrimSpace(message)
+		if englishResponsesModelRejection.MatchString(message) ||
+			chineseResponsesModelRejection.MatchString(message) {
+			return true
+		}
+	}
+	return false
+}
+
+func isResponsesEndpointUnsupportedError(body []byte) bool {
+	fields, ok := parseProtocolErrorFields(body)
+	if !ok {
+		return false
+	}
+	for _, code := range append(fields.codes, fields.messages...) {
+		switch strings.ToLower(strings.TrimSpace(code)) {
+		case "endpoint_disabled", "responses_endpoint_disabled":
+			return true
+		}
+	}
+	return false
+}
+
+type protocolErrorFields struct {
+	codes    []string
+	messages []string
+}
+
+func parseProtocolErrorFields(body []byte) (protocolErrorFields, bool) {
+	var payload struct {
+		Code     string          `json:"code"`
+		Message  string          `json:"message"`
+		Error    json.RawMessage `json:"error"`
+		Response struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return protocolErrorFields{}, false
+	}
+	codes := []string{payload.Code}
+	messages := []string{payload.Message}
+	var errorObject struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(payload.Error, &errorObject) == nil {
+		codes = append(codes, errorObject.Code)
+		messages = append(messages, errorObject.Message)
+	}
+	var errorString string
+	if json.Unmarshal(payload.Error, &errorString) == nil {
+		messages = append(messages, errorString)
+	}
+	codes = append(codes, payload.Response.Error.Code)
+	messages = append(messages, payload.Response.Error.Message)
+	return protocolErrorFields{codes: codes, messages: messages}, true
 }
 
 func supportsProtocolCandidate(client, upstream protocol.Protocol, family protocol.RequestFamily) bool {
@@ -111,11 +292,18 @@ func protocolCandidatesForURL(
 			}
 		}
 	default:
+		// OpenAI Chat is the legacy compatibility surface. When the client uses
+		// it, negotiate the modern Responses API first, then retain Chat as the
+		// compatibility fallback before other supported transformations.
+		if !declared && clientProtocol == protocol.OpenAI && requestFamily == protocol.RequestFamilyChatCompletions {
+			appendIfSupported(protocol.Codex)
+		}
 		if protocol.IsValid(clientProtocol) {
 			appendIfSupported(clientProtocol)
 		}
 		for _, upstream := range automaticFallbackProtocolOrder {
-			if upstream == clientProtocol {
+			if upstream == clientProtocol ||
+				(!declared && clientProtocol == protocol.OpenAI && requestFamily == protocol.RequestFamilyChatCompletions && upstream == protocol.Codex) {
 				continue
 			}
 			appendIfSupported(upstream)

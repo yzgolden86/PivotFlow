@@ -64,6 +64,11 @@ func (s *siteControlService) dailyAnnouncementMinute() int {
 }
 
 func (s *Server) startSiteScheduler() {
+	s.modelCatalogSyncMu.Lock()
+	defer s.modelCatalogSyncMu.Unlock()
+	if s.isShuttingDown.Load() || !s.siteSchedulerStarted.CompareAndSwap(false, true) {
+		return
+	}
 	if s.siteControl == nil {
 		return
 	}
@@ -206,6 +211,9 @@ func checkinRetryDue(attempt *model.CheckinAttempt, now time.Time) (bool, string
 	}
 	if checkinSettled(attempt.Status) {
 		return false, "settled"
+	}
+	if attempt.Status == "unknown" || attempt.Status == "in_flight" || attempt.Status == "running" {
+		return false, "outcome_unknown"
 	}
 	if attempt.Status == model.SiteTaskStatusCancelled {
 		return false, "cancelled"

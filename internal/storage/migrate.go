@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/yzgolden86/PivotFlow/internal/model"
 	"github.com/yzgolden86/PivotFlow/internal/storage/schema"
 )
 
@@ -17,6 +18,7 @@ const (
 	modelFingerprintNameMaxRunes           = 191
 	defaultAntigravitySensitiveWords       = `["API","proxy","Claude","Anthropic"]`
 	previousAntigravitySensitiveWords      = `["API","proxy"]`
+	defaultLogAutoRefreshIntervalSeconds   = "5"
 )
 
 // Dialect 数据库方言
@@ -64,6 +66,7 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 		schema.DefineAPIKeysTable,
 		schema.DefineChannelModelsTable,
 		schema.DefineChannelModelCooldownsTable,
+		schema.DefineChannelCostEventsTable,
 		schema.DefineChannelURLStatesTable,
 		schema.DefineAuthTokensTable,
 		schema.DefineTokenSettlementsTable,
@@ -82,6 +85,10 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 		schema.DefineSiteChannelBindingsTable,
 		schema.DefineSiteTasksTable,
 		schema.DefineSiteTaskLeasesTable,
+		schema.DefineSiteOutcomeReceiptsTable,
+		schema.DefineSiteOutcomeTargetTombstonesTable,
+		schema.DefineSiteAccountNativeQuotasTable,
+		schema.DefineSiteCheckinDecisionsTable,
 		schema.DefineSiteCredentialExchangesTable,
 		schema.DefineChannelCredentialExchangesTable,
 		schema.DefineWebhookEndpointsTable,
@@ -89,6 +96,10 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 		schema.DefineBackupSettingsTable,
 		schema.DefineLogsTable,
 		schema.DefineRequestTracesTable,
+		schema.DefineHybridReplicationOutboxTable,
+		schema.DefineHybridReplicationCursorsTable,
+		schema.DefineHybridReplicationReceiptsTable,
+		schema.DefineHybridChannelTombstonesTable,
 		schema.DefineDebugLogsTable,
 		schema.DefineModelFingerprintsTable,
 		schema.DefineFingerprintTestResultsTable,
@@ -144,6 +155,9 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 			}
 		}
 		if tb.Name() == "checkin_attempts" {
+			if err := ensureColumn(ctx, db, dialect, "checkin_attempts", "task_id", "VARCHAR(64) NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
 			if err := ensureCheckinAttemptBalanceColumns(ctx, db, dialect); err != nil {
 				return fmt.Errorf("migrate checkin_attempts balance columns: %w", err)
 			}
@@ -159,6 +173,16 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 			}
 			if err := ensureSitesCheckinMethodColumns(ctx, db, dialect); err != nil {
 				return fmt.Errorf("migrate sites check-in method columns: %w", err)
+			}
+		}
+		if tb.Name() == "channels" {
+			if err := ensureChannelsConfigRevision(ctx, db, dialect); err != nil {
+				return fmt.Errorf("migrate channels config_revision: %w", err)
+			}
+		}
+		if tb.Name() == "hybrid_channel_tombstones" {
+			if err := ensureColumn(ctx, db, dialect, tb.Name(), "last_config_revision", "BIGINT NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return fmt.Errorf("migrate channel revision tombstones: %w", err)
 			}
 		}
 		if tb.Name() == "webhook_endpoints" {
@@ -680,7 +704,9 @@ func initDefaultSettings(ctx context.Context, db *sql.DB, dialect Dialect) error
 		{"gemini_first_byte_timeout", "0", "duration", "Gemini流式请求首个有效内容超时(秒,0=使用全局upstream_first_byte_timeout)", "0"},
 		{"gemini_non_stream_timeout", "0", "duration", "Gemini非流式请求超时(秒,0=使用全局non_stream_timeout)", "0"},
 		{"route_strategy", "balanced", "string", "渠道选择策略(balanced=同优先级内按权重均衡轮询；sticky=沿用上次成功的渠道，失败后才切换)", "balanced"},
+		{model.ModelRoutePoliciesSettingKey, "[]", "json", "按统一模型组保存的路由实验策略(JSON数组；默认空数组保持原选路)", "[]"},
 		{"model_alias_groups", "[]", "json", "全局统一模型名称映射(JSON数组，canonical为统一名称，aliases为上游名称)", "[]"},
+		{"model_catalog_overrides", `{"version":1,"records":{}}`, "json", "模型事实人工元数据覆盖（独立于模型权限与计费）", `{"version":1,"records":{}}`},
 		{"request_cache_enabled", "false", "bool", "可选网关响应缓存；默认关闭，客户端还需显式选择", "false"},
 		{"request_cache_ttl_seconds", "60", "int", "响应缓存有效期(秒，5–3600)", "60"},
 		{"request_cache_max_entries", "256", "int", "响应缓存最大条目数(1–4096)", "256"},
@@ -712,7 +738,7 @@ func initDefaultSettings(ctx context.Context, db *sql.DB, dialect Dialect) error
 		{"debug_log_enabled", "false", "bool", "启用Debug日志(记录上游请求/响应原始数据)", "false"},
 		{"debug_log_retention_minutes", "2", "int", "Debug日志保留时长(分钟,1-1440)", "2"},
 		// 前端自动刷新
-		{"auto_refresh_interval_seconds", "0", "int", "页面自动刷新间隔(秒,0=禁用,建议≥30;有对话框打开时跳过本次刷新)", "0"},
+		{"auto_refresh_interval_seconds", defaultLogAutoRefreshIntervalSeconds, "int", "页面自动刷新间隔(秒,0=禁用;默认5秒;有对话框打开时跳过本次刷新)", defaultLogAutoRefreshIntervalSeconds},
 		// Responses WebSocket
 		{"responses_ws_max_sessions", "32", "int", "Responses WebSocket execution session limit (process-wide, 0 = use default 32)", "32"},
 		{"responses_ws_session_ttl_minutes", "15", "int", "Responses WebSocket idle session retention (minutes, >= 1)", "15"},
@@ -734,6 +760,36 @@ func initDefaultSettings(ctx context.Context, db *sql.DB, dialect Dialect) error
 	for _, s := range settings {
 		if _, err := db.ExecContext(ctx, rebindIfPostgres(dialect, query), s.key, s.value, s.valueType, s.desc, s.defaultVal); err != nil {
 			return fmt.Errorf("insert default setting %s: %w", s.key, err)
+		}
+	}
+
+	// 旧版本的日志刷新默认值是 0，导致升级后的日志页看起来失去了自动刷新。
+	// 只迁移仍然保持旧默认值的记录；用户后来显式设置的 0 会在 metadata 已是 5 时保留。
+	{
+		keyCol := quoteKeyIdent(dialect)
+		//nolint:gosec // G201: keyCol 仅为 "key" 或 "`key`"，由内部逻辑控制
+		valueSQL := fmt.Sprintf("UPDATE system_settings SET value = ? WHERE %s = ? AND value = ? AND default_value = ?", keyCol)
+		if _, err := db.ExecContext(
+			ctx,
+			rebindIfPostgres(dialect, valueSQL),
+			defaultLogAutoRefreshIntervalSeconds,
+			"auto_refresh_interval_seconds",
+			"0",
+			"0",
+		); err != nil {
+			return fmt.Errorf("migrate setting value auto_refresh_interval_seconds: %w", err)
+		}
+		//nolint:gosec // G201: keyCol 仅为 "key" 或 "`key`"，由内部逻辑控制
+		metaSQL := fmt.Sprintf("UPDATE system_settings SET description = ?, default_value = ?, value_type = ? WHERE %s = ?", keyCol)
+		if _, err := db.ExecContext(
+			ctx,
+			rebindIfPostgres(dialect, metaSQL),
+			"页面自动刷新间隔(秒,0=禁用;默认5秒;有对话框打开时跳过本次刷新)",
+			defaultLogAutoRefreshIntervalSeconds,
+			"int",
+			"auto_refresh_interval_seconds",
+		); err != nil {
+			return fmt.Errorf("refresh setting metadata auto_refresh_interval_seconds: %w", err)
 		}
 	}
 

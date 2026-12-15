@@ -1,8 +1,8 @@
 export type DashboardRange = 'today' | 'this_week' | 'this_month'
 
 export type RuntimeHealthState = 'blocked' | 'error' | 'warning' | 'working' | 'healthy' | 'idle' | 'disabled' | 'unknown'
-export type RuntimeComponentId = 'billing' | 'request_history' | 'logs' | 'token_stats' | 'log_replication' | 'trace_replication' | 'cache_sync' | 'log_cleanup' | 'debug_cleanup' | 'startup_recovery' | 'websocket'
-export type RuntimeHealthReason = 'not_enabled' | 'awaiting_work' | 'processing' | 'write_failed' | 'queue_pressure' | 'recent_drop' | 'ready' | 'shutting_down' | 'billing_blocked' | 'billing_unpersisted' | 'settlement_failed' | 'journal_failed' | 'billing_backlog' | 'pending_settlement' | 'replication_failed' | 'cache_sync_failed' | 'cache_needs_reconcile' | 'cleanup_failed' | 'debug_disabled_cleared' | 'retention_disabled' | 'not_hybrid' | 'storage_unknown' | 'recovery_unobserved' | 'configuration_recovery_failed' | 'history_recovery_failed' | 'restoring' | 'no_sessions' | 'websocket_pressure' | 'replication_unobserved' | 'unknown'
+export type RuntimeComponentId = 'billing' | 'request_history' | 'logs' | 'token_stats' | 'log_replication' | 'trace_replication' | 'hybrid_replication' | 'cache_sync' | 'log_cleanup' | 'debug_cleanup' | 'startup_recovery' | 'websocket'
+export type RuntimeHealthReason = 'not_enabled' | 'awaiting_work' | 'processing' | 'write_failed' | 'queue_pressure' | 'recent_drop' | 'ready' | 'shutting_down' | 'billing_blocked' | 'billing_unpersisted' | 'settlement_failed' | 'journal_failed' | 'billing_backlog' | 'pending_settlement' | 'replication_failed' | 'replication_gap' | 'cache_sync_failed' | 'cache_needs_reconcile' | 'cleanup_failed' | 'debug_disabled_cleared' | 'retention_disabled' | 'not_hybrid' | 'storage_unknown' | 'recovery_unobserved' | 'configuration_recovery_failed' | 'history_recovery_failed' | 'restoring' | 'no_sessions' | 'websocket_pressure' | 'replication_unobserved' | 'unknown'
 export type RuntimeFreshness = 'current' | 'paused' | 'stale' | 'unavailable'
 
 export interface RuntimeOperationStats {
@@ -173,6 +173,8 @@ export interface RequestCacheStats {
   expired_entries: number
   captures: number
   capture_bytes: number
+  requests: number
+  eligible: number
   lookups: number
   hits: number
   misses: number
@@ -183,6 +185,12 @@ export interface RequestCacheStats {
   evicted: number
   rejected: number
   clears: number
+  saved_latency_ms: number
+  saved_cost_micro_usd: number
+  savings_latency_hits: number
+  savings_latency_unknown_hits: number
+  savings_cost_hits: number
+  savings_cost_unknown_hits: number
   invalidations: Record<RequestCacheInvalidationReason, number>
   reasons: Record<RequestCacheReason, number>
   last_invalidation_reason: RequestCacheInvalidationReason | ''
@@ -207,8 +215,20 @@ export interface RuntimeMetrics {
   token_failure_stats: RuntimeQueueStats
   cleanup: { logs: RuntimeCleanupStats; debug_logs: RuntimeCleanupStats }
   storage: RuntimeStorageStats
+  hybrid_replication: RuntimeHybridReplicationStats
   responses_websocket: RuntimeWebsocketStats
   request_cache?: RequestCacheObservation | null
+}
+
+export interface RuntimeHybridReplicationStats {
+  enabled: boolean
+  state_unavailable?: boolean
+  gap_count: number
+  oldest_missing_at: number
+  outbox_pending: number
+  durable_cursor_lane: string
+  settlement_separate: boolean
+  local_history_authority: boolean
 }
 
 export interface DashboardTotals {
@@ -399,6 +419,7 @@ export interface ChannelCooldown {
 
 export interface Channel {
   id: number
+  revision?: number
   name: string
   source?: string
   site_sync_ownership?: 'projected' | 'manual'
@@ -566,6 +587,7 @@ export interface ChannelRouteDiagnostic {
 	higher_priority_count: number
 	same_priority_count: number
 	estimated_traffic_share: number
+	policy_experiment?: ModelRoutePolicyChannelExperiment
 	actual_requests: number
 	actual_share: number
 	reasons: RouteDiagnosticReason[]
@@ -598,6 +620,145 @@ export interface RouteDiagnosticResponse {
 	token: RouteDiagnosticToken
 }
 
+export type CatalogFieldStatus = 'known' | 'unknown' | 'unsupported' | 'stale' | 'conflict'
+
+export interface CatalogEvidence {
+  source: string
+  observed_at?: string
+  stale?: boolean
+  detail?: string
+}
+
+export interface CatalogField<T> {
+  value: T
+  status: CatalogFieldStatus
+  evidence?: CatalogEvidence[]
+}
+
+export interface ModelCatalogPricing {
+  status: CatalogFieldStatus
+  currency?: string
+  kind: 'token' | 'call' | 'mixed' | 'unknown'
+  input_price: number | null
+  output_price: number | null
+  cache_read_price: number | null
+  cache_write_price: number | null
+  per_call_price: number | null
+  tiers: { max_input_tokens: number; input_price: number; output_price: number; cache_read_price: number | null }[] | null
+  sources?: CatalogEvidence[]
+  observed_at?: string
+  stale?: boolean
+}
+
+export interface ModelCatalogFact {
+  model: string
+  canonical_model: string
+  aliases?: string[]
+  alias_count: number
+  variant_family?: string
+  sources: CatalogEvidence[]
+  configured_channels: number
+  enabled_channels: number
+  provider: CatalogField<string>
+  capabilities: {
+    input_modalities: CatalogField<string[] | null>
+    output_modalities: CatalogField<string[] | null>
+    context_tokens: CatalogField<number>
+    max_output_tokens: CatalogField<number>
+    tools: CatalogField<boolean>
+    structured_output: CatalogField<boolean>
+    reasoning: CatalogField<boolean>
+    translation_thinking: CatalogField<boolean>
+  }
+  pricing: ModelCatalogPricing
+  override?: { revision: number; fields: string[]; updated_at: string }
+}
+
+export interface ModelCatalogResponse {
+  version: number
+  items: ModelCatalogFact[]
+  total: number
+  offset: number
+  limit: number
+  observed_at: string
+  catalog_fetched_at?: string
+  catalog_source: string
+  providers: string[]
+  scope?: ModelRouteDiagnosticResponse
+}
+
+export interface ModelCatalogFilters {
+  search?: string
+  provider?: string
+  pricing_status?: string
+  capability?: string
+  source?: string
+  free_only?: boolean
+  model?: string
+  client_protocol?: string
+  token_id?: string
+  limit?: number
+  offset?: number
+}
+
+export interface CatalogOverrideField<T> {
+  status: 'known' | 'unknown' | 'unsupported'
+  value: T
+}
+
+export interface CatalogOverridePricing {
+  status: 'known' | 'unknown'
+  kind?: 'token' | 'call' | 'mixed' | 'unknown'
+  currency?: string
+  input_price?: number
+  output_price?: number
+  cache_read_price?: number
+  cache_write_price?: number
+  per_call_price?: number
+  tiers?: { max_input_tokens: number; input_price?: number; output_price?: number; cache_read_price?: number }[]
+}
+
+export interface CatalogOverrideFields {
+  provider?: CatalogOverrideField<string>
+  input_modalities?: CatalogOverrideField<string[]>
+  output_modalities?: CatalogOverrideField<string[]>
+  context_tokens?: CatalogOverrideField<number>
+  max_output_tokens?: CatalogOverrideField<number>
+  tools?: CatalogOverrideField<boolean>
+  structured_output?: CatalogOverrideField<boolean>
+  reasoning?: CatalogOverrideField<boolean>
+  pricing?: CatalogOverridePricing
+}
+
+export interface CatalogOverrideHistory {
+  revision: number
+  updated_at: string
+  note?: string
+  previous: CatalogOverrideFields
+}
+
+export interface CatalogOverrideRecord {
+  version: number
+  model: string
+  revision: number
+  fields: CatalogOverrideFields
+  updated_at?: string
+  note?: string
+  history: CatalogOverrideHistory[]
+}
+
+export interface CatalogOverrideUpdate {
+  model: string
+  expected_revision: number
+  fields: CatalogOverrideFields
+  note?: string
+}
+
+export interface CatalogOverrideSaveResult {
+  record: CatalogOverrideRecord
+  replica_degraded: boolean
+}
+
 export interface ModelRouteInventoryItem {
   model: string
   kind: 'model' | 'group' | 'wildcard'
@@ -613,6 +774,74 @@ export interface ModelRouteInventory {
   total: number
   offset: number
   limit: number
+}
+
+export type ModelRoutePolicyMode = 'shadow' | 'enabled'
+export type ModelRoutePolicyPreset = 'balanced' | 'manual' | 'reliability' | 'latency' | 'cost'
+
+export interface ModelRoutePolicyWeight {
+  channel_id: number
+  multiplier: number
+}
+
+export interface ModelRoutePolicyRecord {
+  model: string
+  mode: ModelRoutePolicyMode
+  preset: ModelRoutePolicyPreset
+  min_samples: number
+  hysteresis_percent: number
+  weights?: ModelRoutePolicyWeight[]
+}
+
+export interface ModelRoutePolicyView {
+  version: number
+  model: string
+  canonical_model: string
+  revision: string
+  policy: ModelRoutePolicyRecord | null
+  defaults: ModelRoutePolicyRecord
+}
+
+export interface ModelRoutePolicySaveRequest {
+  model: string
+  mode: ModelRoutePolicyMode
+  preset: ModelRoutePolicyPreset
+  min_samples: number
+  hysteresis_percent: number
+  weights: ModelRoutePolicyWeight[]
+  expected_revision: string
+}
+
+export interface ModelRoutePolicyChannelExperiment {
+  configured: boolean
+  mode: ModelRoutePolicyMode
+  preset: ModelRoutePolicyPreset
+  status: string
+  reason: string
+  baseline_weight: number
+  weight_multiplier: number
+  effective_weight: number
+  baseline_share: number
+  effective_share: number
+  reference_cost_usd?: number
+  cheapest_known_cost_usd?: number
+  health_sample_count: number
+  ttfb_sample_count: number
+  average_ttfb_seconds: number
+  reference_model?: string
+  hysteresis_applied: boolean
+}
+
+export interface ModelRoutePolicyExperiment {
+  configured: boolean
+  model: string
+  mode: ModelRoutePolicyMode | ''
+  preset: ModelRoutePolicyPreset | ''
+  min_samples: number
+  hysteresis_percent: number
+  status: string
+  applied_to_requests: boolean
+  summary: string[]
 }
 
 export interface ModelRouteDiagnosticResponse {
@@ -638,6 +867,7 @@ export interface ModelRouteDiagnosticResponse {
     actual_known: boolean
     actual_total_requests: number
     sticky?: RouteDiagnosticSticky
+    model_group_policy: ModelRoutePolicyExperiment
   }
   token: RouteDiagnosticToken
   channels: ChannelRouteDiagnostic[]
@@ -681,6 +911,7 @@ export interface ChannelModelsPreview {
 
 export interface ChannelMutation {
   expected_oauth_model_revision?: string
+  expected_revision?: number
   name: string
   auth_type: string
   api_keys: Array<{ api_key: string; note?: string; allowed_models?: string[]; model_scope_empty?: boolean; cost_multiplier?: number }>
@@ -864,6 +1095,65 @@ export interface RequestTraceStats {
   upstream_successes: number
 }
 
+export interface RequestTracePercentiles {
+  samples: number
+  p50: number | null
+  p90: number | null
+  p95: number | null
+}
+
+export interface RequestTraceLatency {
+  sample_limit: number
+  truncated: boolean
+  success_duration: RequestTracePercentiles
+  upstream_ttfb: RequestTracePercentiles
+  client_ttft: RequestTracePercentiles
+}
+
+export interface RequestTraceQualityGroup {
+  model: string
+  client_protocol: string
+  requests: number
+  known_requests: number
+  first_attempt_successes: number
+  first_attempt_failures: number
+  first_attempt_canceled: number
+  first_attempt_no_upstream: number
+  recovered_requests: number
+  final_successes: number
+  final_errors: number
+  final_canceled: number
+  upstream_401: number
+  upstream_429: number
+  upstream_timeouts: number
+  cache_hits: number
+  no_upstream_requests: number
+  latency: RequestTraceLatency
+}
+
+export interface RequestTraceQuality {
+  requests: number
+  known_requests: number
+  unknown_requests: number
+  first_attempt_successes: number
+  first_attempt_failures: number
+  first_attempt_canceled: number
+  first_attempt_no_upstream: number
+  recovered_requests: number
+  final_successes: number
+  final_errors: number
+  final_canceled: number
+  upstream_401: number
+  upstream_429: number
+  upstream_timeouts: number
+  cache_hits: number
+  no_upstream_requests: number
+  latency: RequestTraceLatency
+  groups: RequestTraceQualityGroup[]
+  group_limit: number
+  groups_truncated: boolean
+}
+
 export interface RequestTraceFilters {
   range: DashboardRange
   limit: number
@@ -874,6 +1164,51 @@ export interface RequestTraceFilters {
   model?: string
   client_protocol?: string
   upstream_failures_only?: boolean
+}
+
+export interface RequestTraceExportFilters {
+  range: string
+  outcome: RequestOutcome | ''
+  upstream_failures_only: boolean
+  model: string
+  client_protocol: string
+  search_applied: boolean
+}
+
+export interface RequestTraceExportRow {
+  request_id: string
+  started_at: number
+  model: string
+  actual_model: string
+  channel_id: number
+  channel_name: string
+  client_protocol: string
+  transport: string
+  is_streaming: boolean
+  final_status: number
+  outcome: RequestOutcome
+  duration: number
+  wait_duration: number
+  attempt_count: number
+  upstream_attempt_count: number
+  upstream_success_count: number
+  timeline_truncated: boolean
+  cache_status: string
+  cache_reason: string
+}
+
+export interface RequestTraceExport {
+  version: number
+  generated_at: string
+  range: string
+  range_started_at: number
+  range_ended_at: number
+  filters: RequestTraceExportFilters
+  exported: number
+  total: number
+  complete: boolean
+  truncated: boolean
+  rows: RequestTraceExportRow[]
 }
 
 export interface HealthPoint {
@@ -933,6 +1268,46 @@ export interface SiteBalanceHistoryPoint {
   comparison_status?: 'complete' | 'partial' | 'baseline' | 'missing_previous' | 'coverage_changed' | 'incomplete' | 'overflow'
   change_basis?: 'first_sample' | 'previous_day' | 'account_samples'
   scheduled_at?: number
+}
+
+export interface BalanceDiagnosticErrorCode {
+  code: string
+  count: number
+}
+
+export interface BalanceDiagnosticPoint {
+  day: string
+  currency: string
+  balance: number | null
+  daily_delta?: number | null
+  accounts: number
+  known_accounts: number
+  compared_accounts: number
+  stale_accounts: number
+  successful_observations: number
+  failed_observations: number
+  unknown_observations: number
+  account_set_hash: string
+  observed_set_hash: string
+  error_codes: BalanceDiagnosticErrorCode[]
+  first_scheduled_at?: number
+  latest_scheduled_at?: number
+  first_collected_at?: number
+  latest_collected_at?: number
+  compared_at?: number
+  oldest_compared_at?: number
+  comparison_status: string
+  change_basis?: string
+}
+
+export interface BalanceDiagnostics {
+  version: string
+  generated_at: number
+  business_day: string
+  schedule: { enabled: boolean; time: string; timezone: string; interval_minutes: number }
+  history_status: string
+  history: BalanceDiagnosticPoint[]
+  field_semantics: Record<string, string>
 }
 
 export interface StatsSnapshot {
@@ -1042,6 +1417,37 @@ export interface SiteInventory {
   latest_checkins?: Record<number, CheckinAttempt>
 }
 
+export interface SiteAccountCapabilityFact {
+  state: 'supported' | 'unsupported' | 'unknown' | 'requires_browser'
+  source: 'adapter_declaration' | 'credential_type' | 'site_observation' | 'local_credential' | 'unknown'
+  observed_at?: number
+}
+
+export interface SiteAccountCapabilities {
+  account_id: number
+  site_id: number
+  provider_id: string
+  generated_at: number
+  activation: 'enabled' | 'site_disabled' | 'account_disabled'
+  capabilities: Record<'models' | 'balance' | 'announcements' | 'server_checkin' | 'browser_checkin' | 'credential_refresh', SiteAccountCapabilityFact>
+  credential: { state: 'configured' | 'missing' | 'locked' | 'unreadable' | 'unknown'; expiry_state: 'valid' | 'expired' | 'unknown'; expires_at?: number }
+  recovery: {
+    action: 'none' | 'replace_credentials' | 'refresh_available' | 'exchange_unknown' | 'save_pending' | 'rate_limited' | 'user_id_required' | 'browser_required' | 'unsupported' | 'unknown'
+    error_code?: string
+    retry_after_at?: number
+  }
+  native_asset?: {
+    state: 'unknown' | 'current' | 'stale' | 'unavailable'
+    quantity?: number
+    unit?: 'quota'
+    source?: 'api_user_self.quota'
+    protocol?: 'newapi_self_quota_v1'
+    observed_at?: number
+    checked_at?: number
+  }
+  checkin_reset?: { state: 'unknown'; source: 'unknown'; local_timezone: string }
+}
+
 export interface SiteCredentialVerification {
   credential_generation: string
   credential_type: string
@@ -1134,6 +1540,7 @@ export interface SiteTask {
 export interface CheckinAttempt {
   id: number
   run_id: number
+  task_id?: string
   site_account_id: number
   provider_id: string
   local_day: string
@@ -1152,6 +1559,12 @@ export interface CheckinAttempt {
   attempt_no: number
 }
 
+export interface CheckinRecoveryResponse {
+  status: 'already_checked' | 'unknown'
+  task_id?: string
+  source?: 'operator' | 'upstream_status'
+  message?: string
+}
 export interface SiteAnnouncement {
   id: number
   site_id: number
@@ -1260,6 +1673,7 @@ export interface SystemAccessTokenList {
 
 export interface SystemSetting {
   key: string
+  revision?: string
   value: string
   value_type: 'int' | 'float' | 'bool' | 'duration' | 'string' | 'json'
   description: string
@@ -1276,6 +1690,9 @@ export interface SystemSettingMutationResult {
   restart_required: boolean
   key?: string
   value?: string
+  revision?: string
+  changed_keys?: string[]
+  revisions?: Record<string, string>
 }
 
 export type BackupType = 'all' | 'connections' | 'settings'
@@ -1345,6 +1762,32 @@ export interface VersionInfo {
   last_check?: string
   message?: string
   error?: string
+  last_error?: string
+  release_class?: VersionReleaseClass
+  artifact?: VersionArtifactIdentity
+  upgrade_readiness?: UpgradeReadinessView
+}
+
+export interface VersionReleaseClass {
+  channel: string
+  kind: string
+  stable: boolean
+}
+
+export interface VersionArtifactIdentity {
+  name: string
+  sha256: string
+  verified: boolean
+  source_name: string
+  signature_verified: boolean
+  signer_identity: string
+}
+
+export interface UpgradeReadinessView {
+  ready: boolean
+  status: string
+  reasons: string[]
+  checks: Record<string, string>
 }
 
 export interface ActiveRequest {

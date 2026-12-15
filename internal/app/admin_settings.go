@@ -31,6 +31,7 @@ type adminSystemSetting struct {
 	DisabledReason  string `json:"disabled_reason,omitempty"`
 	RuntimeEffect   string `json:"runtime_effect"`
 	RequiresRestart bool   `json:"requires_restart"`
+	Revision        string `json:"revision"`
 }
 
 const containerImageManagedDisabledReason = "container_image_managed"
@@ -73,6 +74,8 @@ var systemSettingRuntimeEffects = map[string]string{
 	"non_stream_timeout":                      "非流式请求总超时",
 	"route_strategy":                          "渠道选择策略",
 	"model_alias_groups":                      "live:全局模型统一映射",
+	model.ModelRoutePoliciesSettingKey:        "live:按统一模型组的路由实验策略",
+	model.ModelCatalogOverridesSettingKey:     "live:模型事实目录按请求读取人工覆盖",
 	"request_cache_enabled":                   "可选网关响应缓存开关",
 	"request_cache_ttl_seconds":               "网关响应缓存有效期",
 	"request_cache_max_entries":               "网关响应缓存条目上限",
@@ -159,6 +162,7 @@ func systemSettingForAdmin(setting *model.SystemSetting) adminSystemSetting {
 		Editable:        true,
 		RuntimeEffect:   systemSettingRuntimeEffect(setting.Key),
 		RequiresRestart: systemSettingRequiresRestart(setting.Key),
+		Revision:        settingRevision(setting.Key, setting.Value),
 	}
 	if view.RuntimeEffect == "" {
 		view.Editable = false
@@ -215,6 +219,8 @@ func (s *Server) applyLiveSettings(ctx context.Context, keys []string) {
 			// 代理热路径上的读者会原子地切到新快照，不会看到半成品。
 			s.modelAliases.reload(s.configService)
 			s.invalidateRequestCache("aliases_changed")
+		case model.ModelRoutePoliciesSettingKey:
+			s.modelRoutePolicies.reload(s.configService)
 		}
 		log.Printf("[INFO] 设置 %s 已热生效（未重启）", key)
 	}
@@ -233,6 +239,9 @@ func (s *Server) AdminListSettings(c *gin.Context) {
 	}
 	views := make([]adminSystemSetting, 0, len(settings))
 	for _, setting := range settings {
+		if setting.Key == model.ModelCatalogOverridesSettingKey || setting.Key == model.ModelRoutePoliciesSettingKey {
+			continue
+		}
 		views = append(views, systemSettingForAdmin(setting))
 	}
 	RespondJSON(c, http.StatusOK, views)
@@ -244,6 +253,9 @@ func (s *Server) AdminGetSetting(c *gin.Context) {
 	key := c.Param("key")
 	if key == "" {
 		RespondErrorMsg(c, http.StatusBadRequest, "missing setting key")
+		return
+	}
+	if rejectDedicatedSetting(c, key) {
 		return
 	}
 
@@ -271,6 +283,9 @@ func (s *Server) AdminUpdateSetting(c *gin.Context) {
 		RespondErrorMsg(c, http.StatusBadRequest, "missing setting key")
 		return
 	}
+	if rejectDedicatedSetting(c, key) {
+		return
+	}
 	if rejectContainerManagedUpdateSetting(c, key) {
 		return
 	}
@@ -296,7 +311,17 @@ func (s *Server) AdminUpdateSetting(c *gin.Context) {
 	}
 
 	// 更新配置
-	if err := s.configService.UpdateSetting(c.Request.Context(), key, req.Value); err != nil {
+	revision := settingRevision(key, req.Value)
+	if strings.TrimSpace(req.ExpectedRevision) != "" {
+		if err := s.updateSettingWithRevision(c.Request.Context(), key, req.Value, req.ExpectedRevision); err != nil {
+			if respondSettingRevisionConflict(c, err) {
+				return
+			}
+			log.Printf("[ERROR] AdminUpdateSetting key=%s 失败: %v", key, err)
+			RespondError(c, http.StatusInternalServerError, err)
+			return
+		}
+	} else if err := s.configService.UpdateSetting(c.Request.Context(), key, req.Value); err != nil {
 		log.Printf("[ERROR] AdminUpdateSetting key=%s 失败: %v", key, err)
 		RespondError(c, http.StatusInternalServerError, err)
 		return
@@ -313,6 +338,7 @@ func (s *Server) AdminUpdateSetting(c *gin.Context) {
 		"message":          settingUpdateMessage(restartRequired),
 		"key":              key,
 		"value":            req.Value,
+		"revision":         revision,
 		"restart_required": restartRequired,
 	})
 
@@ -330,6 +356,9 @@ func (s *Server) AdminResetSetting(c *gin.Context) {
 		RespondErrorMsg(c, http.StatusBadRequest, "missing setting key")
 		return
 	}
+	if rejectDedicatedSetting(c, key) {
+		return
+	}
 	if rejectContainerManagedUpdateSetting(c, key) {
 		return
 	}
@@ -342,13 +371,35 @@ func (s *Server) AdminResetSetting(c *gin.Context) {
 	if rejectSettingWithoutRuntimeConsumer(c, key) {
 		return
 	}
+	var req SettingUpdateRequest
+	rawBody, err := c.GetRawData()
+	if err != nil {
+		RespondErrorMsg(c, http.StatusBadRequest, fmt.Sprintf("invalid request: %v", err))
+		return
+	}
+	if strings.TrimSpace(string(rawBody)) != "" {
+		if err := json.Unmarshal(rawBody, &req); err != nil {
+			RespondErrorMsg(c, http.StatusBadRequest, fmt.Sprintf("invalid request: %v", err))
+			return
+		}
+	}
 
 	// 重置为默认值
 	if err := validateSettingValue(key, setting.ValueType, setting.DefaultValue); err != nil {
 		RespondErrorMsg(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.configService.UpdateSetting(c.Request.Context(), key, setting.DefaultValue); err != nil {
+	revision := settingRevision(key, setting.DefaultValue)
+	if strings.TrimSpace(req.ExpectedRevision) != "" {
+		if err := s.updateSettingWithRevision(c.Request.Context(), key, setting.DefaultValue, req.ExpectedRevision); err != nil {
+			if respondSettingRevisionConflict(c, err) {
+				return
+			}
+			log.Printf("[ERROR] AdminResetSetting key=%s 失败: %v", key, err)
+			RespondError(c, http.StatusInternalServerError, err)
+			return
+		}
+	} else if err := s.configService.UpdateSetting(c.Request.Context(), key, setting.DefaultValue); err != nil {
 		log.Printf("[ERROR] AdminResetSetting key=%s 失败: %v", key, err)
 		RespondError(c, http.StatusInternalServerError, err)
 		return
@@ -363,6 +414,7 @@ func (s *Server) AdminResetSetting(c *gin.Context) {
 		"message":          settingResetMessage(restartRequired),
 		"key":              key,
 		"value":            setting.DefaultValue,
+		"revision":         revision,
 		"restart_required": restartRequired,
 	})
 
@@ -375,8 +427,13 @@ func (s *Server) AdminResetSetting(c *gin.Context) {
 // AdminBatchUpdateSettings 批量更新配置(事务保护)
 // POST /admin/settings/batch
 func (s *Server) AdminBatchUpdateSettings(c *gin.Context) {
-	var req map[string]string
-	if err := c.ShouldBindJSON(&req); err != nil {
+	rawBody, err := c.GetRawData()
+	if err != nil {
+		RespondErrorMsg(c, http.StatusBadRequest, fmt.Sprintf("invalid request: %v", err))
+		return
+	}
+	req, expectedRevisions, err := decodeSettingBatchRequest(rawBody)
+	if err != nil {
 		RespondErrorMsg(c, http.StatusBadRequest, fmt.Sprintf("invalid request: %v", err))
 		return
 	}
@@ -385,9 +442,19 @@ func (s *Server) AdminBatchUpdateSettings(c *gin.Context) {
 		RespondErrorMsg(c, http.StatusBadRequest, "no settings to update")
 		return
 	}
+	for key := range expectedRevisions {
+		if _, submitted := req[key]; !submitted {
+			RespondErrorMsg(c, http.StatusBadRequest, fmt.Sprintf("expected revision supplied for unsubmitted setting: %s", key))
+			return
+		}
+	}
 
 	// 验证所有配置
 	for key, value := range req {
+		if key == model.ModelCatalogOverridesSettingKey || key == model.ModelRoutePoliciesSettingKey {
+			RespondErrorMsg(c, http.StatusBadRequest, "setting requires its dedicated editor")
+			return
+		}
 		if rejectContainerManagedUpdateSetting(c, key) {
 			return
 		}
@@ -406,11 +473,28 @@ func (s *Server) AdminBatchUpdateSettings(c *gin.Context) {
 		}
 	}
 
-	// 批量更新(事务保护)
-	if err := s.configService.BatchUpdateSettings(c.Request.Context(), req); err != nil {
+	// 批量更新(事务保护)。带 expected_revisions 时，所有版本校验和写入
+	// 共享同一个配置事务；任一冲突整批回滚。
+	revisions := make(map[string]string, len(req))
+	if len(expectedRevisions) > 0 {
+		var err error
+		revisions, err = s.batchUpdateSettingsWithRevisions(c.Request.Context(), req, expectedRevisions)
+		if err != nil {
+			if respondSettingRevisionConflict(c, err) {
+				return
+			}
+			log.Printf("[ERROR] AdminBatchUpdateSettings 失败: %v", err)
+			RespondError(c, http.StatusInternalServerError, err)
+			return
+		}
+	} else if err := s.configService.BatchUpdateSettings(c.Request.Context(), req); err != nil {
 		log.Printf("[ERROR] AdminBatchUpdateSettings 失败: %v", err)
 		RespondError(c, http.StatusInternalServerError, err)
 		return
+	} else {
+		for key, value := range req {
+			revisions[key] = settingRevision(key, value)
+		}
 	}
 
 	restartRequired := false
@@ -428,12 +512,22 @@ func (s *Server) AdminBatchUpdateSettings(c *gin.Context) {
 	RespondJSON(c, http.StatusOK, gin.H{
 		"message":          settingBatchUpdateMessage(len(req), restartRequired),
 		"restart_required": restartRequired,
+		"changed_keys":     changedKeys,
+		"revisions":        revisions,
 	})
 
 	if restartRequired {
 		// 异步触发重启
 		go triggerRestart()
 	}
+}
+
+func rejectDedicatedSetting(c *gin.Context, key string) bool {
+	if key != model.ModelCatalogOverridesSettingKey && key != model.ModelRoutePoliciesSettingKey {
+		return false
+	}
+	RespondErrorMsg(c, http.StatusNotFound, "setting not found")
+	return true
 }
 
 func settingUpdateMessage(restartRequired bool) string {

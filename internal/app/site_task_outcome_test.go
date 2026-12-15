@@ -49,7 +49,7 @@ func (a *outcomeCheckinAdapter) RefreshAccount(ctx context.Context, _ provider.R
 	return provider.AccountSnapshot{Status: model.SiteAccountStatusHealthy}, nil
 }
 
-func TestSiteTaskOutcomeCancelAfterCheckinSuccessReturnsSuccess(t *testing.T) {
+func TestSiteTaskOutcomeCancelAfterCheckinSuccessKeepsSavedFact(t *testing.T) {
 	adapter := &outcomeCheckinAdapter{postRefresh: make(chan struct{})}
 	service, _, account := newSiteRefreshTestService(t, adapter)
 	var wg sync.WaitGroup
@@ -69,7 +69,7 @@ func TestSiteTaskOutcomeCancelAfterCheckinSuccessReturnsSuccess(t *testing.T) {
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/tasks/"+run.id+"/cancel", nil))
 	<-run.done
-	if response.Code != 200 || !strings.Contains(response.Body.String(), `"status":"success"`) || !strings.Contains(response.Body.String(), `"cancelled":false`) {
+	if response.Code != 200 || !strings.Contains(response.Body.String(), `"status":"partial"`) || !strings.Contains(response.Body.String(), `"cancelled":false`) {
 		t.Fatalf("observed upstream success misreported: %d %s", response.Code, response.Body)
 	}
 	updated, err := service.store.GetSiteAccount(context.Background(), account.ID)

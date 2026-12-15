@@ -338,3 +338,11 @@ func (s *Server) HandleSystemAPIMetrics(c *gin.Context) {
 	}
 	RespondJSON(c, http.StatusOK, points)
 }
+
+// HandleSystemAPIRuntimeMetrics exposes a read-only operational snapshot to
+// monitoring identities. It reuses the existing metrics-read scope and never
+// accepts configuration writes or returns credentials.
+// GET /system-api/runtime-metrics
+func (s *Server) HandleSystemAPIRuntimeMetrics(c *gin.Context) {
+	RespondJSON(c, http.StatusOK, s.collectRuntimeMetrics(time.Now()))
+}

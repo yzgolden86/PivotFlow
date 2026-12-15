@@ -103,6 +103,8 @@ const CACHE_COUNTER_KEYS = [
   'expired_entries',
   'captures',
   'capture_bytes',
+  'requests',
+  'eligible',
   'lookups',
   'hits',
   'misses',
@@ -113,6 +115,12 @@ const CACHE_COUNTER_KEYS = [
   'evicted',
   'rejected',
   'clears',
+  'saved_latency_ms',
+  'saved_cost_micro_usd',
+  'savings_latency_hits',
+  'savings_latency_unknown_hits',
+  'savings_cost_hits',
+  'savings_cost_unknown_hits',
 ] as const
 
 const MIB = 1_048_576
@@ -247,6 +255,21 @@ export function parseRequestCacheObservation(value: unknown): RequestCacheObserv
   }
   if (stats.expired_entries > stats.entries) {
     throw new Error('请求缓存过期条目数超过驻留条目数')
+  }
+  if (stats.eligible > stats.requests) {
+    throw new Error('请求缓存适用请求数超过已观察请求数')
+  }
+  if (stats.savings_latency_hits + stats.savings_latency_unknown_hits !== stats.hits) {
+    throw new Error('请求缓存时延收益命中数与命中总数不一致')
+  }
+  if (stats.savings_cost_hits + stats.savings_cost_unknown_hits !== stats.hits) {
+    throw new Error('请求缓存金额收益命中数与命中总数不一致')
+  }
+  if ((stats.savings_latency_hits === 0) !== (stats.saved_latency_ms === 0)) {
+    throw new Error('请求缓存时延收益缺少可核对命中')
+  }
+  if ((stats.savings_cost_hits === 0) !== (stats.saved_cost_micro_usd === 0)) {
+    throw new Error('请求缓存金额收益缺少可核对命中')
   }
   if ((stats.last_invalidation_at === 0) !== (stats.last_invalidation_reason === '')) {
     throw new Error('请求缓存失效时间与原因不一致')

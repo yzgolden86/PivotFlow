@@ -1,7 +1,7 @@
 import { useResourceListNavigation } from './useResourceListNavigation'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ClipboardPaste, Copy, FileUp, FlaskConical, GitCompareArrows, GitFork, Layers3, Pencil, Plus, Power, RefreshCw, Route, Search, Settings2, Sparkles, Trash2 } from 'lucide-react'
-import { APIRequestError, createChannel, deleteChannel, deleteChannels, fetchChannelModelsPreview, fetchOAuthUsage, getAuthTokens, getChannelEditor, getChannelRouteDiagnostics, getChannels, importOAuthCredentials, peekChannels, restoreChannelSiteSync, setChannelsEnabled, updateChannel } from '../api'
+import { Check, ClipboardPaste, Copy, FileUp, FlaskConical, GitCompareArrows, GitFork, Layers3, Pencil, Plus, Power, RefreshCw, Route, Search, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { APIRequestError, createChannel, deleteChannel, deleteChannels, fetchChannelModelsPreview, fetchOAuthUsage, getAuthTokens, getChannelEditor, getChannelRouteDiagnostics, getChannels, importOAuthCredentials, peekChannels, restoreChannelSiteSync, setChannelsEnabled, updateChannel, updateChannelPriority } from '../api'
 import type { AuthToken, Channel, ChannelBodyRuleAction, ChannelEditorSnapshot, ChannelHeaderRuleAction, ChannelModel, ChannelMutation, ChannelRequestRules, ChannelRouteDiagnostic, ChannelURL, OAuthUsageSummary } from '../types'
 import { EmptyState, ErrorState, LoadingState, OperationNotice, PageHeader, Pagination } from './shared'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -24,6 +24,7 @@ import { browserImportId } from '../browserImportTypes'
 import { applyPageSelection, countSelected, withoutSelectedIDs } from './channelSelection'
 import { batchNoticeTone, countBatchOutcomes, type NoticeTone } from './batchOutcome'
 import { beginChannelRead, channelReadKey, channelReadView, settleChannelRead, setChannelEnabledSnapshot, updateChannelRead, type ChannelReadState } from './channelReadSnapshot'
+import { channelConflictFieldLabels, parseChannelConfigConflict, type ChannelConfigConflict } from './configConflict'
 
 const routeDiagnosticProtocols = [
   { value: 'openai', label: 'OpenAI' },
@@ -260,6 +261,14 @@ export default function ChannelsPage() {
     finally { setBusyId(null) }
   }
 
+  const saveChannelPriority = async (channel: Channel, priority: number, expectedRevision: number) => {
+    const updated = await updateChannelPriority(channel.id, priority, expectedRevision)
+    setNotice(`已更新渠道"${updated.name}"优先级为 ${updated.priority}`)
+    setNoticeTone('success')
+    await reloadAfterWrite(false)
+    return updated
+  }
+
   const restoreSiteSync = async (channel: Channel) => {
     if (!window.confirm(`恢复"${channel.name}"的自动同步？下一次同步会按上游模型覆盖当前手动修改。`)) return
     setBusyId(channel.id); setError(''); setNotice('')
@@ -337,7 +346,7 @@ export default function ChannelsPage() {
       {(error || snapshot.error) && channels.length > 0 && <OperationNotice tone="error">{error || snapshot.error}</OperationNotice>}
       {loading ? <LoadingState label="正在加载渠道" /> : (error || snapshot.error) && channels.length === 0 ? <ErrorState message={error || snapshot.error} retry={() => void load(undefined, { force: true })} /> : channels.length === 0 ? <EmptyState label="没有符合条件的渠道" /> : (
         <div className="channel-list">
-          {channels.map((channel) => <ChannelRow channel={channel} routeScope={query.has('model') || query.has('client_protocol') || query.has('token_id') ? diagnosis.scope : undefined} selected={selected.has(channel.id)} busy={busyId === channel.id || (batchBusy && selected.has(channel.id))} select={() => toggleSelected(channel.id)} toggle={() => void toggleChannel(channel)} copy={() => void copyChannel(channel)} edit={() => setEditing(channel.id)} remove={() => void removeChannel(channel)} manageKeys={() => setKeyHealthChannel(channel.id)} restoreSync={() => void restoreSiteSync(channel)} details={() => setDetails(channel)} key={channel.id} />)}
+          {channels.map((channel) => <ChannelRow channel={channel} routeScope={query.has('model') || query.has('client_protocol') || query.has('token_id') ? diagnosis.scope : undefined} selected={selected.has(channel.id)} busy={busyId === channel.id || (batchBusy && selected.has(channel.id))} select={() => toggleSelected(channel.id)} toggle={() => void toggleChannel(channel)} copy={() => void copyChannel(channel)} edit={() => setEditing(channel.id)} remove={() => void removeChannel(channel)} manageKeys={() => setKeyHealthChannel(channel.id)} restoreSync={() => void restoreSiteSync(channel)} details={() => setDetails(channel)} savePriority={(priority, expectedRevision) => saveChannelPriority(channel, priority, expectedRevision)} key={channel.id} />)}
         </div>
       )}
       {readReady && <Pagination page={page} pageSize={pageSize} total={total} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />}
@@ -498,7 +507,7 @@ function formatChannelSuccessRate(value: number) {
   return `${percent.toFixed(1).replace(/\.0$/, '')}%`
 }
 
-function ChannelRow({ channel, routeScope, selected, busy, select, toggle, copy, edit, remove, manageKeys, restoreSync, details }: { channel: Channel; routeScope?: ModelRouteScope; selected: boolean; busy: boolean; select: () => void; toggle: () => void; copy: () => void; edit: () => void; remove: () => void; manageKeys: () => void; restoreSync: () => void; details: () => void }) {
+function ChannelRow({ channel, routeScope, selected, busy, select, toggle, copy, edit, remove, manageKeys, restoreSync, details, savePriority }: { channel: Channel; routeScope?: ModelRouteScope; selected: boolean; busy: boolean; select: () => void; toggle: () => void; copy: () => void; edit: () => void; remove: () => void; manageKeys: () => void; restoreSync: () => void; details: () => void; savePriority: (priority: number, expectedRevision: number) => Promise<Channel> }) {
   const cooling = isCooling(channel)
   const activeModels = channel.models.filter((model) => !model.disabled)
   const protocols = Array.from(new Set(channel.urls.flatMap((url) => url.protocols?.length ? url.protocols : ['auto'])))
@@ -511,7 +520,7 @@ function ChannelRow({ channel, routeScope, selected, busy, select, toggle, copy,
       </div>
       <div className="channel-endpoints">{channel.urls[0]?.url ? <a className="site-base-link" href={channel.urls[0].url} target="_blank" rel="noreferrer" title={`在新标签页打开 ${channel.urls[0].url}`}><strong>{channel.urls[0].url}</strong></a> : <strong>未配置 URL</strong>}<span title={channel.urls.map((item) => item.url).join('\n')}>{channel.urls.length} URL · {protocols.join(' / ')}</span></div>
       <div className="channel-routing">
-        <span title="基础优先级越大越优先；相同优先级按有效 Key 数量平滑轮询">优先级 <strong>{channel.priority}</strong></span>
+        <ChannelPriorityEditor channel={channel} disabled={busy} savePriority={savePriority} />
         {channel.effective_priority !== undefined && <span title="健康度排序使用的有效优先级；失败率或首字延迟可能使它低于基础优先级">有效 <strong>{channel.effective_priority.toFixed(1)}</strong></span>}
         <span title={channel.auth_type === 'api_key' ? `实际费用按最终选中的 Key 倍率计算；渠道默认倍率为 ${channel.cost_multiplier ?? 1}x` : '实际费用按渠道倍率计算'}>倍率 <strong>{channel.auth_type === 'api_key' ? '按 Key' : `${channel.cost_multiplier ?? 1}x`}</strong></span>
         {channel.success_rate !== undefined && <span title="统计窗口内的上游成功率">成功率 <strong>{formatChannelSuccessRate(channel.success_rate)}</strong></span>}
@@ -532,6 +541,99 @@ function ChannelRow({ channel, routeScope, selected, busy, select, toggle, copy,
       </div>
     </article>
   )
+}
+
+function ChannelPriorityEditor({ channel, disabled, savePriority }: {
+  channel: Channel
+  disabled: boolean
+  savePriority: (priority: number, expectedRevision: number) => Promise<Channel>
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(String(channel.priority))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [conflict, setConflict] = useState<ChannelConfigConflict | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (!editing) setDraft(String(channel.priority))
+  }, [channel.priority, editing])
+  useEffect(() => {
+    if (editing) inputRef.current?.select()
+  }, [editing])
+
+  const begin = () => {
+    if (disabled || !channel.revision) return
+    setDraft(String(channel.priority))
+    setError('')
+    setConflict(null)
+    setEditing(true)
+  }
+  const cancel = () => {
+    setEditing(false)
+    setDraft(String(channel.priority))
+    setError('')
+    setConflict(null)
+  }
+  const save = async (expectedRevision: number) => {
+    const value = Number(draft)
+    if (!/^-?\d+$/u.test(draft.trim()) || !Number.isSafeInteger(value)) {
+      setError('优先级必须是整数')
+      return
+    }
+    if (value === channel.priority) {
+      cancel()
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      const updated = await savePriority(value, expectedRevision)
+      setDraft(String(updated.priority))
+      setEditing(false)
+      setConflict(null)
+    } catch (reason) {
+      const nextConflict = reason instanceof APIRequestError && reason.status === 409 ? parseChannelConfigConflict(reason.data) : null
+      if (nextConflict) {
+        setConflict(nextConflict)
+        setError(`渠道已在其他窗口更新（当前 revision ${nextConflict.current_revision}），当前优先级草稿仍保留。`)
+      } else {
+        setError(reason instanceof Error ? reason.message : '优先级保存失败')
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!editing) {
+    return <span className="channel-priority-control">
+      <button className="channel-priority-value" type="button" disabled={disabled || !channel.revision} onClick={begin} aria-label={`编辑 ${channel.name} 的优先级，当前 ${channel.priority}`} title={channel.revision ? '基础优先级越大越优先；相同优先级按有效 Key 数量平滑轮询。点击行内编辑。' : '渠道 revision 尚未载入，无法安全行内保存'}>
+        优先级 <strong>{channel.priority}</strong><Pencil size={11} aria-hidden="true" />
+      </button>
+      {error && <span className="channel-priority-error" role="alert">{error}</span>}
+    </span>
+  }
+
+  return <div className="channel-priority-editor">
+    <form onSubmit={(event) => { event.preventDefault(); void save(conflict?.current_revision ?? channel.revision ?? 0) }}>
+      <input
+        ref={inputRef}
+        type="number"
+        step="1"
+        value={draft}
+        onChange={(event) => { setDraft(event.target.value); setError('') }}
+        onKeyDown={(event) => { if (event.key === 'Escape') cancel() }}
+        aria-label={`${channel.name} 的新优先级`}
+        disabled={saving}
+      />
+      <button className="icon-button icon-button--surface" type="submit" disabled={saving || !channel.revision} aria-label="保存优先级" title="保存优先级"><Check size={14} /></button>
+      <button className="icon-button icon-button--surface" type="button" disabled={saving} onClick={cancel} aria-label="取消编辑优先级" title="取消"><X size={14} /></button>
+    </form>
+    {(error || conflict) && <span className="channel-priority-error" role="alert">
+      {error}
+      {conflict && <><span>当前 revision {conflict.current_revision}。</span><button className="text-button" type="button" disabled={saving} onClick={() => void save(conflict.current_revision)}>采用最新 revision 并重试</button></>}
+    </span>}
+  </div>
 }
 
 interface EditorForm {
@@ -715,47 +817,52 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
   const [oauthUsageError, setOAuthUsageError] = useState('')
   const [selectedModelIndexes, setSelectedModelIndexes] = useState<Set<number>>(new Set())
   const [error, setError] = useState('')
+  const [baseRevision, setBaseRevision] = useState(0)
+  const [channelConflict, setChannelConflict] = useState<ChannelConfigConflict | null>(null)
+  const [resolvingConflict, setResolvingConflict] = useState(false)
   const oauthDraft = useOAuthEditorDraft(channelId, snapshot, form, setForm, selectedModelIndexes, setSelectedModelIndexes)
+
+  const applyEditorSnapshot = (data: ChannelEditorSnapshot) => {
+    setKeyRows(data.keys.map((item) => ({
+      api_key: item.api_key,
+      note: item.note || '',
+      allowed_models: item.allowed_models || [],
+      model_scope_empty: Boolean(item.model_scope_empty),
+      cost_multiplier: item.cost_multiplier ?? 1,
+    })))
+    setSelectedModelIndexes(new Set(data.channel.models.map((_, index) => index)))
+    setForm({
+      name: data.channel.name,
+      authType: data.channel.auth_type || 'api_key',
+      urls: data.channel.urls.map((item) => `${item.url}${item.protocols?.length ? ` | ${item.protocols.join(', ')}` : ''}`).join('\n'),
+      models: data.channel.models,
+      keys: data.keys.map((item) => `${item.api_key}${item.note ? ` | ${item.note}` : ''}`).join('\n'),
+      keyStrategy: data.channel.key_strategy || data.keys[0]?.key_strategy || 'sequential',
+      priority: data.channel.priority || 0,
+      rpmLimit: data.channel.rpm_limit || 0,
+      maxConcurrency: data.channel.max_concurrency || 0,
+      costMultiplier: data.channel.cost_multiplier ?? 1,
+      dailyCostLimit: data.channel.daily_cost_limit || 0,
+      protocolMode: data.channel.protocol_transform_mode || 'auto',
+      proxyURL: data.channel.proxy_url || '',
+      enabled: data.channel.enabled,
+      websockets: Boolean(data.channel.websockets),
+      retryOtherKeys: Boolean(data.channel.retry_other_keys_on_failure),
+      availableTimeStart: data.channel.available_time_start || '',
+      availableTimeEnd: data.channel.available_time_end || '',
+      requestRules: requestRulesToForm(data.channel.custom_request_rules),
+      modelDiscoveryProtocol: 'auto',
+    })
+    setOAuthUsage(null)
+    setOAuthUsageError('')
+    setOAuthUsageLoading(false)
+  }
 
   useEffect(() => {
     if (!snapshot) return
-    const data = snapshot
-    const controller = new AbortController()
-
-      setKeyRows(data.keys.map((item) => ({
-        api_key: item.api_key,
-        note: item.note || '',
-        allowed_models: item.allowed_models || [],
-        model_scope_empty: Boolean(item.model_scope_empty),
-        cost_multiplier: item.cost_multiplier ?? 1,
-      })))
-      setSelectedModelIndexes(new Set(data.channel.models.map((_, index) => index)))
-      setForm({
-        name: data.channel.name,
-        authType: data.channel.auth_type || 'api_key',
-        urls: data.channel.urls.map((item) => `${item.url}${item.protocols?.length ? ` | ${item.protocols.join(', ')}` : ''}`).join('\n'),
-        models: data.channel.models,
-        keys: data.keys.map((item) => `${item.api_key}${item.note ? ` | ${item.note}` : ''}`).join('\n'),
-        keyStrategy: data.channel.key_strategy || data.keys[0]?.key_strategy || 'sequential',
-        priority: data.channel.priority || 0,
-        rpmLimit: data.channel.rpm_limit || 0,
-        maxConcurrency: data.channel.max_concurrency || 0,
-        costMultiplier: data.channel.cost_multiplier ?? 1,
-        dailyCostLimit: data.channel.daily_cost_limit || 0,
-        protocolMode: data.channel.protocol_transform_mode || 'auto',
-        proxyURL: data.channel.proxy_url || '',
-        enabled: data.channel.enabled,
-        websockets: Boolean(data.channel.websockets),
-        retryOtherKeys: Boolean(data.channel.retry_other_keys_on_failure),
-        availableTimeStart: data.channel.available_time_start || '',
-        availableTimeEnd: data.channel.available_time_end || '',
-        requestRules: requestRulesToForm(data.channel.custom_request_rules),
-        modelDiscoveryProtocol: 'auto',
-      })
-      setOAuthUsage(null)
-      setOAuthUsageError('')
-      setOAuthUsageLoading(false)
-    return () => controller.abort()
+    applyEditorSnapshot(snapshot)
+    setBaseRevision(snapshot.channel.revision || 0)
+    setChannelConflict(null)
   }, [snapshot])
 
   const refreshOAuthUsage = async () => {
@@ -770,7 +877,10 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
   }, [form.models.length])
 
   const submit = async (event: React.FormEvent) => {
-    event.preventDefault(); if (saving || oauthDraft.isBlocked()) return; setSaving(true); setError('')
+    event.preventDefault()
+    if (channelConflict) { setError('请先核对最新版本并选择保留草稿或采用最新配置。'); return }
+    if (saving || oauthDraft.isBlocked()) return
+    setSaving(true); setError('')
     try {
       const models = normalizeEditorModels(form.models.filter((_, index) => selectedModelIndexes.has(index)))
       const selectedModelNames = new Set(models.map((item) => item.model.toLowerCase()))
@@ -786,6 +896,7 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
       }
       const payload: ChannelMutation = {
         name: form.name.trim(), auth_type: form.authType,
+        ...(channelId && baseRevision > 0 ? { expected_revision: baseRevision } : {}),
         ...(channelId && form.authType !== 'api_key' ? { expected_oauth_model_revision: oauthDraft.revision() || '' } : {}),
         urls: parseURLs(form.urls), models, api_keys: apiKeys,
         ...(form.authType === 'api_key' ? { key_strategy: form.keyStrategy } : {}),
@@ -804,10 +915,34 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
       if (channelId) await updateChannel(channelId, payload); else await createChannel(payload)
       saved()
     } catch (reason) {
+      const conflict = reason instanceof APIRequestError && reason.status === 409 ? parseChannelConfigConflict(reason.data) : null
+      if (conflict) {
+        setChannelConflict(conflict)
+        setError('')
+      } else {
+        setError(reason instanceof Error ? reason.message : '渠道保存失败')
+      }
       if (channelId && form.authType !== 'api_key' && reason instanceof APIRequestError && reason.status === 409) await oauthDraft.sync().catch(() => undefined)
-      setError(reason instanceof Error ? reason.message : '渠道保存失败')
     }
     finally { setSaving(false) }
+  }
+
+  const resolveChannelConflict = async (useLatest: boolean) => {
+    if (!channelId || resolvingConflict) return
+    setResolvingConflict(true); setError('')
+    try {
+      const latest = await getChannelEditor(channelId)
+      if (latest.channel.id !== channelId) throw new Error('渠道配置身份不匹配，请重新读取目标渠道。')
+      setBaseRevision(latest.channel.revision || 0)
+      if (useLatest) applyEditorSnapshot(latest)
+      if (form.authType !== 'api_key') await oauthDraft.sync()
+      setChannelConflict(null)
+      if (!useLatest) setError('已核对最新版本；你的草稿仍保留。再次保存代表确认覆盖草稿涉及的最新配置。')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '最新渠道配置读取失败，草稿仍保留')
+    } finally {
+      setResolvingConflict(false)
+    }
   }
 
   const discoverModels = async () => {
@@ -828,6 +963,10 @@ function ChannelEditor({ channelId, close, saved }: { channelId?: number; close:
   return <Modal title={channelId ? '编辑渠道' : '添加渠道'} close={close} wide>
     {loading ? <LoadingState label="正在加载渠道配置" /> : channelId && !snapshot ? <ErrorState message={observation.error.includes('channel_not_found') ? `渠道 #${channelId} 不存在或已删除，请重新选择。` : observation.error || '渠道配置暂不可用，请重新读取。'} retry={observation.refresh} /> : <form className="console-form channel-editor-form" onSubmit={submit}>
       {error && <div className="modal-error inline-error">{error}</div>}
+      {channelConflict && <div className="oauth-draft-conflict" role="alert">
+        <p>渠道配置已在其他窗口更新（当前 revision {channelConflict.current_revision}）。涉及：{channelConflictFieldLabels(channelConflict.changed_fields).join('、') || '配置版本'}。当前草稿和 Key 输入均已保留。</p>
+        <div><button type="button" className="secondary-button" disabled={resolvingConflict} onClick={() => void resolveChannelConflict(false)}>{resolvingConflict ? '核对中' : '保留草稿并核对最新版本'}</button><button type="button" className="secondary-button" disabled={resolvingConflict} onClick={() => void resolveChannelConflict(true)}>使用最新配置</button></div>
+      </div>}
       {oauthDraft.syncing && <p role="status" className="form-help">正在核对刷新后的渠道配置，当前草稿已保留。</p>}
       {oauthDraft.error && <div className="oauth-draft-conflict" role="alert"><p>{oauthDraft.error}</p><button type="button" className="secondary-button" onClick={() => void oauthDraft.sync().catch(() => undefined)}>重新核对渠道配置</button></div>}
       {oauthDraft.conflict && <div className="oauth-draft-conflict" role="alert"><p>模型草稿与最新配置同时发生变化，请选择要保存的模型。其他草稿内容均已保留。</p><div><button type="button" className="secondary-button" onClick={() => oauthDraft.chooseModels(true)}>使用最新模型</button><button type="button" className="secondary-button" onClick={() => oauthDraft.chooseModels(false)}>保留模型草稿</button></div></div>}

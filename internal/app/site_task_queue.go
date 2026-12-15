@@ -31,7 +31,7 @@ func (s *siteControlService) siteTaskPayload(ctx context.Context, task *model.Si
 	}
 	progress.Routes = safeRouteSyncOutcomes(progress.Routes)
 	status, message := task.Status, safeSiteTaskError(task.Error)
-	if status == "unknown" {
+	if status == "unknown" && message != "checkin_outcome_unknown" && message != "site_outcome_pending" && message != "site_outcome_unavailable" {
 		message = "observation_interrupted"
 	}
 	if (status == model.SiteTaskStatusQueued || status == model.SiteTaskStatusRunning) && s.registeredSiteTask(task.ID) == nil {
@@ -69,7 +69,7 @@ func safeRouteSyncOutcomes(routes []RouteSyncOutcome) []RouteSyncOutcome {
 func safeSiteTaskError(message string) string {
 	code, _, _ := strings.Cut(message, ":")
 	switch code {
-	case "", "cancelled", "server_shutting_down", "site_task_queue_full", "conflict", "not_found", "invalid_request", "credential_locked", "credential_required", "api_key_required", "models_required", "task_incomplete", "observation_interrupted", "site_task_lease_lost", provider.CodeUnsupported, provider.CodeBrowserRequired, provider.CodeExpired, provider.CodeUserIDRequired, provider.CodeTimeout, provider.CodeRateLimited, provider.CodeInvalidResponse, provider.CodeRequestFailed, provider.CodeRoutingKeyUnavailable:
+	case "checkin_outcome_unknown", "site_outcome_pending", "site_outcome_unavailable", "checkin_balance_pending", "checkin_already_settled", "checkin_status_wrong_day", "", "cancelled", "server_shutting_down", "site_task_queue_full", "conflict", "not_found", "invalid_request", "credential_locked", "credential_required", "api_key_required", "models_required", "task_incomplete", "observation_interrupted", "site_task_lease_lost", provider.CodeUnsupported, provider.CodeBrowserRequired, provider.CodeExpired, provider.CodeUserIDRequired, provider.CodeTimeout, provider.CodeRateLimited, provider.CodeInvalidResponse, provider.CodeRequestFailed, provider.CodeRoutingKeyUnavailable:
 		return code
 	default:
 		return provider.CodeRequestFailed
@@ -224,6 +224,8 @@ func (s *siteControlService) submitSiteTask(ctx context.Context, spec siteTaskSp
 
 func respondSiteTaskSubmissionError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, errSiteOutcomeUnavailable), errors.Is(err, errSiteOutcomePending):
+		RespondErrorMsg(c, http.StatusServiceUnavailable, "site_outcome_unavailable")
 	case errors.Is(err, errSiteTaskQueueFull):
 		RespondErrorMsg(c, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, errSiteTaskStopped):
@@ -240,6 +242,11 @@ func (s *siteControlService) submitAccountTask(ctx context.Context, account *mod
 	spec := siteTaskSpec{key: key, kind: kind, siteID: account.SiteID, accountID: account.ID, total: 1, leaseKey: fmt.Sprintf("site:%d:account:%d:%s", account.SiteID, account.ID, kind), leaseDuration: siteTaskLeaseDuration}
 	if scheduled {
 		spec.parent = ctx
+	}
+	if kind == "checkin" || !withModels {
+		if err := s.outcomeAdmission(ctx); err != nil {
+			return nil, false, err
+		}
 	}
 	return s.submitSiteTask(ctx, spec, func(taskCtx context.Context, task *model.SiteTask) {
 		defer func() {

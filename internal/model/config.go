@@ -430,6 +430,8 @@ func (r *CooldownDetectionRules) Clone() *CooldownDetectionRules {
 // Config 渠道配置
 type Config struct {
 	ID                    int64       `json:"id"`
+	Revision              uint64      `json:"revision"`
+	ExpectedRevision      uint64      `json:"-"`
 	Name                  string      `json:"name"`
 	AuthType              string      `json:"auth_type"`
 	Websockets            bool        `json:"websockets,omitempty"`
@@ -503,6 +505,8 @@ func (c *Config) Clone() *Config {
 	}
 	dst := &Config{
 		ID:                      c.ID,
+		Revision:                c.Revision,
+		ExpectedRevision:        c.ExpectedRevision,
 		Name:                    c.Name,
 		AuthType:                c.AuthType,
 		Websockets:              c.Websockets,

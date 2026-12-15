@@ -267,7 +267,7 @@ def main():
 
             context, page, errors = open_page(browser, base, "models")
             try:
-                expect(page.get_by_role("heading", name="模型测试", exact=True)).to_be_visible()
+                expect(page.get_by_role("heading", name="模型", exact=True)).to_be_visible()
                 expect(page.locator(".model-card").first).to_be_visible()
                 expect(page.locator(".model-vendor").first).to_be_visible()
                 expect(page.locator(".model-vendor-tabs").first).to_be_visible()

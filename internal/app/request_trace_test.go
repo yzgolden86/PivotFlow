@@ -101,7 +101,7 @@ func TestRequestTraceRejectedBeforeUpstream(t *testing.T) {
 func TestRequestTraceProtocolNegotiationAndLogAssociation(t *testing.T) {
 	upstream := newTestHTTPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/v1/chat/completions" {
+		if r.URL.Path == "/v1/responses" || r.URL.Path == "/v1/chat/completions" {
 			w.WriteHeader(405)
 			_, _ = io.WriteString(w, `{"error":"not implemented"}`)
 			return
@@ -113,8 +113,10 @@ func TestRequestTraceProtocolNegotiationAndLogAssociation(t *testing.T) {
 		"model": "gpt-test", "messages": []any{map[string]any{"role": "user", "content": "hello"}},
 	}, nil)
 	trace := awaitRequestTrace(t, env, response.Header().Get(requestIDHeader))
-	if trace.Outcome != "success" || len(trace.Attempts) != 2 || trace.Attempts[0].Outcome != "capability" ||
-		trace.Attempts[0].Cooldown != "none" || trace.Attempts[1].UpstreamProtocol != "anthropic" {
+	if trace.Outcome != "success" || len(trace.Attempts) != 3 || trace.Attempts[0].Outcome != "capability" ||
+		trace.Attempts[0].Cooldown != "none" || trace.Attempts[0].UpstreamProtocol != "codex" ||
+		trace.Attempts[1].UpstreamProtocol != "openai" ||
+		trace.Attempts[2].UpstreamProtocol != "anthropic" {
 		t.Fatalf("negotiation lost or misclassified: %+v", trace)
 	}
 	requireNoReliabilityCooldowns(t, env)
@@ -125,7 +127,7 @@ func TestRequestTraceProtocolNegotiationAndLogAssociation(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(logs) > 0 {
-			if len(logs) != 1 || logs[0].AttemptNumber != 2 || logs[0].RequestID != trace.RequestID {
+			if len(logs) != 1 || logs[0].AttemptNumber != 3 || logs[0].RequestID != trace.RequestID {
 				t.Fatalf("log association mismatch: %+v", logs)
 			}
 			return

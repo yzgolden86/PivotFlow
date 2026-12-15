@@ -25,7 +25,7 @@ export interface RuntimeComponentGroups {
 }
 
 const primaryComponents = new Set<RuntimeComponentId>(['billing', 'request_history'])
-const maintenanceComponents = new Set<RuntimeComponentId>(['log_cleanup', 'debug_cleanup', 'startup_recovery'])
+const maintenanceComponents = new Set<RuntimeComponentId>(['log_cleanup', 'debug_cleanup', 'startup_recovery', 'hybrid_replication'])
 const severityOrder: Record<RuntimeAttentionSeverity, number> = { critical: 0, warning: 1, unknown: 2 }
 
 export function runtimeOverviewState(items: RuntimeAttentionItem[], state: RuntimeHealthState): RuntimeHealthState {

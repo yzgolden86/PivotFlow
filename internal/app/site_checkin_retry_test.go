@@ -67,9 +67,9 @@ func TestCheckinRetryDue(t *testing.T) {
 			want:    true,
 		},
 		{
-			name:    "an attempt that never finished recovers immediately",
+			name:    "legacy running attempt remains ambiguous",
 			attempt: &model.CheckinAttempt{Status: "running", AttemptNo: 1},
-			want:    true,
+			want:    false,
 		},
 		{
 			name:    "a browser challenge stops well before the generic retry limit",
@@ -257,6 +257,7 @@ func newCheckinRetryTestService(t *testing.T, adapter provider.SiteAdapter) (*si
 		t.Fatal(err)
 	}
 	service := &siteControlService{store: store, cipher: cipher, registry: provider.NewRegistry(adapter), baseCtx: ctx, configService: config}
+	configureSiteOutcomeJournalForTest(t, service)
 	return service, account
 }
 

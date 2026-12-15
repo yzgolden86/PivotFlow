@@ -26,6 +26,7 @@ func TestCostCache_CheckAndResetIfNewDay(t *testing.T) {
 
 func TestCostCache_Add_Get_GetAll_CrossDayBehavior(t *testing.T) {
 	c := NewCostCache()
+	c.Load(nil)
 
 	// 伪造“跨天”：把 dayStart 回退到昨天，并填充一些旧数据。
 	c.mu.Lock()
@@ -65,5 +66,36 @@ func TestCostCache_Add_Get_GetAll_CrossDayBehavior(t *testing.T) {
 	}
 	if math.Abs(all[1]-1.25) > 1e-9 {
 		t.Fatalf("GetAll()[1] = %v, want 1.25", all[1])
+	}
+}
+
+func TestR08CostCacheStatusTransitions(t *testing.T) {
+	c := NewCostCache()
+	if got := c.Status(); got != "unknown" {
+		t.Fatalf("NewCostCache status = %q, want unknown", got)
+	}
+
+	c.Load(map[int64]float64{1: 2.5})
+	if got := c.Status(); got != "ready" {
+		t.Fatalf("status after Load = %q, want ready", got)
+	}
+	if got := c.Get(1); got != 2.5 {
+		t.Fatalf("cost after Load = %v, want 2.5", got)
+	}
+
+	c.markUnknown()
+	if got := c.Status(); got != "unknown" {
+		t.Fatalf("status after markUnknown = %q, want unknown", got)
+	}
+	if got := c.Get(1); got != 2.5 {
+		t.Fatalf("markUnknown should preserve loaded costs, got %v", got)
+	}
+
+	c.Load(nil)
+	if got := c.Status(); got != "ready" {
+		t.Fatalf("status after second Load = %q, want ready", got)
+	}
+	if got := c.Get(1); got != 0 {
+		t.Fatalf("Load(nil) should clear prior costs, got %v for channel 1", got)
 	}
 }

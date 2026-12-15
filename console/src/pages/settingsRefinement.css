@@ -467,3 +467,25 @@
     padding-left: 0;
   }
 }
+.settings-revision-conflict {
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--amber-text);
+  border-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.settings-revision-conflict p {
+  margin: 0 0 10px;
+}
+
+.settings-revision-conflict > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

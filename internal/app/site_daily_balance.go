@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"strings"
 	"time"
@@ -57,17 +56,20 @@ func (s *siteControlService) runScheduledDailyBalance(ctx context.Context, site 
 }
 
 func (s *siteControlService) runBalanceObservation(ctx context.Context, site *model.Site, account *model.SiteAccount, scheduled time.Time, interval int) {
+	if err := s.outcomeAdmission(ctx); err != nil {
+		return
+	}
 	adapter, err := s.adapter(site)
 	if err != nil || !adapter.Capabilities().Balance {
 		return
 	}
 	day := scheduled.Format("2006-01-02")
 	key := fmt.Sprintf("daily_balance:%d:%s", account.ID, day)
-	create, complete := s.store.CreateSiteAccountDailyBalance, s.store.CompleteSiteAccountDailyBalance
+	create := s.store.CreateSiteAccountDailyBalance
 	cutoff := scheduled.Add(siteDailyBalanceWindow)
 	if interval > 0 {
 		key = fmt.Sprintf("balance_sample:%d:%d", account.ID, scheduled.UnixMilli())
-		create, complete = s.store.CreateSiteAccountBalanceSample, s.store.CompleteSiteAccountBalanceSample
+		create = s.store.CreateSiteAccountBalanceSample
 		cutoff = intervalBalanceCutoff(scheduled, interval)
 	}
 	spec := siteTaskSpec{
@@ -156,23 +158,21 @@ func (s *siteControlService) runBalanceObservation(ctx context.Context, site *mo
 		} else {
 			sample.ErrorCode = provider.CodeInvalidResponse
 		}
-		// Preserve the terminal observation even when the task was cancelled.
-		persistCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		completed, persistErr := complete(persistCtx, sample)
-		cancel()
-		if persistErr != nil || !completed {
-			log.Printf("[SITE] daily balance persistence failed for account %d on %s", account.ID, day)
-			s.updateTask(runCtx, task, model.SiteTaskStatusFailed, "", provider.CodeRequestFailed)
-			return
-		}
+		status := model.SiteTaskStatusSuccess
 		if sample.Status != "success" {
-			s.updateTask(runCtx, task, model.SiteTaskStatusFailed, "", sample.ErrorCode)
-			return
+			status = model.SiteTaskStatusFailed
 		}
-		if err := s.store.UpdateSiteAccountBalance(sampleCtx, latest.ID, *sample.Balance, sample.Currency, sample.CollectedAt); err != nil {
-			log.Printf("[SITE] latest balance observation could not be updated for account %d", latest.ID)
+		if sample.ErrorCode == "cancelled" {
+			status = model.SiteTaskStatusCancelled
 		}
-		s.updateTask(runCtx, task, model.SiteTaskStatusSuccess, fmt.Sprintf("daily_balance:%s", day), "")
+		event := model.SiteOutcome{ID: "sample:" + task.ID, Kind: "sample", SiteID: site.ID, SiteAccountID: account.ID, OccurredAt: sample.CollectedAt, LocalDay: sample.LocalDay, Balance: sample.Balance, Currency: sample.Currency,
+			Sample: &model.SiteOutcomeSample{ScheduledAt: sample.ScheduledAt, Interval: interval > 0, Status: sample.Status, ErrorCode: sample.ErrorCode},
+			Task:   outcomeTask(task, status, fmt.Sprintf("daily_balance:%s", day), sample.ErrorCode)}
+		if sample.Status == "success" {
+			event.NativeQuota = snapshot.NativeQuota
+		}
+		s.recordOutcome(task, event)
+
 	})
 	if err == nil {
 		<-run.done

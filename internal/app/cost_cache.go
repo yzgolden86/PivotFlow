@@ -11,6 +11,7 @@ type CostCache struct {
 	mu       sync.RWMutex
 	costs    map[int64]float64 // channelID -> 今日已消耗成本
 	dayStart time.Time         // 当前统计周期的0点时间
+	ready    bool              // 今日成本是否已成功加载
 }
 
 // NewCostCache 创建成本缓存
@@ -19,7 +20,28 @@ func NewCostCache() *CostCache {
 	return &CostCache{
 		costs:    make(map[int64]float64),
 		dayStart: todayStart(now),
+		ready:    false,
 	}
+}
+
+// Status 返回成本缓存的读取状态：ready 或 unknown。
+func (c *CostCache) Status() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.ready {
+		return "ready"
+	}
+	return "unknown"
+}
+
+func (c *CostCache) markUnknown() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ready = false
+}
+
+func (c *CostCache) dayBucket(now time.Time) string {
+	return todayStart(now).Format("2006-01-02")
 }
 
 // todayStart 返回给定时间当天0点
@@ -81,6 +103,9 @@ func (c *CostCache) snapshotAt(now time.Time) map[int64]float64 {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	result := make(map[int64]float64, len(c.costs))
+	if !c.ready {
+		return nil
+	}
 	if !todayStart(now).Equal(c.dayStart) {
 		return result
 	}
@@ -96,6 +121,7 @@ func (c *CostCache) Load(costs map[int64]float64) {
 	defer c.mu.Unlock()
 
 	now := time.Now()
+	c.ready = true
 	c.dayStart = todayStart(now)
 	c.costs = make(map[int64]float64, len(costs))
 	for k, v := range costs {
@@ -110,4 +136,10 @@ func (c *CostCache) DayStart() time.Time {
 	c.checkAndResetIfNewDay(time.Now())
 
 	return c.dayStart
+}
+
+func (c *CostCache) currentDayBucket(now time.Time) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.dayBucket(now)
 }

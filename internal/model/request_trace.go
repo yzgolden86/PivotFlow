@@ -25,6 +25,13 @@ type RequestTrace struct {
 	AttemptSummaries     []RequestAttemptSummary `json:"attempt_summaries,omitempty"`
 	CacheStatus          string                  `json:"cache_status,omitempty"`
 	CacheReason          string                  `json:"cache_reason,omitempty"`
+	QualityVersion       int                     `json:"quality_version,omitempty"`
+	FirstUpstreamOutcome string                  `json:"first_upstream_outcome,omitempty"`
+	Upstream401Count     int                     `json:"upstream_401_count,omitempty"`
+	Upstream429Count     int                     `json:"upstream_429_count,omitempty"`
+	UpstreamTimeoutCount int                     `json:"upstream_timeout_count,omitempty"`
+	UpstreamTTFBSeconds  float64                 `json:"upstream_ttfb_seconds,omitempty"`
+	ClientTTFTSeconds    float64                 `json:"client_ttft_seconds,omitempty"`
 	Attempts             []RequestAttempt        `json:"attempts"`
 }
 
@@ -105,6 +112,7 @@ type RequestAttempt struct {
 	Transport         string  `json:"transport"`
 	StatusCode        int     `json:"status_code"`
 	Outcome           string  `json:"outcome"`
+	HTTPStatusCode    int     `json:"http_status_code,omitempty"`
 	Upstream          bool    `json:"upstream"`
 	ResponseCommitted bool    `json:"response_committed"`
 	Reason            string  `json:"reason"`
@@ -132,4 +140,72 @@ type RequestTraceStats struct {
 	Canceled          int64 `json:"canceled"`
 	UpstreamAttempts  int64 `json:"upstream_attempts"`
 	UpstreamSuccesses int64 `json:"upstream_successes"`
+}
+
+// RequestTracePercentiles contains a bounded latency distribution. Nil
+// percentile values mean that the corresponding sample set is empty.
+type RequestTracePercentiles struct {
+	Samples int64    `json:"samples"`
+	P50     *float64 `json:"p50"`
+	P90     *float64 `json:"p90"`
+	P95     *float64 `json:"p95"`
+}
+
+// RequestTraceLatency separates the final successful request duration from
+// upstream TTFB and downstream TTFT. Cache-only requests can contribute to the
+// successful duration and TTFT but never invent an upstream TTFB sample.
+type RequestTraceLatency struct {
+	SampleLimit     int                     `json:"sample_limit"`
+	Truncated       bool                    `json:"truncated"`
+	SuccessDuration RequestTracePercentiles `json:"success_duration"`
+	UpstreamTTFB    RequestTracePercentiles `json:"upstream_ttfb"`
+	ClientTTFT      RequestTracePercentiles `json:"client_ttft"`
+}
+
+// RequestTraceQualityGroup is one exact model + client protocol slice.
+type RequestTraceQualityGroup struct {
+	Model                  string              `json:"model"`
+	ClientProtocol         string              `json:"client_protocol"`
+	Requests               int64               `json:"requests"`
+	KnownRequests          int64               `json:"known_requests"`
+	FirstAttemptSuccesses  int64               `json:"first_attempt_successes"`
+	FirstAttemptFailures   int64               `json:"first_attempt_failures"`
+	FirstAttemptCanceled   int64               `json:"first_attempt_canceled"`
+	FirstAttemptNoUpstream int64               `json:"first_attempt_no_upstream"`
+	RecoveredRequests      int64               `json:"recovered_requests"`
+	FinalSuccesses         int64               `json:"final_successes"`
+	FinalErrors            int64               `json:"final_errors"`
+	FinalCanceled          int64               `json:"final_canceled"`
+	Upstream401            int64               `json:"upstream_401"`
+	Upstream429            int64               `json:"upstream_429"`
+	UpstreamTimeouts       int64               `json:"upstream_timeouts"`
+	CacheHits              int64               `json:"cache_hits"`
+	NoUpstreamRequests     int64               `json:"no_upstream_requests"`
+	Latency                RequestTraceLatency `json:"latency"`
+}
+
+// RequestTraceQuality is the bounded route-quality projection over persisted
+// request summaries. UnknownRequests are legacy rows whose scalar quality
+// evidence did not exist and must not be presented as successful samples.
+type RequestTraceQuality struct {
+	Requests               int64                      `json:"requests"`
+	KnownRequests          int64                      `json:"known_requests"`
+	UnknownRequests        int64                      `json:"unknown_requests"`
+	FirstAttemptSuccesses  int64                      `json:"first_attempt_successes"`
+	FirstAttemptFailures   int64                      `json:"first_attempt_failures"`
+	FirstAttemptCanceled   int64                      `json:"first_attempt_canceled"`
+	FirstAttemptNoUpstream int64                      `json:"first_attempt_no_upstream"`
+	RecoveredRequests      int64                      `json:"recovered_requests"`
+	FinalSuccesses         int64                      `json:"final_successes"`
+	FinalErrors            int64                      `json:"final_errors"`
+	FinalCanceled          int64                      `json:"final_canceled"`
+	Upstream401            int64                      `json:"upstream_401"`
+	Upstream429            int64                      `json:"upstream_429"`
+	UpstreamTimeouts       int64                      `json:"upstream_timeouts"`
+	CacheHits              int64                      `json:"cache_hits"`
+	NoUpstreamRequests     int64                      `json:"no_upstream_requests"`
+	Latency                RequestTraceLatency        `json:"latency"`
+	Groups                 []RequestTraceQualityGroup `json:"groups"`
+	GroupLimit             int                        `json:"group_limit"`
+	GroupsTruncated        bool                       `json:"groups_truncated"`
 }

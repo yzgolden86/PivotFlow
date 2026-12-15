@@ -29,9 +29,12 @@ type rrGroupKey [sha256.Size]byte
 // 不加权、不被选中，恢复后凭已累积的权重优先补偿。
 //
 // tier 区分同一 universe 内的不同（有效）优先级层，避免高低优先级共用游标。
+// policyFingerprint 区分同一拓扑下不同版本的组策略，避免新策略继承旧倍率
+// 累积出的轮询信用；没有启用策略时保持 0，沿用原有的按模型/层级游标。
 type rrScope struct {
-	universe rrGroupKey
-	tier     int64
+	universe          rrGroupKey
+	tier              int64
+	policyFingerprint uint64
 }
 
 // rrGroupState 单个优先级组的轮询状态
@@ -122,12 +125,27 @@ func (rr *SmoothWeightedRR) selectWithCooldownInPlace(
 	now time.Time,
 	scope rrScope,
 ) []*modelpkg.Config {
+	return rr.selectWithPolicyInPlace(channels, keyCooldowns, now, scope, nil)
+}
+
+// selectWithPolicyInPlace applies optional per-channel policy multipliers on top
+// of the effective key count. A nil map preserves the legacy weight exactly.
+func (rr *SmoothWeightedRR) selectWithPolicyInPlace(
+	channels []*modelpkg.Config,
+	keyCooldowns map[int64]map[int]time.Time,
+	now time.Time,
+	scope rrScope,
+	multipliers map[int64]int,
+) []*modelpkg.Config {
 	if len(channels) <= 1 {
 		return channels
 	}
 	weights := make([]int, len(channels))
 	for i, ch := range channels {
 		weights[i] = calcEffectiveKeyCount(ch, keyCooldowns, now)
+		if multiplier := multipliers[ch.ID]; multiplier > 1 {
+			weights[i] *= multiplier
+		}
 	}
 	return rr.selectByWeight(channels, weights, scope)
 }
@@ -155,6 +173,15 @@ func rrUniverseKey(channels []*modelpkg.Config) rrGroupKey {
 		binary.BigEndian.PutUint64(encoded[:], uint64(id))
 		_, _ = hasher.Write(encoded[:])
 	}
+	var key rrGroupKey
+	_ = hasher.Sum(key[:0])
+	return key
+}
+
+func rrModelPolicyUniverseKey(universe rrGroupKey, canonical string) rrGroupKey {
+	hasher := sha256.New()
+	_, _ = hasher.Write(universe[:])
+	_, _ = hasher.Write([]byte(canonical))
 	var key rrGroupKey
 	_ = hasher.Sum(key[:0])
 	return key

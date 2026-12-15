@@ -17,6 +17,8 @@ JSON 导入是合并和重映射，不是整库覆盖。账号、站点和渠道
 
 备份不包含计费历史、支付或充值回执、待结算日志，以及请求日志、统计、余额每日快照和签到历史等运行数据。已有令牌的用量计数可能保留，但 JSON 无法重建丢失的历史令牌明文；这类条目会以警告或“保留”结果出现。
 
+账号的原生额度观察也属于运行数据：配置JSON不会迁移其原始值、来源或观察时间；已有目标观察保持自身身份，新账号需要后续正常刷新取得事实。整库恢复需将原生观察表与业务回执、journal及匹配程序版本一并恢复，不能用配置合并重建。
+
 ## 数据库必须成组备份
 
 最稳妥的方式是正常停服，待所有写入结束后复制文件。不能停服时，必须为每个 SQLite 数据库分别取得一致快照；程序与计费日志默认使用 WAL，单独复制活动中的 `.db` 会漏掉尚未合并的写入。
@@ -29,9 +31,13 @@ JSON 导入是合并和重映射，不是整库覆盖。账号、站点和渠道
 - 主密钥和版本：`FUSION_MASTER_KEY` 或 `FUSION_MASTER_KEY_FILE`，以及所设置的 `FUSION_MASTER_KEY_VERSION`。
 - 受控保存的 `.env` 或启动配置，至少要能重建数据库 DSN、`SQLITE_PATH`、计费日志路径、副本开关和密钥来源。
 
+程序内恢复集清单还记录上述文件路径、主密钥版本、程序版本/commit，以及一个独立的屏障证据文件。屏障建立时新准入必须已停止，计费 journal、站点结果 journal 的内存未持久化事件和 pending 数都必须为 0；回执文件只包含可幂等重放的稳定事件 ID。验证恢复集时会同时核对清单、屏障文件和每个文件是否存在且为非空普通文件，清单与屏障证据不一致时拒绝恢复。`.db-wal`、`.db-shm` 等活动辅助文件不能当作恢复集拷贝；SQLite 主库应使用 `VACUUM INTO` 或等价的在线快照，并单独验证完整性。
+
 计费日志使用 WAL 和 `synchronous=FULL`，恢复时仍应与主库及回执成组保存。多实例共用一个远端主库时，只恢复主库克隆不够；每个实例的本地计费日志都要纳入同一时点集合。详细密钥规则见[安全与备份](security.md)。
 
 主库是配置的权威来源。启动恢复以主库查询结果重建 SQLite 副本；主库某个配置表查询成功且为空时，会在同一事务中清空副本对应表。该行为已用两套合成 SQLite 模拟验证，不能据此声称真实 MySQL/PostgreSQL 驱动和网络故障路径也已验证。
+
+混合部署的本地请求历史是本地权威观测，但远端主库副本可能有缺口。日志和请求摘要与 outbox 在本地 SQLite 同事务保存；持久事件、两条通道的确认游标与远端回执可在重启后继续幂等恢复。运行健康的 `hybrid_replication` 暴露缺口记录数、最早未复制时间、outbox 待重放批次数、游标通道和状态可用性。恢复时先核对这些字段，再按主库与本地库成组恢复。存在未复制记录或状态读取失败时，保留期会停止两端清理；启动日志快照不会覆盖待复制的本地窗口。outbox 使用本地磁盘且没有独立容量上限，长时断连需持续检查磁盘空间。不能把单一远端备份当成完整历史备份；丢失本地库及 outbox 后，尚未复制的历史无法仅靠远端恢复。
 
 ## JSON 恢复
 
@@ -75,7 +81,22 @@ WebDAV 导出先在本地编码，超过 32 MiB 时在 PUT 前拒绝。服务对
 4. 启动隔离副本，验证主密钥可解开凭证、结算待处理数量合理、历史窗口符合 `PIVOTFLOW_SQLITE_LOG_DAYS`、令牌和渠道路由可用。
 5. 隔离验收通过后才切换真实服务。切换后保留旧程序、旧数据库和旧密钥，直到观察期结束。
 
-主启动路径会执行迁移和后台任务，没有 dry-run 或“只迁移”开关。不要把新程序直接指向生产库来试探迁移是否成功；先使用数据库副本和隔离网络。
+普通启动路径会执行迁移和后台任务。离线 SQLite 可使用独立的 `--check`、`--migrate-only`、`--restore-verify` 入口，它们不构造正常 Server，也不启动 HTTP、调度、Webhook、WebDAV 或上游连接。先正常停服，在受控副本上运行；具体参数与有界 journal 重放见[维护说明](maintenance.md)。MySQL/PostgreSQL 和 Hybrid 会在连接前明确拒绝离线 SQLite 命令，不自动降级到另一数据库。
+
+### 离线 SQLite 恢复集
+
+`--check` 默认只读检查。显式提供 `--snapshot-dir` 时，会把已有主库和两个独立 journal 捕获成版本 2 恢复集：
+
+```powershell
+.\pivotflow.exe --check --sqlite-path E:\isolated\pivotflow.db --billing-journal E:\isolated\billing-pending.db --outcome-journal E:\isolated\site-outcomes.db --snapshot-dir E:\isolated\recovery-new
+.\pivotflow.exe --restore-verify --recovery-set E:\isolated\recovery-new\recovery-set.json
+```
+
+目标目录必须尚不存在。捕获会持有实例锁和三个源数据库的写锁，在共同屏障内使用 `VACUUM INTO` 生成完整 SQLite 文件，不直接复制活动 WAL 主文件。任一 journal 缺失或仍有 pending 时拒绝声明完整恢复集；先用离线维护完成结果补存，再重新捕获。纯 SQLite 清单中的 local.db 是同屏障下的第二份主库快照，不表示支持远程 Hybrid 恢复集。
+
+清单绑定各制品大小、SHA-256、程序版本/commit和主密钥认证证明。`--restore-verify` 在临时目录实际克隆、检查 schema/完整性/凭证、幂等核对结算回执并重放 journal，源恢复集保持不变。错误密钥、摘要变化、目录外制品、缺少文件及旧版无摘要清单都会被拒绝。密钥本身必须另外保存；使用文件密钥时，恢复验证显式设置原 `FUSION_MASTER_KEY_FILE`，不要把私钥复制进恢复集。
+
+新服务和写维护共用持久实例锁，防止误把运行中的新版本交给维护。未包含该锁的旧版本仍需先正常停止；数据库锁不能证明旧进程内存中的结果已排空。`target_proven=false` 表示本地副本验证不承诺生产 RPO/RTO。
 
 恢复后按下表核对实际结果，不能只看进程是否启动：
 
@@ -125,3 +146,5 @@ go test -tags sonic -buildvcs=false -count=1 ./internal/app ./internal/storage .
 ```
 
 这些命令应在单独的测试终端执行，不复用该终端启动实际部署。它们覆盖两套磁盘库及密钥间的恢复、校验字段迁移、副本空表恢复和账号模型替换。模拟 WebDAV 的成功、失败、取消与竞争回归另用 `-run 'Test.*WebDAV|TestBackupSnapshot|TestBackupReview'` 执行，其中审查回归验证新记录优先、完整证据比较、相同或替换密码和历史共享绑定。测试通过只证明这些受测路径，不代表真实 MySQL/PostgreSQL、WebDAV 服务或整机灾难恢复已通过演练。阶段证据见[恢复验证记录](superpowers/plans/2026-11-22-backup-recovery-verification.md)。
+
+恢复集契约另用 `go test -tags sonic -count=1 ./internal/app -run 'TestO03'` 验证：必需文件、屏障一致性、active WAL 拒绝、重复回执去重、站点结果 journal 的稳定重放/ack，以及演练 RPO/RTO 的真实测量。合成演练计算的时间差只作为本次测量记录；`RPO≤24小时`、`RTO≤30分钟` 仍是目标，不因合成测试通过就标记为已承诺。

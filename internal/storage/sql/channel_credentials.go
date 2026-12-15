@@ -270,7 +270,7 @@ func (s *SQLStore) CompareAndSwapOAuthModels(ctx context.Context, previous *mode
 		if err = s.saveModelEntriesTx(ctx, tx, previous.ID, next); err != nil {
 			return err
 		}
-		_, err = s.execTx(ctx, tx, `UPDATE channels SET scheduled_check_model=?,updated_at=? WHERE id=?`, scheduled, timeToUnix(time.Now()), previous.ID)
+		_, err = s.execTx(ctx, tx, `UPDATE channels SET scheduled_check_model=?,updated_at=?,config_revision=config_revision+1 WHERE id=?`, scheduled, timeToUnix(time.Now()), previous.ID)
 		if err != nil {
 			return err
 		}

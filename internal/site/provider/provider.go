@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yzgolden86/PivotFlow/internal/model"
 )
 
 const (
@@ -215,10 +217,11 @@ type AccountSnapshot struct {
 	Username string
 	// UserID comes only from the current profile response. Request credentials
 	// and compatibility headers are hints, not evidence of the accepted user.
-	UserID   int64
-	Balance  *float64
-	Currency string
-	Status   string
+	UserID      int64
+	Balance     *float64
+	Currency    string
+	Status      string
+	NativeQuota *model.SiteNativeQuota
 }
 
 func profileUserID(data any) int64 {
@@ -269,9 +272,11 @@ type RoutingKeySnapshot struct {
 }
 
 type CheckinResult struct {
-	Status     string
-	RewardText string
-	Message    string
+	// OutcomeKnown marks a decoded explicit upstream result, never a transport error.
+	OutcomeKnown bool `json:"-"`
+	Status       string
+	RewardText   string
+	Message      string
 }
 
 type Announcement struct {

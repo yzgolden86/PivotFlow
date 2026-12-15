@@ -25,6 +25,7 @@ jobs:
       channel: ${{ steps.release.outputs.channel }}
       prerelease: ${{ steps.release.outputs.prerelease }}
       make_latest: ${{ steps.release.outputs.make_latest }}
+      commit: ${{ steps.release.outputs.commit }}
     steps:
       - name: Checkout release tag
         uses: actions/checkout@v6
@@ -68,6 +69,7 @@ jobs:
             echo "channel=$channel"
             echo "prerelease=$prerelease"
             echo "make_latest=$make_latest"
+            echo "commit=$checkout_commit"
           } >> "$GITHUB_OUTPUT"
 
   verify:
@@ -80,7 +82,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: refs/tags/${{ needs.metadata.outputs.tag }}
+          ref: ${{ needs.metadata.outputs.commit }}
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -100,10 +102,27 @@ jobs:
         run: npm ci
 
       - name: Test backend
-        run: go test -tags sonic ./internal/...
+        run: go test -tags sonic ./... -count=1
 
       - name: Verify web assets
         run: make verify-web
+
+      - name: Freeze verified web assets
+        env:
+          SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+        run: |
+          set -euo pipefail
+          go run ./scripts/releaseassets create -root . -commit "$SOURCE_COMMIT" > "$RUNNER_TEMP/release-assets-created.json"
+          go run ./scripts/releaseassets verify -root . -commit "$SOURCE_COMMIT"
+          python -m zipfile -c "$RUNNER_TEMP/release-web.zip" web
+
+      - name: Upload verified web assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-web
+          path: ${{ runner.temp }}/release-web.zip
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Lint
         uses: golangci/golangci-lint-action@v9
@@ -113,8 +132,8 @@ jobs:
 
   build:
     name: Build ${{ matrix.output }}
-    needs: metadata
-    runs-on: ubuntu-latest
+    needs: [metadata, verify]
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
     strategy:
@@ -123,23 +142,33 @@ jobs:
           - goos: darwin
             goarch: amd64
             output: pivotflow-darwin-amd64
+            runner: macos-15-intel
           - goos: darwin
             goarch: arm64
             output: pivotflow-darwin-arm64
+            runner: macos-15
           - goos: linux
             goarch: amd64
             output: pivotflow-linux-amd64
+            runner: ubuntu-latest
           - goos: linux
             goarch: arm64
             output: pivotflow-linux-arm64
+            runner: ubuntu-24.04-arm
           - goos: windows
             goarch: amd64
             output: pivotflow-windows-amd64.exe
+            runner: windows-latest
     steps:
+      - name: Keep build inputs identical across platforms
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: refs/tags/${{ needs.metadata.outputs.tag }}
+          ref: ${{ needs.metadata.outputs.commit }}
           fetch-depth: 0
 
       - name: Set up Go
@@ -147,6 +176,27 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Download verified web assets
+        uses: actions/download-artifact@v8
+        with:
+          name: release-web
+          path: ${{ runner.temp }}/verified-web
+
+      - name: Replace checkout assets with the verified snapshot
+        shell: bash
+        env:
+          SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+        run: |
+          set -euo pipefail
+          python -c "from pathlib import Path; import shutil; assets=Path('web'); assert assets.resolve().parent == Path.cwd().resolve() and not assets.is_symlink(); shutil.rmtree(assets)"
+          python -m zipfile -e "$RUNNER_TEMP/verified-web/release-web.zip" .
+          go run ./scripts/releaseassets verify -root . -commit "$SOURCE_COMMIT"
 
       - name: Build binary
         shell: bash
@@ -156,10 +206,12 @@ jobs:
           CGO_ENABLED: '0'
           RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
           OUTPUT: ${{ matrix.output }}
+          SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          commit=$(git rev-parse --short HEAD)
+          commit=$(git rev-parse HEAD)
+          test "$commit" = "$SOURCE_COMMIT"
           build_time=$(date -u '+%Y-%m-%d %H:%M:%S UTC')
           go build -tags sonic -trimpath \
             -ldflags "-s -w \
@@ -169,39 +221,191 @@ jobs:
               -X github.com/yzgolden86/PivotFlow/internal/version.BuiltBy=github-actions" \
             -o "dist/$OUTPUT" .
 
+      - name: Inspect the final executable and bind its digest
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+          SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+          OUTPUT: ${{ matrix.output }}
+          TARGET_OS: ${{ matrix.goos }}
+          TARGET_ARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          "./dist/$OUTPUT" --verify-release-assets > "$RUNNER_TEMP/$OUTPUT.report.json"
+          go run ./scripts/releaseassets attest -manifest web/release-assets.json \
+            -binary "dist/$OUTPUT" -report "$RUNNER_TEMP/$OUTPUT.report.json" \
+            -output "dist/$OUTPUT.assets.json" -commit "$SOURCE_COMMIT" \
+            -version "$RELEASE_TAG" -goos "$TARGET_OS" -goarch "$TARGET_ARCH" > "$RUNNER_TEMP/attestation.json"
+
       - name: Upload binary
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.output }}
-          path: dist/${{ matrix.output }}
+          name: binary-${{ matrix.output }}
+          path: |
+            dist/${{ matrix.output }}
+            dist/${{ matrix.output }}.assets.json
+          if-no-files-found: error
+          retention-days: 1
+
+  image-check:
+    name: Verify container ${{ matrix.arch }} before publication
+    needs: [metadata, verify, build]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: binary-pivotflow-linux-${{ matrix.arch }}
+          path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-web
+          path: ${{ runner.temp }}/verified-web
+
+      - name: Build and inspect the exact image to publish
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+          SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+        run: |
+          set -euo pipefail
+          python -m zipfile -e "$RUNNER_TEMP/verified-web/release-web.zip" "$RUNNER_TEMP/validated-web"
+          docker build --build-arg "TARGETARCH=$TARGET_ARCH" \
+            --label "org.opencontainers.image.version=$RELEASE_TAG" \
+            --label "org.opencontainers.image.revision=$SOURCE_COMMIT" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -t "pivotflow-verified:$TARGET_ARCH" -f docker/Dockerfile.release .
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges "pivotflow-verified:$TARGET_ARCH" \
+            ./pivotflow --verify-release-assets > "$RUNNER_TEMP/image-report.json"
+          network_container=$(docker run -d --network bridge --read-only --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --tmpfs /app/data:rw,noexec,nosuid,uid=1001,gid=1001 \
+            -e PIVOTFLOW_PASS="$(openssl rand -hex 24)" \
+            -e FUSION_MASTER_KEY="$(openssl rand -base64 32)" \
+            -p 127.0.0.1::8080 "pivotflow-verified:$TARGET_ARCH")
+          trap 'docker rm -f "$network_container" >/dev/null 2>&1 || true' EXIT
+          published_port=$(docker port "$network_container" 8080/tcp | head -1)
+          network_ready=false
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 2 "http://$published_port/health/live" > /dev/null; then
+              network_ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$network_ready" = true
+          docker rm -f "$network_container" > /dev/null
+          trap - EXIT
+          container=$(docker create "pivotflow-verified:$TARGET_ARCH")
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker cp "$container:/app/pivotflow" "$RUNNER_TEMP/pivotflow-linux-$TARGET_ARCH"
+          cmp "dist/pivotflow-linux-$TARGET_ARCH" "$RUNNER_TEMP/pivotflow-linux-$TARGET_ARCH"
+          go run ./scripts/releaseassets attest -manifest "$RUNNER_TEMP/validated-web/web/release-assets.json" \
+            -binary "$RUNNER_TEMP/pivotflow-linux-$TARGET_ARCH" -report "$RUNNER_TEMP/image-report.json" \
+            -output "$RUNNER_TEMP/image-assets-$TARGET_ARCH.json" -commit "$SOURCE_COMMIT" \
+            -version "$RELEASE_TAG" -goos linux -goarch "$TARGET_ARCH" > "$RUNNER_TEMP/image-attestation.json"
+          docker image inspect --format '{{.Id}}' "pivotflow-verified:$TARGET_ARCH" > "$RUNNER_TEMP/pivotflow-image-$TARGET_ARCH.id"
+          docker save --output "$RUNNER_TEMP/pivotflow-image-$TARGET_ARCH.tar" "pivotflow-verified:$TARGET_ARCH"
+          archive_digest=$(sha256sum "$RUNNER_TEMP/pivotflow-image-$TARGET_ARCH.tar" | cut -d ' ' -f 1)
+          printf '%s  %s\n' "$archive_digest" "pivotflow-image-$TARGET_ARCH.tar" > "$RUNNER_TEMP/pivotflow-image-$TARGET_ARCH.tar.sha256"
+
+      - name: Upload the verified image without rebuilding it
+        uses: actions/upload-artifact@v7
+        with:
+          name: verified-image-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/pivotflow-image-${{ matrix.arch }}.tar
+            ${{ runner.temp }}/pivotflow-image-${{ matrix.arch }}.tar.sha256
+            ${{ runner.temp }}/pivotflow-image-${{ matrix.arch }}.id
+            ${{ runner.temp }}/image-assets-${{ matrix.arch }}.json
           if-no-files-found: error
           retention-days: 1
 
   release:
     name: Publish ${{ needs.metadata.outputs.channel }} release
-    needs: [metadata, verify, build]
+    needs: [metadata, verify, build, image-check]
     runs-on: ubuntu-latest
+    outputs:
+      image_digest: ${{ steps.images.outputs.digest }}
     permissions:
       contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: refs/tags/${{ needs.metadata.outputs.tag }}
+          ref: ${{ needs.metadata.outputs.commit }}
           fetch-depth: 0
 
       - name: Download binaries
         uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: binary-*
           merge-multiple: true
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-web
+          path: ${{ runner.temp }}/verified-web
+
+      - name: Download both verified container archives
+        uses: actions/download-artifact@v8
+        with:
+          path: images
+          pattern: verified-image-*
+          merge-multiple: true
+
+      - name: Verify every final binary before creating a release
+        env:
+          SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python -m zipfile -e "$RUNNER_TEMP/verified-web/release-web.zip" "$RUNNER_TEMP/validated-web"
+          go run ./scripts/releaseassets verify-dist -dist dist \
+            -manifest "$RUNNER_TEMP/validated-web/web/release-assets.json" \
+            -commit "$SOURCE_COMMIT" -version "$RELEASE_TAG"
+          cp "$RUNNER_TEMP/validated-web/web/release-assets.json" dist/release-assets.json
+
+      - name: Verify both images against the final Linux binaries
+        id: images
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest=$(bash .github/scripts/prepare-release-images.sh verify images dist)
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Create checksums
         working-directory: dist
         shell: bash
         run: |
           set -euo pipefail
-          sha256sum pivotflow-* | sort -k2 > checksums.txt
+          sha256sum pivotflow-* release-assets.json | sort -k2 > checksums.txt
           cat checksums.txt
 
       - name: Generate release notes
@@ -223,10 +427,11 @@ jobs:
           files: |
             dist/pivotflow-*
             dist/checksums.txt
+            dist/release-assets.json
 
   docker:
     name: Publish ${{ needs.metadata.outputs.channel }} container image
-    needs: [metadata, build, release]
+    needs: [metadata, image-check, release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -235,21 +440,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: refs/tags/${{ needs.metadata.outputs.tag }}
+          ref: ${{ needs.metadata.outputs.commit }}
 
-      - name: Download binaries
+      - name: Download verified images
         uses: actions/download-artifact@v8
         with:
-          path: dist
+          path: images
+          pattern: verified-image-*
           merge-multiple: true
+
+      - name: Check the release digest and load both images
+        env:
+          IMAGE_DIGEST: ${{ needs.release.outputs.image_digest }}
+        shell: bash
+        run: bash .github/scripts/prepare-release-images.sh load images "$IMAGE_DIGEST"
 
       - name: Set image name
         id: image
         shell: bash
         run: echo "name=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -261,27 +470,28 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract image metadata
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ steps.image.outputs.name }}
-          tags: |
-            type=raw,value=${{ needs.metadata.outputs.tag }}
-            type=raw,value=latest,enable=${{ needs.metadata.outputs.channel == 'stable' }}
-            type=raw,value=beta,enable=${{ needs.metadata.outputs.channel == 'beta' }}
-
-      - name: Build and push image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/Dockerfile.release
-          platforms: linux/amd64,linux/arm64
-          push: true
-          labels: ${{ steps.meta.outputs.labels }}
-          tags: ${{ steps.meta.outputs.tags }}
-          cache-from: type=gha,scope=release-container
-          cache-to: type=gha,scope=release-container,mode=max
+      - name: Publish the already verified images
+        working-directory: images
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+          RELEASE_CHANNEL: ${{ needs.metadata.outputs.channel }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            docker tag "pivotflow-verified:$arch" "$IMAGE:$RELEASE_TAG-$arch"
+          done
+          for arch in amd64 arm64; do
+            docker push "$IMAGE:$RELEASE_TAG-$arch"
+          done
+          if [[ "$RELEASE_CHANNEL" == beta ]]; then
+            alias_tag=beta
+          else
+            alias_tag=latest
+          fi
+          docker buildx imagetools create --tag "$IMAGE:$RELEASE_TAG" --tag "$IMAGE:$alias_tag" \
+            "$IMAGE:$RELEASE_TAG-amd64" "$IMAGE:$RELEASE_TAG-arm64"
 
       - name: Verify published image aliases
         env:

@@ -26,50 +26,83 @@ type RouteDiagnosticReason struct {
 // ChannelRouteDiagnostic is a read-only snapshot of a channel's current route
 // eligibility. It deliberately does not advance the smooth round-robin state.
 type ChannelRouteDiagnostic struct {
-	ChannelID                  int64                   `json:"channel_id"`
-	ChannelName                string                  `json:"channel_name"`
-	Enabled                    bool                    `json:"enabled"`
-	BasePriority               int                     `json:"base_priority"`
-	EffectivePriority          float64                 `json:"effective_priority"`
-	SuccessRate                float64                 `json:"success_rate"`
-	HealthSampleCount          int64                   `json:"health_sample_count"`
-	ExactModelMatch            bool                    `json:"exact_model_match"`
-	FuzzyModelMatch            bool                    `json:"fuzzy_model_match"`
-	ModelEligibleKeyCount      int                     `json:"model_eligible_key_count"`
-	ActiveKeyCount             int                     `json:"active_key_count"`
-	EnabledKeyCount            int                     `json:"enabled_key_count"`
-	RoutingWeight              int                     `json:"routing_weight"`
-	Attemptable                bool                    `json:"attemptable"`
-	AttemptStatus              string                  `json:"attempt_status"`
-	BlockedStage               string                  `json:"blocked_stage,omitempty"`
-	CredentialKind             string                  `json:"credential_kind"`
-	FailurePenalty             float64                 `json:"failure_penalty"`
-	TTFBPenalty                float64                 `json:"ttfb_penalty"`
-	TTFBSampleCount            int64                   `json:"ttfb_sample_count"`
-	AverageTTFBSeconds         float64                 `json:"average_ttfb_seconds"`
-	URLCount                   int                     `json:"url_count"`
-	CompatibleURLCount         int                     `json:"compatible_url_count"`
-	URLs                       []RouteDiagnosticURL    `json:"urls"`
-	PossibleUpstreamModels     []string                `json:"possible_upstream_models"`
-	PossibleUpstreamModelCount int                     `json:"possible_upstream_model_count"`
-	Cost                       RouteDiagnosticCost     `json:"cost"`
-	AvailableTimeStart         string                  `json:"available_time_start"`
-	AvailableTimeEnd           string                  `json:"available_time_end"`
-	ChannelCooldownUntil       *time.Time              `json:"channel_cooldown_until,omitempty"`
-	ModelCooldownUntil         *time.Time              `json:"model_cooldown_until,omitempty"`
-	ActualKnown                bool                    `json:"actual_known"`
-	RPMLimit                   int                     `json:"rpm_limit"`
-	CurrentRPM                 int                     `json:"current_rpm"`
-	MaxConcurrency             int                     `json:"max_concurrency"`
-	ActiveConcurrency          int                     `json:"active_concurrency"`
-	Candidate                  bool                    `json:"candidate"`
-	CandidatePosition          int                     `json:"candidate_position,omitempty"`
-	HigherPriorityCount        int                     `json:"higher_priority_count"`
-	SamePriorityCount          int                     `json:"same_priority_count"`
-	EstimatedTrafficShare      float64                 `json:"estimated_traffic_share"`
-	ActualRequests             int64                   `json:"actual_requests"`
-	ActualShare                float64                 `json:"actual_share"`
-	Reasons                    []RouteDiagnosticReason `json:"reasons"`
+	ChannelID                  int64                         `json:"channel_id"`
+	ChannelName                string                        `json:"channel_name"`
+	Enabled                    bool                          `json:"enabled"`
+	BasePriority               int                           `json:"base_priority"`
+	EffectivePriority          float64                       `json:"effective_priority"`
+	SuccessRate                float64                       `json:"success_rate"`
+	HealthSampleCount          int64                         `json:"health_sample_count"`
+	ExactModelMatch            bool                          `json:"exact_model_match"`
+	FuzzyModelMatch            bool                          `json:"fuzzy_model_match"`
+	ModelEligibleKeyCount      int                           `json:"model_eligible_key_count"`
+	ActiveKeyCount             int                           `json:"active_key_count"`
+	EnabledKeyCount            int                           `json:"enabled_key_count"`
+	RoutingWeight              int                           `json:"routing_weight"`
+	Attemptable                bool                          `json:"attemptable"`
+	AttemptStatus              string                        `json:"attempt_status"`
+	BlockedStage               string                        `json:"blocked_stage,omitempty"`
+	CredentialKind             string                        `json:"credential_kind"`
+	FailurePenalty             float64                       `json:"failure_penalty"`
+	TTFBPenalty                float64                       `json:"ttfb_penalty"`
+	TTFBSampleCount            int64                         `json:"ttfb_sample_count"`
+	AverageTTFBSeconds         float64                       `json:"average_ttfb_seconds"`
+	URLCount                   int                           `json:"url_count"`
+	CompatibleURLCount         int                           `json:"compatible_url_count"`
+	URLs                       []RouteDiagnosticURL          `json:"urls"`
+	PossibleUpstreamModels     []string                      `json:"possible_upstream_models"`
+	PossibleUpstreamModelCount int                           `json:"possible_upstream_model_count"`
+	Cost                       RouteDiagnosticCost           `json:"cost"`
+	AvailableTimeStart         string                        `json:"available_time_start"`
+	AvailableTimeEnd           string                        `json:"available_time_end"`
+	ChannelCooldownUntil       *time.Time                    `json:"channel_cooldown_until,omitempty"`
+	ModelCooldownUntil         *time.Time                    `json:"model_cooldown_until,omitempty"`
+	ActualKnown                bool                          `json:"actual_known"`
+	RPMLimit                   int                           `json:"rpm_limit"`
+	CurrentRPM                 int                           `json:"current_rpm"`
+	MaxConcurrency             int                           `json:"max_concurrency"`
+	ActiveConcurrency          int                           `json:"active_concurrency"`
+	Candidate                  bool                          `json:"candidate"`
+	CandidatePosition          int                           `json:"candidate_position,omitempty"`
+	HigherPriorityCount        int                           `json:"higher_priority_count"`
+	SamePriorityCount          int                           `json:"same_priority_count"`
+	EstimatedTrafficShare      float64                       `json:"estimated_traffic_share"`
+	PolicyExperiment           *RoutePolicyChannelExperiment `json:"policy_experiment,omitempty"`
+	ActualRequests             int64                         `json:"actual_requests"`
+	ActualShare                float64                       `json:"actual_share"`
+	Reasons                    []RouteDiagnosticReason       `json:"reasons"`
+}
+
+type RoutePolicyChannelExperiment struct {
+	Configured           bool     `json:"configured"`
+	Mode                 string   `json:"mode"`
+	Preset               string   `json:"preset"`
+	Status               string   `json:"status"`
+	Reason               string   `json:"reason"`
+	BaselineWeight       int      `json:"baseline_weight"`
+	WeightMultiplier     int      `json:"weight_multiplier"`
+	EffectiveWeight      int      `json:"effective_weight"`
+	BaselineShare        float64  `json:"baseline_share"`
+	EffectiveShare       float64  `json:"effective_share"`
+	ReferenceCostUSD     *float64 `json:"reference_cost_usd,omitempty"`
+	CheapestKnownCostUSD *float64 `json:"cheapest_known_cost_usd,omitempty"`
+	HealthSampleCount    int64    `json:"health_sample_count"`
+	TTFBSampleCount      int64    `json:"ttfb_sample_count"`
+	AverageTTFBSeconds   float64  `json:"average_ttfb_seconds"`
+	ReferenceModel       string   `json:"reference_model,omitempty"`
+	HysteresisApplied    bool     `json:"hysteresis_applied"`
+}
+
+type RoutePolicyExperiment struct {
+	Configured        bool     `json:"configured"`
+	Model             string   `json:"model"`
+	Mode              string   `json:"mode"`
+	Preset            string   `json:"preset"`
+	MinSamples        int      `json:"min_samples"`
+	HysteresisPercent float64  `json:"hysteresis_percent"`
+	Status            string   `json:"status"`
+	AppliedToRequests bool     `json:"applied_to_requests"`
+	Summary           []string `json:"summary"`
 }
 
 // RouteDiagnosticSticky is a read-only snapshot of the current sticky-route
@@ -183,6 +216,10 @@ func (s *Server) buildRouteDiagnostics(ctx context.Context, targetID int64, mode
 	if err != nil {
 		return RouteDiagnosticResponse{}, err
 	}
+	return s.projectRouteDiagnostics(ctx, targetID, modelName, clientProtocol, tokenID, cfgs, allKeys, view)
+}
+
+func (s *Server) projectRouteDiagnostics(ctx context.Context, targetID int64, modelName, clientProtocol string, tokenID int64, cfgs []*model.Config, allKeys map[int64][]*model.APIKey, view *routeSelectionSnapshot) (RouteDiagnosticResponse, error) {
 	now := view.now
 	runtimeConfigs := make(map[int64]*model.Config, len(view.sourceChannels))
 	for _, cfg := range view.sourceChannels {
@@ -206,6 +243,7 @@ func (s *Server) buildRouteDiagnostics(ctx context.Context, targetID int64, mode
 	if s.costCache == nil {
 		view.warnings = append(view.warnings, "cost_observation_unavailable")
 	}
+	policyEvaluation := s.evaluateModelRoutePolicy(view, modelName)
 
 	states := make([]*routeDiagnosticState, 0, len(cfgs))
 	statesByID := make(map[int64]*routeDiagnosticState, len(cfgs))
@@ -225,6 +263,16 @@ func (s *Server) buildRouteDiagnostics(ctx context.Context, targetID int64, mode
 		statesByID[cfg.ID] = state
 		if cfg.ID == targetID {
 			target = state
+		}
+	}
+	for _, state := range states {
+		decision, ok := policyEvaluation.channel(state.cfg.ID)
+		if !ok {
+			continue
+		}
+		state.diagnostic.PolicyExperiment = routePolicyChannelExperimentView(decision)
+		if policyEvaluation.AppliedToRequests {
+			state.diagnostic.RoutingWeight = decision.EffectiveWeight
 		}
 	}
 	if targetID > 0 && target == nil {
@@ -322,7 +370,11 @@ func (s *Server) buildRouteDiagnostics(ctx context.Context, targetID int64, mode
 		}
 		return left.ChannelID < right.ChannelID
 	})
-	response.Policy = ModelRoutePolicy{RouteStrategy: response.RouteStrategy, PoolMode: view.poolMode, HealthScoreEnabled: healthEnabled, TTFBScoreEnabled: healthEnabled && view.healthConfig.EnableTTFBScore, HealthWindowMinutes: view.healthConfig.WindowMinutes, CandidateCount: len(pool), WeightReference: "pre_token_same_tier_enabled_keys_minus_cooldown", ActualKnown: actualKnown, ActualWindow: actualWindow, ActualTotalRequests: actualTotal, Sticky: response.Sticky}
+	weightReference := "pre_token_same_tier_enabled_keys_minus_cooldown"
+	if policyEvaluation.AppliedToRequests {
+		weightReference = "pre_token_same_tier_enabled_keys_minus_cooldown_times_model_group_policy"
+	}
+	response.Policy = ModelRoutePolicy{RouteStrategy: response.RouteStrategy, PoolMode: view.poolMode, HealthScoreEnabled: healthEnabled, TTFBScoreEnabled: healthEnabled && view.healthConfig.EnableTTFBScore, HealthWindowMinutes: view.healthConfig.WindowMinutes, CandidateCount: len(pool), WeightReference: weightReference, ActualKnown: actualKnown, ActualWindow: actualWindow, ActualTotalRequests: actualTotal, Sticky: response.Sticky, ModelGroupPolicy: routePolicyExperimentView(policyEvaluation)}
 	for _, state := range pool {
 		response.Policy.TierCount = max(response.Policy.TierCount, state.diagnostic.CandidatePosition)
 		if state.diagnostic.Attemptable {
@@ -332,7 +384,13 @@ func (s *Server) buildRouteDiagnostics(ctx context.Context, targetID int64, mode
 			response.Policy.AttemptUnknownCount++
 		}
 	}
-	response.ModelSummary = []string{"优先级与健康决定候选层；同层按当前轮询权重均衡，粘性可沿用最近成功的渠道。", "进入候选池后，还需通过令牌准入、Key 范围、URL 协议、RPM 与并发检查；此快照不预测下一次命中。", "权重参考以令牌筛选前的同层候选为分母；低层只在允许失败转移时被尝试，费用倍率不用于自动选择最便宜渠道。"}
+	costSummary := "权重参考以令牌筛选前的同层候选为分母；低层只在允许失败转移时被尝试。"
+	if policyEvaluation.AppliedToRequests && policyEvaluation.Preset == model.ModelRoutePolicyPresetCost {
+		costSummary += " 成本预设只比较已知本地参考价；未知价格不参与“最便宜”判断。"
+	} else {
+		costSummary += " 费用倍率不用于自动选择最便宜渠道。"
+	}
+	response.ModelSummary = []string{"优先级与健康决定候选层；同层按当前轮询权重均衡，粘性可沿用最近成功的渠道。", "进入候选池后，还需通过令牌准入、Key 范围、URL 协议、RPM 与并发检查；此快照不预测下一次命中。", costSummary}
 	if !response.Target.Candidate {
 		response.Target.CandidatePosition = 0
 		response.Target.HigherPriorityCount = 0
@@ -606,7 +664,7 @@ func (s *Server) routeDiagnosticReasons(state *routeDiagnosticState, poolMode st
 		switch code {
 		case "no_enabled_key", "key_model_scope", "all_keys_cooling", "rpm_limit", "concurrency_limit", "no_compatible_protocol":
 			stage = "attempt"
-		case "higher_priority_candidates", "smooth_weighted_round_robin", "first_candidate":
+		case "higher_priority_candidates", "smooth_weighted_round_robin", "first_candidate", "model_group_policy":
 			stage = "ordering"
 		}
 		if poolMode == "cooldown_fallback" && state.diagnostic.Candidate && (code == "channel_cooldown" || code == "model_cooldown" || code == "all_keys_cooling") {
@@ -661,6 +719,14 @@ func (s *Server) routeDiagnosticReasons(state *routeDiagnosticState, poolMode st
 		} else {
 			add("first_candidate", "当前是此模型的首选候选渠道。", false)
 		}
+	}
+	if experiment := state.diagnostic.PolicyExperiment; experiment != nil &&
+		(experiment.WeightMultiplier != 1 || experiment.Status == "cold_start" || experiment.Status == "insufficient_samples" || experiment.Status == "unknown_cost") {
+		mode := "影子对照"
+		if experiment.Mode == model.ModelRoutePolicyModeEnabled {
+			mode = "已启用"
+		}
+		add("model_group_policy", fmt.Sprintf("%s · %s：基础权重 %d × 倍率 %d = %d；策略后同层参考 %.1f%%。", mode, experiment.Reason, experiment.BaselineWeight, experiment.WeightMultiplier, experiment.EffectiveWeight, experiment.EffectiveShare*100), false)
 	}
 	if poolMode == "cooldown_fallback" && state.diagnostic.Candidate {
 		add("cooldown_fallback", "所有匹配渠道都在冷却，本次仅作为最早恢复的兜底渠道。", false)

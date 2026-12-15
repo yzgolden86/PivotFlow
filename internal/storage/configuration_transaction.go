@@ -203,6 +203,14 @@ func (s *configurationTransactionStore) UpdateChannelEnabled(ctx context.Context
 	return result, err
 }
 
+func (s *configurationTransactionStore) UpdateConfigPriority(ctx context.Context, id int64, priority int, expectedRevision uint64) (*model.Config, error) {
+	result, err := s.Store.UpdateConfigPriority(ctx, id, priority, expectedRevision)
+	if err == nil {
+		s.recordChannel(id)
+	}
+	return result, err
+}
+
 func (s *configurationTransactionStore) DeleteConfig(ctx context.Context, id int64) error {
 	if err := s.Store.DeleteConfig(ctx, id); err != nil {
 		return err
@@ -567,21 +575,36 @@ func (h *HybridStore) mirrorConfigurationChanges(ctx context.Context, changes *c
 }
 
 func (h *HybridStore) mirrorConfigurationChannels(ctx context.Context, channelIDs []int64) error {
+	for _, channelID := range channelIDs {
+		h.channelMirrorPending.Store(channelID, true)
+	}
 	type channelSnapshot struct {
 		channelID int64
 		config    *model.Config
 		keys      []*model.APIKey
+		identity  sqlstore.HybridChannelState
 		missing   bool
 	}
 
 	snapshots := make([]channelSnapshot, 0, len(channelIDs))
 	var snapshotErrs []error
 	err := h.mysql.WithSerializableTransaction(ctx, func(ctx context.Context, primary *sqlstore.SQLStore) error {
+		seen := make(map[int64]bool, len(channelIDs))
 		for _, channelID := range channelIDs {
+			if seen[channelID] {
+				continue
+			}
+			seen[channelID] = true
+			identity, err := primary.LoadHybridChannelState(ctx, channelID)
+			if err != nil {
+				snapshotErrs = append(snapshotErrs, fmt.Errorf("read channel %d identity: %w", channelID, err))
+				continue
+			}
 			config, err := primary.GetConfig(ctx, channelID)
 			if err != nil {
 				if isConfigurationNotFound(err) {
-					snapshots = append(snapshots, channelSnapshot{channelID: channelID, missing: true})
+					identity.Deleted = true
+					snapshots = append(snapshots, channelSnapshot{channelID: channelID, identity: identity, missing: true})
 					continue
 				}
 				snapshotErrs = append(snapshotErrs, fmt.Errorf("read channel %d: %w", channelID, err))
@@ -603,6 +626,7 @@ func (h *HybridStore) mirrorConfigurationChannels(ctx context.Context, channelID
 				channelID: channelID,
 				config:    snapshot,
 				keys:      keys,
+				identity:  identity,
 			})
 		}
 		return nil
@@ -616,19 +640,29 @@ func (h *HybridStore) mirrorConfigurationChannels(ctx context.Context, channelID
 		channelID := snapshot.channelID
 		if snapshot.missing {
 			deleteErr := h.sqlite.WithSerializableTransaction(ctx, func(ctx context.Context, cache *sqlstore.SQLStore) error {
-				return cache.DeleteConfig(ctx, channelID)
+				if err := cache.DeleteConfig(ctx, channelID); err != nil {
+					return err
+				}
+				return cache.SyncHybridChannelState(ctx, channelID, snapshot.identity, 0)
 			})
 			if deleteErr != nil && !isConfigurationNotFound(deleteErr) {
 				errs = append(errs, fmt.Errorf("delete channel %d: %w", channelID, deleteErr))
+			} else {
+				h.channelMirrorPending.Delete(channelID)
 			}
 			continue
 		}
 
 		config := snapshot.config
+		config.ExpectedRevision = 0
 		keys := snapshot.keys
 		authType := config.GetAuthType()
 
 		applyErr := h.sqlite.WithSerializableTransaction(ctx, func(ctx context.Context, cache *sqlstore.SQLStore) error {
+			cachedIdentity, err := cache.LoadHybridChannelState(ctx, channelID)
+			if err != nil {
+				return err
+			}
 			cached, cacheErr := cache.GetConfig(ctx, channelID)
 			if cacheErr != nil && !isConfigurationNotFound(cacheErr) {
 				return fmt.Errorf("read cached channel %d: %w", channelID, cacheErr)
@@ -664,7 +698,9 @@ func (h *HybridStore) mirrorConfigurationChannels(ctx context.Context, channelID
 				if err != nil {
 					return fmt.Errorf("read cached api keys for channel %d: %w", channelID, err)
 				}
-				keys = preserveNewerAPIKeyHealth(keys, cachedKeys)
+				if cachedIdentity.Generation == snapshot.identity.Generation {
+					keys = preserveNewerAPIKeyHealth(keys, cachedKeys)
+				}
 				if err := cache.DeleteAllAPIKeys(ctx, channelID); err != nil {
 					return fmt.Errorf("clear cached api keys for channel %d: %w", channelID, err)
 				}
@@ -674,13 +710,34 @@ func (h *HybridStore) mirrorConfigurationChannels(ctx context.Context, channelID
 					}
 				}
 			}
-			return nil
+			return cache.SyncHybridChannelState(ctx, channelID, snapshot.identity, config.Revision)
 		})
 		if applyErr != nil {
 			errs = append(errs, applyErr)
+		} else {
+			h.channelMirrorPending.Delete(channelID)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (h *HybridStore) repairPendingChannelMirrors(ctx context.Context, entries []*model.LogEntry) error {
+	var channelIDs []int64
+	for _, entry := range entries {
+		if entry != nil {
+			if _, pending := h.channelMirrorPending.Load(entry.ChannelID); pending {
+				channelIDs = append(channelIDs, entry.ChannelID)
+			}
+		}
+	}
+	if len(channelIDs) == 0 {
+		return nil
+	}
+	h.configurationMu.Lock()
+	defer h.configurationMu.Unlock()
+	return h.syncSQLite("RepairChannelIdentity", func() error {
+		return h.mirrorConfigurationChannels(ctx, channelIDs)
+	})
 }
 
 // preserveNewerAPIKeyHealth keeps log-derived observations that reached the

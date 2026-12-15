@@ -53,6 +53,13 @@ func (s *Server) sortChannelsByHealth(
 func (s *Server) sortChannelsByHealthFromSnapshot(channels []*modelpkg.Config, keyCooldowns map[int64]map[int]time.Time,
 	now time.Time, universe rrGroupKey, cfg modelpkg.HealthScoreConfig, statsByID map[int64]modelpkg.ChannelHealthStats,
 ) []*modelpkg.Config {
+	return s.sortChannelsByHealthFromSnapshotWithMultipliers(channels, keyCooldowns, now, universe, cfg, statsByID, nil, 0)
+}
+
+func (s *Server) sortChannelsByHealthFromSnapshotWithMultipliers(channels []*modelpkg.Config, keyCooldowns map[int64]map[int]time.Time,
+	now time.Time, universe rrGroupKey, cfg modelpkg.HealthScoreConfig, statsByID map[int64]modelpkg.ChannelHealthStats,
+	policyMultipliers map[int64]int, policyFingerprint uint64,
+) []*modelpkg.Config {
 	if len(channels) == 0 {
 		return channels
 	}
@@ -89,7 +96,7 @@ func (s *Server) sortChannelsByHealthFromSnapshot(channels []*modelpkg.Config, k
 	for i := 1; i <= len(scored); i++ {
 		if i == len(scored) || effPriorityBucket(scored[i].effPriority) != effPriorityBucket(scored[groupStart].effPriority) {
 			if i-groupStart > 1 {
-				s.balanceScoredChannelsInPlace(scored[groupStart:i], keyCooldowns, now, universe)
+				s.balanceScoredChannelsInPlaceWithMultipliers(scored[groupStart:i], keyCooldowns, now, universe, policyMultipliers, policyFingerprint)
 			}
 			groupStart = i
 		}
@@ -172,13 +179,15 @@ func medianFloat64(values []float64) float64 {
 	return (cp[mid-1] + cp[mid]) / 2
 }
 
-// balanceSamePriorityChannels 按优先级分组，组内使用平滑加权轮询
+// balanceSamePriorityChannelsWithMultipliers 按优先级分组，组内使用平滑加权轮询
 // 用于 healthCache 关闭时的场景，确保确定性分流
-func (s *Server) balanceSamePriorityChannels(
+func (s *Server) balanceSamePriorityChannelsWithMultipliers(
 	channels []*modelpkg.Config,
 	keyCooldowns map[int64]map[int]time.Time,
 	now time.Time,
 	universe rrGroupKey,
+	policyMultipliers map[int64]int,
+	policyFingerprint uint64,
 ) []*modelpkg.Config {
 	n := len(channels)
 	if n <= 1 {
@@ -203,8 +212,8 @@ func (s *Server) balanceSamePriorityChannels(
 			if i-groupStart > 1 {
 				group := result[groupStart:i]
 				// tier 用基础优先级：整数，天然可作分层键。
-				scope := rrScope{universe: universe, tier: int64(result[groupStart].Priority)}
-				s.channelBalancer.selectWithCooldownInPlace(group, keyCooldowns, now, scope)
+				scope := rrScope{universe: universe, tier: int64(result[groupStart].Priority), policyFingerprint: policyFingerprint}
+				s.channelBalancer.selectWithPolicyInPlace(group, keyCooldowns, now, scope, policyMultipliers)
 			}
 			groupStart = i
 		}
@@ -213,13 +222,15 @@ func (s *Server) balanceSamePriorityChannels(
 	return result
 }
 
-// balanceScoredChannelsInPlace 对带分数的渠道列表进行平滑加权轮询
+// balanceScoredChannelsInPlaceWithMultipliers 对带分数的渠道列表进行平滑加权轮询
 // 用于 healthCache 开启时的同有效优先级组内负载均衡（仅决定组内“首选”渠道）
-func (s *Server) balanceScoredChannelsInPlace(
+func (s *Server) balanceScoredChannelsInPlaceWithMultipliers(
 	items []channelWithScore,
 	keyCooldowns map[int64]map[int]time.Time,
 	now time.Time,
 	universe rrGroupKey,
+	policyMultipliers map[int64]int,
+	policyFingerprint uint64,
 ) {
 	n := len(items)
 	if n <= 1 {
@@ -238,10 +249,10 @@ func (s *Server) balanceScoredChannelsInPlace(
 	}
 
 	// tier 用有效优先级的分桶值，与外层分组边界保持同一口径。
-	scope := rrScope{universe: universe, tier: effPriorityBucket(items[0].effPriority)}
+	scope := rrScope{universe: universe, tier: effPriorityBucket(items[0].effPriority), policyFingerprint: policyFingerprint}
 
 	// 使用平滑加权轮询获取排序后的结果
-	balanced := s.channelBalancer.selectWithCooldownInPlace(configs, keyCooldowns, now, scope)
+	balanced := s.channelBalancer.selectWithPolicyInPlace(configs, keyCooldowns, now, scope, policyMultipliers)
 
 	// 按轮询结果重排 items（O(n) 交换）
 	// balanced[0] 是选中的渠道，需要把它移到 items[0]

@@ -141,7 +141,7 @@ def main():
 
         page.goto(f"{BASE_URL}/web/console/#/fingerprints")
         page.wait_for_url("**/#/models")
-        expect(page.get_by_role("heading", name="模型测试", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="模型", exact=True)).to_be_visible()
 
         desktop_overflow = page.evaluate(
             "document.documentElement.scrollWidth > document.documentElement.clientWidth + 1"

@@ -1281,6 +1281,22 @@ func TestSelectCandidatesByClientProtocol_DisabledChannelExcluded(t *testing.T) 
 func TestFilterCostLimitExceededChannels(t *testing.T) {
 	t.Parallel()
 
+	t.Run("unknown_cost_cache_excludes_limited_channels", func(t *testing.T) {
+		cache := NewCostCache()
+		server := &Server{costCache: cache}
+		channels := []*model.Config{
+			{ID: 1, Name: "limited", DailyCostLimit: 10},
+			{ID: 2, Name: "unlimited"},
+		}
+		result := server.filterCostLimitExceededChannels(channels)
+		if len(result) != 1 || result[0].Name != "unlimited" {
+			t.Fatalf("filterCostLimitExceededChannels under unknown cost = %v, want only unlimited", result)
+		}
+		if names := channelNames(result); len(names) != 1 || names[0] != "unlimited" {
+			t.Fatalf("filterCostLimitExceededChannels under unknown cost = %v, want only unlimited", names)
+		}
+	})
+
 	// costCache 为 nil 时应返回原始列表
 	t.Run("nil_cost_cache_returns_all", func(t *testing.T) {
 		server := &Server{costCache: nil}
@@ -1296,6 +1312,7 @@ func TestFilterCostLimitExceededChannels(t *testing.T) {
 	// 无限额渠道（DailyCostLimit <= 0）应通过
 	t.Run("no_limit_channels_pass", func(t *testing.T) {
 		cache := NewCostCache()
+		cache.Load(nil)
 		cache.Add(1, 100) // 已使用 100 美元
 		server := &Server{costCache: cache}
 
@@ -1312,6 +1329,7 @@ func TestFilterCostLimitExceededChannels(t *testing.T) {
 	// 超限渠道应被过滤
 	t.Run("exceeded_channels_filtered", func(t *testing.T) {
 		cache := NewCostCache()
+		cache.Load(nil)
 		cache.Add(1, 50)  // ch1 已用 50
 		cache.Add(2, 100) // ch2 已用 100（超限）
 		cache.Add(3, 80)  // ch3 已用 80（未超）

@@ -178,6 +178,7 @@ type CheckinRun struct {
 
 // CheckinAttempt stores the account-level result of a run.
 type CheckinAttempt struct {
+	TaskID          string   `json:"task_id,omitempty"`
 	ID              int64    `json:"id"`
 	RunID           int64    `json:"run_id"`
 	SiteAccountID   int64    `json:"site_account_id"`

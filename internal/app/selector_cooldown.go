@@ -312,6 +312,9 @@ func (s *Server) filterCostLimitExceededChannels(channels []*modelpkg.Config) []
 			continue
 		}
 
+		if s.costCache.Status() == "unknown" {
+			continue
+		}
 		usedCost := costs[ch.ID]
 		if usedCost < ch.DailyCostLimit {
 			filtered = append(filtered, ch)

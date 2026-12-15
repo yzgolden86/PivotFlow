@@ -43,7 +43,8 @@ func newRequestTrace(start time.Time, tokenID int64, transport string) *requestT
 	_, _ = rand.Read(id[:])
 	return &requestTrace{started: start, entry: model.RequestTrace{
 		RequestID: "pf_req_" + hex.EncodeToString(id[:]), StartedAt: start.UnixMilli(),
-		AuthTokenID: tokenID, Transport: transport, Attempts: make([]model.RequestAttempt, 0),
+		AuthTokenID: tokenID, Transport: transport, QualityVersion: 1,
+		Attempts: make([]model.RequestAttempt, 0),
 	}}
 }
 
@@ -183,6 +184,33 @@ func markTraceFirstByte(ctx context.Context) {
 	trace.mu.Unlock()
 }
 
+func markTraceHTTPStatus(ctx context.Context, status int) {
+	scope, ok := ctx.Value(requestTraceContextKey{}).(requestTraceAttemptScope)
+	if !ok {
+		return
+	}
+	trace := scope.trace
+	trace.mu.Lock()
+	if trace.current != nil && trace.generation == scope.generation && trace.current.Transport == "http" {
+		trace.current.HTTPStatusCode = status
+	}
+	trace.mu.Unlock()
+}
+
+func (t *requestTrace) markClientFirstTTFT() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	if t.entry.ClientTTFTSeconds == 0 {
+		t.entry.ClientTTFTSeconds = time.Since(t.started).Seconds()
+		if t.entry.ClientTTFTSeconds == 0 {
+			t.entry.ClientTTFTSeconds = time.Nanosecond.Seconds()
+		}
+	}
+	t.mu.Unlock()
+}
+
 // retry records a real compatibility/transport retry which does not enter the
 // ordinary health logs. No error bodies, credentials or headers are retained.
 func (t *requestTrace) retry(status int, outcome, reason string) {
@@ -210,6 +238,7 @@ func (t *requestTrace) retryLocked(status int, outcome, reason string) {
 	next.Upstream = false
 	next.Duration, next.FirstByteTime = 0, 0
 	next.StatusCode, next.Outcome, next.Reason = 0, "", ""
+	next.HTTPStatusCode = 0
 	next.Retry, next.Cooldown, next.CooldownUntil = "none", "none", 0
 	next.ResponseCommitted = false
 	t.current = &next
@@ -236,11 +265,25 @@ func (t *requestTrace) appendLocked() {
 	a.Duration = time.Since(t.attemptStart).Seconds()
 	t.entry.AttemptCount++
 	if a.Upstream {
+		if t.entry.FirstUpstreamOutcome == "" {
+			t.entry.FirstUpstreamOutcome = a.Outcome
+		}
 		t.entry.ActualModel = a.ActualModel
 		t.entry.ChannelID, t.entry.ChannelName = a.ChannelID, a.ChannelName
 		t.entry.UpstreamAttemptCount++
 		if a.Outcome == "success" {
 			t.entry.UpstreamSuccessCount++
+			t.entry.UpstreamTTFBSeconds = a.FirstByteTime
+		}
+		switch a.HTTPStatusCode {
+		case http.StatusUnauthorized:
+			t.entry.Upstream401Count++
+		case http.StatusTooManyRequests:
+			t.entry.Upstream429Count++
+		}
+		if a.StatusCode == http.StatusRequestTimeout || a.StatusCode == http.StatusGatewayTimeout ||
+			a.StatusCode == util.StatusFirstByteTimeout || a.Reason == "first_byte_timeout" {
+			t.entry.UpstreamTimeoutCount++
 		}
 	}
 	if len(t.entry.Attempts) < maxRequestTraceAttempts {
@@ -311,6 +354,12 @@ func (t *requestTrace) finishAttempt(result *proxyResult, decision cooldown.Deci
 	}
 	if result != nil {
 		a.StatusCode = result.status
+		if a.FirstByteTime == 0 {
+			a.FirstByteTime = result.firstByteTime
+			if a.FirstByteTime == 0 && res != nil {
+				a.FirstByteTime = res.FirstByteTime
+			}
+		}
 		switch {
 		case result.isClientCanceled:
 			a.Outcome, a.Reason = "canceled", "client_canceled"
@@ -374,6 +423,10 @@ func (t *requestTrace) snapshot(status int, canceled bool) *model.RequestTrace {
 	entry.Duration = time.Since(t.started).Seconds()
 	entry.FinalStatus = status
 	entry.Outcome = "error"
+	entry.QualityVersion = 1
+	if entry.FirstUpstreamOutcome == "" {
+		entry.FirstUpstreamOutcome = "none"
+	}
 	if canceled {
 		entry.Outcome, entry.FinalStatus = "canceled", util.StatusClientClosedRequest
 	} else if status >= http.StatusOK && status < http.StatusMultipleChoices {
@@ -384,6 +437,28 @@ func (t *requestTrace) snapshot(status int, canceled bool) *model.RequestTrace {
 		entry.Attempts[len(entry.Attempts)-1].Retry = "none"
 	}
 	return &entry
+}
+
+type requestTraceFirstWriteWriter struct {
+	http.ResponseWriter
+	trace *requestTrace
+}
+
+func (w requestTraceFirstWriteWriter) Write(data []byte) (int, error) {
+	if len(data) > 0 {
+		w.trace.markClientFirstTTFT()
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w requestTraceFirstWriteWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w requestTraceFirstWriteWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func (s *Server) persistRequestTrace(trace *requestTrace, status int, canceled bool) {

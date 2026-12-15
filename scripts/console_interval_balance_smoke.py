@@ -39,6 +39,7 @@ READ_PATHS = frozenset((
     '/dashboard/session', '/dashboard/summary', '/admin/verify',
     '/admin/dashboard', '/admin/runtime-metrics', '/admin/settings',
     '/admin/stats', '/admin/stats/filter-options', '/admin/metrics',
+    '/admin/balance-diagnostics',
     # Read-only shell preloads; these never perform a check-in or model read.
     '/admin/site-inventory', '/admin/checkin-attempts', '/admin/site-tasks',
 ))
@@ -156,6 +157,19 @@ def runtime_types():
                     'balance_history': history, 'balance_as_of_day': AS_OF_DAY,
                     'balance_schedule': copy.deepcopy(SCHEDULE),
                     'cost_summary': cost_summary('empty'),
+                })
+                return
+            if parsed.path == '/admin/balance-diagnostics':
+                self.calls.append({'path': parsed.path, 'method': request.method,
+                                   'query': parse_qs(parsed.query)})
+                self.fulfill(route, {
+                    'version': 'r09-balance-diagnostics-1',
+                    'generated_at': timestamp(AS_OF_DAY, '10:05'),
+                    'business_day': AS_OF_DAY,
+                    'schedule': copy.deepcopy(SCHEDULE),
+                    'history_status': 'ready' if self.scenario != 'incomplete' else 'partial_history',
+                    'history': [],
+                    'field_semantics': {},
                 })
                 return
             super().route(route)
@@ -353,6 +367,22 @@ def plotted_values(runner, panel, facts, days):
 def balance_case(runner, page, data):
     expect(page.get_by_role('heading', name='数据面板', exact=True)).to_be_visible()
     panel = calendar(runner, page, 14)
+    diagnostic_trigger = panel.get_by_role('button', name='查看余额采样诊断', exact=True)
+    activate(runner, diagnostic_trigger, 'Balance diagnostics trigger')
+    diagnostic = page.get_by_role('status').filter(has_text='余额采样诊断')
+    expect(diagnostic).to_contain_text('每小时')
+    expect(diagnostic).to_contain_text(f'业务日 {AS_OF_DAY}')
+    expect(diagnostic.get_by_role('button', name='下载脱敏 JSON', exact=True)).to_be_visible()
+    with page.expect_download() as download_info:
+        activate(runner, diagnostic.get_by_role('button', name='下载脱敏 JSON', exact=True), 'Download balance diagnostics')
+    download = download_info.value
+    runner.check(download.suggested_filename == f'balance-diagnostics-{AS_OF_DAY}.json',
+                 'Diagnostic export has a dated, neutral filename')
+    downloaded = Path(download.path())
+    runner.check('site_account_id' not in downloaded.read_text(encoding='utf-8'),
+                 'Diagnostic export does not include raw account identifiers')
+    runner.record(diagnostic_export=download.suggested_filename)
+    activate(runner, diagnostic_trigger, 'Close balance diagnostics')
     explanation(runner, page, panel.get_by_role('button', name='余额变化 的说明', exact=True),
                 (r'每小时|每\s*60\s*分钟', r'00:05', r'北京时间|Asia/Shanghai',
                  r'当日可比较基线', r'前日最后采样', r'部分时段|日内'), 'hourly-explanation')

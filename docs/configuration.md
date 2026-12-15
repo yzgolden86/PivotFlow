@@ -5,7 +5,9 @@
 | 变量 | 用途 |
 | --- | --- |
 | `PIVOTFLOW_PASS` | 管理后台密码，必填 |
-| `PORT` | HTTP 监听端口，默认 `8080` |
+| `PORT` | HTTP 监听端口，默认 `8080`；普通进程绑定 `127.0.0.1`，官方容器绑定 `0.0.0.0` |
+| `BIND_ADDRESS` | 完整监听地址，优先于 `PORT` 与容器默认监听地址 |
+| `PIVOTFLOW_CONTAINER` | 官方镜像设置为 `1`，使容器内部监听所有接口；宿主端口是否对外开放由 Compose 控制 |
 | `SQLITE_PATH` | SQLite 路径，默认 `./data/pivotflow.db` |
 | `PIVOTFLOW_BILLING_JOURNAL_PATH` | 本实例待结算记录；默认与 `SQLITE_PATH` 同目录的 `billing-pending.db`，需持久保存 |
 | `FUSION_MASTER_KEY` | 凭证加密主密钥 |
@@ -16,7 +18,7 @@
 | `PIVOTFLOW_MYSQL` | 使用 MySQL 主存储 |
 | `PIVOTFLOW_POSTGRES` | 使用 PostgreSQL 主存储 |
 | `PIVOTFLOW_ENABLE_SQLITE_REPLICA` | 开启主库 + SQLite 副本 |
-| `TRUSTED_PROXIES` | 可信代理 CIDR，`none` 表示不信任代理 |
+| `TRUSTED_PROXIES` | 可信代理 CIDR，`none` 表示不信任代理；拒绝 `0.0.0.0/0` 等过宽配置 |
 | `PIVOTFLOW_ALLOW_INSECURE_TLS` | 临时禁用上游 TLS 校验，生产禁用 |
 
 完整注释见 [.env.example](../.env.example) 和 [.env.docker.example](../.env.docker.example)。
@@ -26,6 +28,8 @@
 运行参数已迁移到管理控制台并持久化到数据库，包含请求体上限、并发、冷却、日志保留、Key 重试、上游超时、渠道选择策略、模型统一映射、默认测试内容、每日自动签到与公告刷新时间、通知和只读版本检查。保存需要重启的设置时，PivotFlow 会请求当前进程优雅重启。
 
 大多数系统设置在启动时读入内存，保存后进程会在约两秒后请求优雅重启。“路由策略”属于这一类。模型统一映射和请求日志自动刷新间隔是例外：保存后立即生效，无需重启。控制台与管理 API 中每个设置的 `requires_restart` 字段表示实际生效方式。
+
+渠道与系统设置保存会携带打开编辑器时看到的 `revision`。如果其他窗口、站点同步或后台配置写入已经改变了同一份配置，服务端返回 HTTP 409 而不是静默覆盖；控制台会保留当前草稿，要求先核对最新 revision，再明确选择继续保存草稿或载入最新配置。冲突响应只包含版本和字段/设置键类别，不回显 API Key、OAuth 凭证或设置值。
 
 “路由策略”里的渠道选择策略与模型统一映射见 [路由与分发](routing.md)；“系统访问”里的只读诊断令牌见 [安全与备份](security.md)。
 

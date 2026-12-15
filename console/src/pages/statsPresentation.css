@@ -42,6 +42,10 @@
 .data-dashboard-page .balance-history-lines { min-width: 0; }
 .data-dashboard-page .balance-history-lines > header { flex-wrap: wrap; gap: 10px 16px; }
 .data-dashboard-page .balance-history-header-controls { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px 12px; }
+.data-dashboard-page .balance-diagnostic { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 12px; color: var(--text-secondary); background: var(--surface-muted); border: 1px solid var(--border); border-radius: var(--radius-control); font-size: 12px; line-height: 1.6; }
+.data-dashboard-page .balance-diagnostic > strong { color: var(--text); font-size: 13px; }
+.data-dashboard-page .balance-diagnostic button { justify-self: start; min-height: 28px; padding: 3px 10px; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-control); font: inherit; font-size: 12px; cursor: pointer; }
+.data-dashboard-page .balance-diagnostic button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .data-dashboard-page .balance-history-schedule { color: var(--text-secondary); font-size: 12px; }
 .data-dashboard-page .balance-history-range { display: inline-flex; align-items: center; gap: 3px; padding: 3px; background: var(--surface-muted); border: 1px solid var(--border); border-radius: var(--radius-control); }
 .data-dashboard-page .balance-history-range button { min-width: 48px; min-height: 30px; padding: 4px 9px; color: var(--text-secondary); background: transparent; border: 1px solid transparent; border-radius: calc(var(--radius-control) - 2px); font: inherit; font-size: 12px; cursor: pointer; }

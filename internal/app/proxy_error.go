@@ -620,21 +620,44 @@ func (s *Server) handleProxySuccess(
 
 	// 记录成功日志
 	s.logProxyResult(reqCtx, cfg, actualModel, selectedKey, res.Status, duration, res, "")
+	costSnapshot := s.costSnapshotForProxy(reqCtx, cfg, actualModel, res)
 
 	// 异步更新Token统计
 	s.updateTokenStatsForProxy(reqCtx, cfg, true, duration, res, actualModel)
 
 	return &proxyResult{
-		status:           res.Status,
-		header:           res.Header,
-		channelID:        &cfg.ID,
-		duration:         duration,
-		firstByteTime:    res.FirstByteTime,
-		succeeded:        true,
-		nextAction:       cooldown.Decision{Retry: cooldown.RetryNone, Effect: cooldown.EffectNone},
-		responsesTurn:    res.ResponsesTurnResult,
-		hasResponsesTurn: res.HasResponsesTurnResult,
+		status:                      res.Status,
+		header:                      res.Header,
+		channelID:                   &cfg.ID,
+		duration:                    duration,
+		costSnapshot:                costSnapshot,
+		firstByteTime:               res.FirstByteTime,
+		succeeded:                   true,
+		protocolCapabilityLearnable: isCompleteProtocolResponse(reqCtx, res),
+		nextAction:                  cooldown.Decision{Retry: cooldown.RetryNone, Effect: cooldown.EffectNone},
+		responsesTurn:               res.ResponsesTurnResult,
+		hasResponsesTurn:            res.HasResponsesTurnResult,
 	}, cooldown.Decision{Retry: cooldown.RetryNone, Effect: cooldown.EffectNone}
+}
+
+func isCompleteProtocolResponse(reqCtx *proxyRequestContext, res *fwResult) bool {
+	if reqCtx == nil || res == nil || res.StreamDiagMsg != "" || res.SSEErrorEvent != nil {
+		return false
+	}
+	contentType := strings.ToLower(res.Header.Get("Content-Type"))
+	if reqCtx.isStreaming || strings.Contains(contentType, "text/event-stream") {
+		return res.StreamComplete && res.ProtocolSuccess
+	}
+	// Responses can finish the HTTP body with a terminal status other than
+	// completed. Only a successful Response terminal may teach reusable protocol
+	// capability; ordinary JSON protocols have no such terminal contract here.
+	if reqCtx.upstreamProtocol == protocol.Codex {
+		// IsStreamComplete describes an SSE terminator. A fully-read native JSON
+		// response instead has a successful terminal status, so ProtocolSuccess is
+		// the complete-body signal here.
+		return res.ProtocolSuccess
+	}
+	return true
 }
 
 // handleStreamingErrorNoRetry 处理流式响应中途检测到的错误（597/599）

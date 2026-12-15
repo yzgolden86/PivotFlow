@@ -30,6 +30,7 @@ import type {
 import { donutSlicePath, donutSlices } from './donutGeometry'
 import { modelCostDistribution } from './costDistribution'
 import { formatMoney, formatNumber, formatPercent, moneyDigits, OperationNotice, PageHeader } from './shared'
+import RuntimeHealthSummary from './RuntimeHealthSummary'
 import { analyzeCostSummary, COST_BASIS_FILTER_OPTIONS, COST_SOURCE_FILTER_OPTIONS, COST_STATUS_FILTER_OPTIONS } from '../costSemantics.ts'
 
 const rangeOptions: Array<{ value: DashboardRange; label: string }> = [
@@ -204,6 +205,20 @@ export default function DashboardPage() {
   ]
   const costDigits = moneyDigits(costMoney)
   const costView = analyzeCostSummary(costSummary, costDigits)
+  const recentRequests = snapshot.totals.requests
+  const recentFailures = snapshot.totals.errors
+  const callableSummary = recentRequests
+    ? recentFailures
+      ? `最近有 ${formatCompact(recentFailures)} 次失败，其余请求已返回`
+      : `最近 ${formatCompact(recentRequests)} 次请求均有成功结果`
+    : snapshot.enabled_channels > 0 && snapshot.enabled_sites > 0
+      ? '配置已就绪，等待首个请求'
+      : '当前尚无可用调用路径'
+  const todoCount = (snapshot.totals.errors > 0 ? 1 : 0)
+    + (snapshot.healthy_accounts < snapshot.account_count ? 1 : 0)
+    + (snapshot.site_count > snapshot.enabled_sites ? 1 : 0)
+    + (snapshot.channel_count > snapshot.enabled_channels ? 1 : 0)
+    + (snapshot.balances.length === 0 ? 1 : 0)
   const recordedCostText = costView.status === 'ready'
     ? costView.amountText
     : formatMoney(snapshot.totals.effective_cost, costDigits)
@@ -218,6 +233,29 @@ export default function DashboardPage() {
       {costFilterBar}
 
       {error && <OperationNotice tone="error">{error}</OperationNotice>}
+
+      <section className="dashboard-overview-strip" aria-label="首页快速结论">
+        <div className="dashboard-summary" aria-label="可调用性">
+          <span className="dashboard-summary-label">能否调用</span>
+          <strong>{recentRequests ? (recentFailures ? '有失败需核对' : '最近调用成功') : (callableSummary.includes('等待') ? '可以开始验证' : '尚未就绪')}</strong>
+          <span>{callableSummary}</span>
+          {!recentRequests && <a href="#/connect">发送首个请求<ArrowUpRight size={14} aria-hidden="true" /></a>}
+        </div>
+        <div className="dashboard-summary" aria-label="需处理事项">
+          <span className="dashboard-summary-label">待处理</span>
+          <strong>{todoCount ? `${todoCount} 项需核对` : '无需处理'}</strong>
+          <span>{todoCount ? '异常才出现；详细原因在对应页面' : '当前没有发现异常项'}</span>
+          {todoCount > 0 && <a href="#/health">查看待办<ArrowUpRight size={14} aria-hidden="true" /></a>}
+        </div>
+        <div className="dashboard-summary" aria-label="概览近况">
+          <span className="dashboard-summary-label">最近怎样</span>
+          <strong>{formatCompact(snapshot.totals.requests)} 次请求</strong>
+          <span>{recentFailures ? `${formatCompact(recentFailures)} 次失败 · 查看尝试链` : '请求与费用按当前范围汇总'}</span>
+          <a href={`#/logs?view=history&range=${range}`}>查看最近请求<ArrowUpRight size={14} aria-hidden="true" /></a>
+        </div>
+      </section>
+
+      {todoCount > 0 && <div className="dashboard-attention-shell abnormal-only"><RuntimeHealthSummary /></div>}
 
       <section className="kpi-grid" aria-label="关键指标">
         <MetricCard

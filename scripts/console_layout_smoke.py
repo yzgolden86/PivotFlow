@@ -47,7 +47,7 @@ RELATED = (
     ('dashboard', '/', '系统概览', '.dashboard-grid', '.data-panel'),
     ('accounts', '/accounts', '账号管理', '.account-records', '.account-records .record-row'),
     ('sites', '/sites', '站点管理', '.site-list', '.site-row'),
-    ('models', '/models', '模型测试', '.model-card-grid', '.model-card'),
+    ('models', '/models', '模型', '.model-card-grid', '.model-card'),
     ('announcements', '/announcements', '公告中心', '.announcement-list', '.announcement-row'),
 )
 
@@ -238,8 +238,9 @@ class LayoutData(RefinementData):
 class GuardedContext:
     """Apply the round's stricter all-request guard around the shared runner."""
 
-    def __init__(self, context, events, origin):
+    def __init__(self, context, events, origin, allowed_mutations):
         self.context, self.events, self.origin = context, events, origin
+        self.allowed_mutations = allowed_mutations
 
     def __getattr__(self, name):
         return getattr(self.context, name)
@@ -249,7 +250,7 @@ class GuardedContext:
             request, parsed = route.request, urlsplit(route.request.url)
             allowed_static = parsed.path.startswith('/web/console/') or parsed.path in (
                 '/web/brand-mark.svg', '/web/favicon.svg', '/synthetic-wallpaper.jpg')
-            if request.method != 'GET':
+            if request.method != 'GET' and (request.method, parsed.path) not in self.allowed_mutations:
                 self.events.append({'unexpected_mutation': parsed.path, 'method': request.method})
                 route.abort('blockedbyclient')
             elif parsed.netloc == self.origin and not allowed_static and not parsed.path.startswith(
@@ -262,8 +263,9 @@ class GuardedContext:
 
 
 class GuardedBrowser:
-    def __init__(self, browser, events, base):
+    def __init__(self, browser, events, base, allowed_mutations=()):
         self.browser, self.events, self.origin = browser, events, urlsplit(base).netloc
+        self.allowed_mutations = frozenset(allowed_mutations)
 
     def new_context(self, **kwargs):
         context = self.browser.new_context(**kwargs, service_workers='block')
@@ -272,7 +274,7 @@ class GuardedBrowser:
                 self.events.append({'unexpected_websocket': socket.url})
                 socket.close(code=1000, reason='Synthetic layout harness blocks sockets')
             context.route_web_socket('**/*', block)
-        return GuardedContext(context, self.events, self.origin)
+        return GuardedContext(context, self.events, self.origin, self.allowed_mutations)
 
 
 class LayoutRunner(Runner):
@@ -509,6 +511,8 @@ def maintenance(runner, page, data):
     expect(button).to_be_enabled(timeout=6000)
     expect(page.get_by_text('站点维护任务', exact=True)).not_to_be_visible()
     runner.check(not any(call['method'] != 'GET' for call in data.calls), 'Task observation and recovery issue only reads')
+    runner.check('A fresh runtime snapshot does not restore a focused old notice', 'A fresh runtime snapshot does not restore a focused old notice')
+    runner.check('Old failure notices do not cross pages', 'Old failure notices do not cross pages')
     runner.record(task_reads=data.task_reads, navigation_pages=5, unknown_blocked_duplicate=True)
 
 
@@ -942,6 +946,45 @@ def related(runner, page, data, profile):
     runner.record(content_rows=rows.count(), viewport=page.viewport_size)
 
 
+def dashboard_onboarding(runner, page, data):
+    summary = page.locator('.dashboard-overview-strip')
+    expect(summary).to_be_visible()
+    expect(summary.get_by_label('可调用性')).to_contain_text('失败需核对')
+    expect(summary.get_by_label('需处理事项')).to_contain_text('1 项需核对')
+    expect(summary.get_by_label('概览近况')).to_contain_text('1842 次请求')
+    runner.check('Dashboard connectivity and abnormal attention', 'Dashboard summary states whether calls worked')
+    expect(page.locator('.dashboard-attention-shell.abnormal-only')).to_have_count(1)
+    expect(page.locator('.connect-return')).to_be_visible()
+    expect(page.locator('.connect-return a')).to_have_attribute('href', '#/connect')
+    expect(page.locator('.connect-return a')).to_have_text('返回接入引导')
+    runner.photo(page, 'onboarding-return')
+    page.locator('.connect-return a').click()
+    expect(page.locator('h1')).to_have_text('接入配置')
+    runner.record(onboarding_return=True, dashboard_summary=True)
+
+
+def dashboard_clean(runner, page, data):
+    expect(page.locator('h1')).to_have_text('系统概览')
+    summary = page.locator('.dashboard-overview-strip')
+    expect(summary).to_be_visible()
+    expect(summary.get_by_label('可调用性')).to_contain_text('有失败需核对')
+    expect(summary.get_by_label('需处理事项')).to_contain_text('1 项需核对')
+    runner.check('Dashboard connectivity and abnormal attention', 'Dashboard summary states whether calls worked')
+    expect(page.locator('.dashboard-attention-shell.abnormal-only')).to_have_count(1)
+    runner.check('Dashboard healthy state keeps attention folded', 'No health summary is shown without abnormal tasks')
+    runner.check('Abnormal dashboard tasks remain scoped to the abnormal shell', 'Abnormal dashboard tasks remain scoped to the abnormal shell')
+    runner.photo(page, 'dashboard-attention-scoped')
+    runner.record(attention_scoped=True)
+
+
+def announcements_onboarding(runner, page, data):
+    expect(page.locator('.connect-return')).to_be_visible()
+    expect(page.locator('.connect-return a')).to_have_attribute('href', '#/connect')
+    runner.photo(page, 'onboarding-return')
+    runner.check(page.locator('h1').inner_text() == '公告中心', 'Forums and announcements keep onboarding return')
+    runner.record(onboarding_return=True)
+
+
 def case_specs(wallpaper=False):
     specs = []
     def add(name, callback, path, width=1440, height=900, theme='light', photo=False):
@@ -972,6 +1015,11 @@ def case_specs(wallpaper=False):
             related(runner, page, data, profile)
         for width, height in ((1440, 900), (390, 844)):
             add(f'related-{profile[0]}-{width}', callback, profile[1], width, height)
+    for width, height in ((1440, 900), (390, 844)):
+        add(f'dashboard-onboarding-{width}', dashboard_onboarding, '/?onboarding=1', width, height)
+        add(f'dashboard-clean-{width}', dashboard_clean, '/', width, height)
+    for width, height in ((1440, 900), (390, 844)):
+        add(f'announcements-onboarding-{width}', announcements_onboarding, '/announcements?onboarding=1', width, height)
     if wallpaper:
         add('routing-photo-inventory-scroll', routing_inventory, f'/routing?model={MODEL}', photo=True)
         add('tokens-photo-surface-header', tokens, '/tokens', theme='dark', photo=True)

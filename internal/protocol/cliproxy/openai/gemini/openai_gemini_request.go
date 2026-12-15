@@ -192,6 +192,7 @@ func ConvertGeminiRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 			contentItems := make([][]byte, 0, 4)
 			onlyTextContent := true
 			toolCallItems := make([][]byte, 0, 2)
+			emittedToolMessage := false
 
 			if parts.Exists() && parts.IsArray() {
 				parts.ForEach(func(_, part gjson.Result) bool {
@@ -264,10 +265,15 @@ func ConvertGeminiRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 						}
 
 						messageItems = append(messageItems, toolMsg)
+						emittedToolMessage = true
 					}
 
 					return true
 				})
+			}
+
+			if len(contentItems) == 0 && len(toolCallItems) == 0 && emittedToolMessage {
+				return true
 			}
 
 			// Set content

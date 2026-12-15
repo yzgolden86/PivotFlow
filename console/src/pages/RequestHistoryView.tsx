@@ -2,18 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   ArrowUpRight,
+  Bookmark,
   Check,
+  ChevronDown,
   Clock3,
   Copy,
   Database,
+  Download,
   ListTree,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
+  Square,
+  Trash2,
 } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { getAuthTokenOptions, getRequestTrace, getRequestTraces, getRequestTraceStats } from '../api'
+import { exportRequestTraces, getAuthTokenOptions, getRequestTrace, getRequestTraces, getRequestTraceQuality, getRequestTraceStats } from '../api'
+import ReadFeedback from '../components/ReadFeedback'
 import useReadSnapshot from '../components/useReadSnapshot'
 import type {
   AuthToken,
@@ -21,6 +27,9 @@ import type {
   RequestAttemptOutcome,
   RequestOutcome,
   RequestTrace,
+  RequestTracePercentiles,
+  RequestTraceQuality,
+  RequestTraceQualityGroup,
   RequestTraceStats,
 } from '../types'
 import { ErrorState, formatNumber, formatTime, LoadingState, Pagination } from './shared'
@@ -48,11 +57,33 @@ import {
   writeRequestHistoryScope,
 } from './requestHistory'
 import type { RequestHistoryScope } from './requestHistory'
+import {
+  firstAttemptRate,
+  formatQualityLatency,
+  formatQualityRate,
+  qualityCoverageLabel,
+  qualityGroupLabel,
+  qualityGroupScope,
+  qualityUpstreamLogsHref,
+} from './requestQuality'
 import { routeProtocols, tokenOptions } from './modelRoutes'
 import { createRequestTraceLoader, RequestTracePendingError } from './requestTraceLoader'
+import {
+  SavedRequestFiltersStore,
+  savedRequestFilterScope,
+  savedRequestFilterSummary,
+  type SavedRequestFilter,
+} from './savedRequestFilters'
+import { requestTraceExportFilename, requestTraceExportNotice, serializeRequestTraceExport } from './requestTraceExport'
 import '../requestHistoryPresentation.css'
 
 const PAGE_SIZE = 20
+
+let savedFiltersStore: SavedRequestFiltersStore | undefined
+function requestFiltersStore() {
+  if (!savedFiltersStore) savedFiltersStore = new SavedRequestFiltersStore()
+  return savedFiltersStore
+}
 
 export default function RequestHistoryView({ autoRefreshSeconds }: { autoRefreshSeconds: number }) {
   const location = useLocation()
@@ -64,6 +95,14 @@ export default function RequestHistoryView({ autoRefreshSeconds }: { autoRefresh
   const [search, setSearch] = useState(searchQuery)
   const [modelDraft, setModelDraft] = useState(model)
   const [tokenSearch, setTokenSearch] = useState('')
+  const [savedFiltersOpen, setSavedFiltersOpen] = useState(false)
+  const [savedFilters, setSavedFilters] = useState<SavedRequestFilter[]>(() => requestFiltersStore().read())
+  const [savedFilterName, setSavedFilterName] = useState('')
+  const [savedFilterNotice, setSavedFilterNotice] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [exportNotice, setExportNotice] = useState('')
+  const [exportError, setExportError] = useState('')
+  const exportController = useRef<AbortController | null>(null)
   const detailLoaderRef = useRef<ReturnType<typeof createRequestTraceLoader> | null>(null)
   if (!detailLoaderRef.current) detailLoaderRef.current = createRequestTraceLoader(getRequestTrace)
   const detailLoader = detailLoaderRef.current
@@ -94,16 +133,18 @@ export default function RequestHistoryView({ autoRefreshSeconds }: { autoRefresh
     ...filters, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE,
   }, signal), [filters, page])
   const readStats = useCallback((signal: AbortSignal) => getRequestTraceStats(filters, signal), [filters])
+  const readQuality = useCallback((signal: AbortSignal) => getRequestTraceQuality(filters, signal), [filters])
   const history = useReadSnapshot(writeRequestHistoryScope(scope), readHistory, !scope.error)
   const summary = useReadSnapshot(writeRequestHistoryScope({ ...scope, page: 1 }), readStats, !scope.error)
+  const quality = useReadSnapshot(`quality:${writeRequestHistoryScope({ ...scope, page: 1 })}`, readQuality, !scope.error)
   const requests = history.data?.data || []
   const total = history.data?.count || 0
   const loading = history.loading && !history.data
   const refreshing = history.loading && Boolean(history.data)
   const error = history.error
 
-  const reading = useRef({ history: false, summary: false })
-  reading.current = { history: history.loading, summary: summary.loading }
+  const reading = useRef({ history: false, summary: false, quality: false })
+  reading.current = { history: history.loading, summary: summary.loading, quality: quality.loading }
   useEffect(() => {
     if (autoRefreshSeconds <= 0 || scope.error || requestId) return
     const refresh = () => {
@@ -118,6 +159,10 @@ export default function RequestHistoryView({ autoRefreshSeconds }: { autoRefresh
         reading.current.summary = true
         summary.refresh()
       }
+      if (!reading.current.quality) {
+        reading.current.quality = true
+        quality.refresh()
+      }
     }
     const timer = window.setInterval(refresh, autoRefreshSeconds * 1000)
     document.addEventListener('visibilitychange', refresh)
@@ -125,7 +170,7 @@ export default function RequestHistoryView({ autoRefreshSeconds }: { autoRefresh
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [autoRefreshSeconds, history.refresh, requestId, scope.error, summary.refresh])
+  }, [autoRefreshSeconds, history.refresh, quality.refresh, requestId, scope.error, summary.refresh])
 
   const openRequest = (id: string) => {
     const next = new URLSearchParams(params)
@@ -145,54 +190,146 @@ export default function RequestHistoryView({ autoRefreshSeconds }: { autoRefresh
     navigate('/logs?view=requests&range=today')
   }
 
+  useEffect(() => () => exportController.current?.abort(), [])
+
+  const toggleExport = async () => {
+    if (exporting) {
+      exportController.current?.abort()
+      return
+    }
+    const controller = new AbortController()
+    exportController.current = controller
+    setExporting(true)
+    setExportNotice('')
+    setExportError('')
+    const capturedToken = filters.auth_token_id
+    try {
+      const exported = await exportRequestTraces(filters, controller.signal)
+      if (controller.signal.aborted) {
+        setExportNotice('已取消导出，未创建文件。')
+        return
+      }
+      const blob = new Blob([serializeRequestTraceExport(exported)], { type: 'application/json;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      try {
+        anchor.href = url
+        anchor.download = requestTraceExportFilename(exported)
+        document.body.appendChild(anchor)
+        anchor.click()
+      } finally {
+        anchor.remove()
+        window.setTimeout(() => URL.revokeObjectURL(url), 0)
+      }
+      setExportNotice(`${requestTraceExportNotice(exported)}${capturedToken ? ` 导出开始时令牌：#${capturedToken}。` : ' 导出开始时令牌：全部。'}`)
+    } catch (reason) {
+      if (controller.signal.aborted) setExportNotice('已取消导出，未创建文件。')
+      else setExportError(reason instanceof Error ? reason.message : '请求日志导出失败')
+    } finally {
+      if (exportController.current === controller) {
+        exportController.current = null
+        setExporting(false)
+      }
+    }
+  }
+
   const hasFilters = Boolean(token || model || clientProtocol || outcome || upstreamFailuresOnly || searchQuery || range !== 'today' || scope.error)
 
   return <>
     <div className="filter-bar filter-bar--wide request-filter-bar">
-      <select value={range} onChange={(event) => setFilters({ range: event.target.value as RequestHistoryScope['range'] })} aria-label="完整请求时间范围">
+      <select value={range} onChange={(event) => setFilters({ range: event.target.value as RequestHistoryScope['range'] })} aria-label="完整请求时间范围" data-primary-filter="true">
         <option value="today">今日</option>
         <option value="this_week">本周</option>
         <option value="this_month">本月</option>
       </select>
-      <label className="search-field request-token-search"><Search size={14} /><input value={tokenSearch} onChange={(event) => setTokenSearch(event.target.value)} placeholder="查找令牌" aria-label="搜索历史令牌" /></label>
-      <select value={token} onChange={(event) => setFilters({ authTokenId: event.target.value })} aria-label="完整请求访问令牌">
-        <option value="">全部令牌</option>
-        {token && !tokens.some((item) => String(item.id) === token) && <option value={token}>所选令牌未载入 · #{token}</option>}
-        {tokens.map((item) => <option value={item.id} key={item.id}>{authTokenOptionLabel(item)}</option>)}
-      </select>
-      <select value={clientProtocol} onChange={(event) => setFilters({ clientProtocol: event.target.value })} aria-label="历史客户端协议">
-        <option value="">全部协议</option>
-        {clientProtocol && !routeProtocols.some((item) => item.value === clientProtocol) && <option value={clientProtocol}>无效协议</option>}
-        {routeProtocols.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-      </select>
-      <select value={outcome} onChange={(event) => setFilters({ outcome: event.target.value as RequestOutcome | '' })} aria-label="最终结果">
+      <select value={outcome} onChange={(event) => setFilters({ outcome: event.target.value as RequestOutcome | '' })} aria-label="最终结果" data-primary-filter="true">
         <option value="">全部结果</option>
         <option value="success">成功</option>
         <option value="error">失败</option>
         <option value="canceled">已取消</option>
       </select>
-      <select value={upstreamFailuresOnly ? '1' : ''} onChange={(event) => setFilters({ upstreamFailuresOnly: event.target.value === '1' })} aria-label="上游尝试状态">
+      <select value={upstreamFailuresOnly ? '1' : ''} onChange={(event) => setFilters({ upstreamFailuresOnly: event.target.value === '1' })} aria-label="上游尝试状态" data-primary-filter="true">
         <option value="">全部过程</option>
         <option value="1">包含失败尝试</option>
       </select>
-      <span className="filter-count request-filter-count">{total} 个请求</span>
       <label className="search-field request-search">
         <Search size={14} />
         <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索请求 ID / 模型" aria-label="搜索完整请求" />
       </label>
+      <label className="search-field request-token-search" data-advanced-filter="true"><Search size={14} /><input value={tokenSearch} onChange={(event) => setTokenSearch(event.target.value)} placeholder="查找令牌" aria-label="搜索历史令牌" /></label>
+      <select value={token} onChange={(event) => setFilters({ authTokenId: event.target.value })} aria-label="完整请求访问令牌" data-advanced-filter="true">
+        <option value="">全部令牌</option>
+        {token && !tokens.some((item) => String(item.id) === token) && <option value={token}>所选令牌未载入 · #{token}</option>}
+        {tokens.map((item) => <option value={item.id} key={item.id}>{authTokenOptionLabel(item)}</option>)}
+      </select>
+      <select value={clientProtocol} onChange={(event) => setFilters({ clientProtocol: event.target.value })} aria-label="历史客户端协议" data-advanced-filter="true">
+        <option value="">全部协议</option>
+        {clientProtocol && !routeProtocols.some((item) => item.value === clientProtocol) && <option value={clientProtocol}>无效协议</option>}
+        {routeProtocols.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+      </select>
+      <span className="filter-count request-filter-count">{total} 个请求</span>
       <div className="request-model-controls"><form className="request-model-filter" onSubmit={(event) => { event.preventDefault(); setFilters({ model: modelDraft }) }}>
         <input value={modelDraft} onChange={(event) => setModelDraft(event.target.value)} placeholder="完整请求模型（精确匹配）" aria-label="精确请求模型" spellCheck={false} />
         <button type="submit" className="secondary-button">筛选模型</button>
       </form>
       <div className="request-filter-actions">
       {hasFilters && <button className="icon-button icon-button--surface" type="button" title="清除筛选" aria-label="清除完整请求筛选" onClick={clearFilters}><RotateCcw size={16} /></button>}
-      <button className="icon-button icon-button--surface" type="button" disabled={history.loading || Boolean(scope.error)} onClick={() => { history.refresh(); summary.refresh() }} aria-label="刷新完整请求" title={autoRefreshSeconds > 0 ? `已启用自动刷新：每 ${autoRefreshSeconds} 秒` : '刷新完整请求'}><RefreshCw className={refreshing ? 'spin' : undefined} size={16} /></button>
-      </div></div>
+      <button className={`secondary-button request-export-button${exporting ? ' is-cancelling' : ''}`} type="button" aria-busy={exporting} disabled={Boolean(scope.error)} onClick={() => void toggleExport()} title="按当前筛选从第一页起导出全部可导出行；不受当前页码影响">
+        {exporting ? <Square size={14} /> : <Download size={15} />}{exporting ? '取消导出' : '导出脱敏日志'}
+      </button>
+      <button className="icon-button icon-button--surface" type="button" disabled={history.loading || Boolean(scope.error)} onClick={() => { history.refresh(); summary.refresh(); quality.refresh() }} aria-label="刷新完整请求" title={autoRefreshSeconds > 0 ? `已启用自动刷新：每 ${autoRefreshSeconds} 秒` : '刷新完整请求'}><RefreshCw className={refreshing ? 'spin' : undefined} size={16} /></button>
+      </div>
+      <SavedFilterMenu
+        filters={savedFilters}
+        open={savedFiltersOpen}
+        name={savedFilterName}
+        notice={savedFilterNotice}
+        currentScope={scope}
+        toggle={() => {
+          setSavedFiltersOpen((value) => !value)
+          setSavedFilterNotice('')
+          if (!savedFiltersOpen) setSavedFilters(requestFiltersStore().read())
+        }}
+        changeName={(value) => { setSavedFilterName(value); setSavedFilterNotice('') }}
+        save={() => {
+          const result = requestFiltersStore().save(savedFilterName, scope)
+          setSavedFilters(result.filters)
+          setSavedFilterNotice(result.error || `已保存“${result.filter!.name}”`)
+          if (!result.error) setSavedFilterName('')
+        }}
+        apply={(filter) => {
+          setFilters(savedRequestFilterScope(filter))
+          setSavedFiltersOpen(false)
+          setSavedFilterNotice('')
+        }}
+        remove={(filter) => {
+          const result = requestFiltersStore().remove(filter.id)
+          setSavedFilters(result.filters)
+          setSavedFilterNotice(result.error || `已删除“${filter.name}”`)
+        }}
+      />
+      </div>
     </div>
+    {exportNotice && <p className="request-export-notice" role="status" aria-live="polite">{exportNotice}</p>}
+    {exportError && <p className="inline-error request-export-error" role="alert">请求日志导出失败：{exportError}<button className="text-button" type="button" onClick={() => void toggleExport()}>重试导出</button></p>}
 
     {tokenSnapshot.error && <p className="inline-error" role="alert">令牌清单读取失败，当前历史范围保持。<button className="text-button" type="button" onClick={tokenSnapshot.refresh}>重试令牌清单</button></p>}
     {!scope.error && <RequestStatsStrip stats={summary.error ? undefined : summary.data} loading={summary.loading} />}
     {summary.error && <div className="request-summary-error" role="alert"><span>请求汇总读取失败：{summary.error}</span><button className="text-button" type="button" onClick={summary.refresh}>重试请求汇总</button></div>}
+    {!scope.error && <RequestQualityPanel
+      quality={quality.data}
+      loading={quality.loading}
+      error={quality.error}
+      retry={quality.refresh}
+      range={range}
+      model={model}
+      clientProtocol={clientProtocol}
+      authTokenId={token}
+      applyGroup={(group) => {
+        const exact = qualityGroupScope(group)
+        setFilters({ model: exact.model || '', clientProtocol: exact.clientProtocol || '' })
+      }}
+    />}
     {error && history.data && <div className="request-summary-error" role="alert"><span>列表刷新失败，显示上次读取的请求：{error}</span><button className="text-button" type="button" onClick={history.refresh}>重试请求列表</button></div>}
     {scope.error ? <div className="inline-error" role="alert">{scope.error}<button className="secondary-button" type="button" onClick={clearFilters}>清除无效筛选</button></div> : loading ? <LoadingState label="正在加载完整请求" /> : error && !history.data ? <ErrorState message={error} retry={history.refresh} /> : <>
       {requests.length === 0 ? <div className="content-state content-state--empty request-empty">当前筛选条件下暂无已保存请求</div> : (
@@ -242,6 +379,64 @@ export default function RequestHistoryView({ autoRefreshSeconds }: { autoRefresh
 
     {requestId && <RequestDetailModal requestId={requestId} close={closeRequest} loader={detailLoader} />}
   </>
+}
+
+function SavedFilterMenu({ filters, open, name, notice, currentScope, toggle, changeName, save, apply, remove }: {
+  filters: SavedRequestFilter[]
+  open: boolean
+  name: string
+  notice: string
+  currentScope: RequestHistoryScope
+  toggle: () => void
+  changeName: (value: string) => void
+  save: () => void
+  apply: (filter: SavedRequestFilter) => void
+  remove: (filter: SavedRequestFilter) => void
+}) {
+  return <div className="saved-filter-control">
+    <button
+      className="secondary-button saved-filter-trigger"
+      type="button"
+      aria-expanded={open}
+      aria-controls="saved-request-filter-menu"
+      onClick={toggle}
+    >
+      <Bookmark size={15} />已保存筛选{filters.length > 0 ? ` ${filters.length}` : ''}
+    </button>
+    {open && <section
+      className="saved-filter-menu"
+      id="saved-request-filter-menu"
+      aria-label="已保存的请求筛选"
+      onKeyDown={(event) => { if (event.key === 'Escape') toggle() }}
+    >
+      <header><strong>可保存的安全筛选</strong><span>最多 8 条 · 不保存搜索词和秘密</span></header>
+      <form onSubmit={(event) => { event.preventDefault(); save() }}>
+        <label htmlFor="saved-filter-name">名称</label>
+        <div>
+          <input
+            id="saved-filter-name"
+            value={name}
+            maxLength={40}
+            placeholder="例如：本周失败排查"
+            onChange={(event) => changeName(event.target.value)}
+            disabled={Boolean(currentScope.error)}
+            autoFocus
+          />
+          <button className="secondary-button" type="submit" disabled={Boolean(currentScope.error)}>保存当前</button>
+        </div>
+      </form>
+      {filters.length > 0 ? <ul>
+        {filters.map((filter) => <li key={filter.id}>
+          <button className="saved-filter-apply" type="button" onClick={() => apply(filter)}>
+            <strong>{filter.name}</strong>
+            <span>{savedRequestFilterSummary(filter)}</span>
+          </button>
+          <button className="icon-button icon-button--surface" type="button" aria-label={`删除已保存筛选 ${filter.name}`} title="删除此筛选" onClick={() => remove(filter)}><Trash2 size={15} /></button>
+        </li>)}
+      </ul> : <p className="saved-filter-empty">尚未保存筛选。当前范围会继续保留在页面地址中。</p>}
+      {notice && <p className={notice.startsWith('已') ? 'saved-filter-notice' : 'inline-error'} role="status">{notice}</p>}
+    </section>}
+  </div>
 }
 
 function RequestAttemptSequence({ summary, truncated }: { summary: ReturnType<typeof requestAttemptSummary>; truncated: boolean }) {
@@ -300,6 +495,195 @@ function RequestStat({ label, value, detail, icon: Icon, tone = 'default' }: {
     <span aria-hidden="true"><Icon size={15} /></span>
     <div><small>{label}</small><strong>{value}</strong></div>
   </article>
+}
+
+function RequestQualityPanel({ quality, loading, error, retry, range, model, clientProtocol, authTokenId, applyGroup }: {
+  quality?: RequestTraceQuality
+  loading: boolean
+  error: string
+  retry: () => void
+  range: RequestHistoryScope['range']
+  model: string
+  clientProtocol: string
+  authTokenId: string
+  applyGroup: (group: RequestTraceQualityGroup) => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const firstSuccesses = quality ? qualityCount(quality.first_attempt_successes) : 0
+  const firstFailures = quality ? qualityCount(quality.first_attempt_failures) : 0
+  const firstCanceled = quality ? qualityCount(quality.first_attempt_canceled) : 0
+  const firstNoUpstream = quality ? qualityCount(quality.first_attempt_no_upstream) : 0
+  const firstDecided = firstSuccesses + firstFailures
+  const rate = quality ? firstAttemptRate(quality) : null
+  const groups = quality?.groups || []
+  const groupLimit = quality && quality.group_limit > 0 ? quality.group_limit : groups.length
+
+  return <section className="request-quality-panel" aria-label="请求质量分析" aria-busy={loading}>
+    <header className="request-quality-head">
+      <div className="request-quality-heading">
+        <span aria-hidden="true"><Activity size={17} /></span>
+        <div>
+          <h3>请求质量</h3>
+          <p>{quality ? qualityCoverageLabel(quality) : loading ? '正在读取请求质量证据' : '质量数据暂不可用'}</p>
+        </div>
+      </div>
+      <div className="request-quality-actions">
+        <a className="secondary-button" href={qualityUpstreamLogsHref(range, model, authTokenId)}>
+          同范围上游日志 <ArrowUpRight size={14} />
+        </a>
+        <button
+          className="secondary-button request-quality-mobile-toggle"
+          type="button"
+          aria-expanded={expanded}
+          aria-controls="request-quality-details"
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? '收起详情' : '查看详情'}
+          <ChevronDown className={expanded ? 'is-open' : undefined} size={14} />
+        </button>
+        <button className="icon-button icon-button--surface" type="button" onClick={retry} disabled={loading} aria-label="刷新请求质量" title="独立刷新请求质量">
+          <RefreshCw className={loading ? 'spin' : undefined} size={15} />
+        </button>
+      </div>
+    </header>
+
+    <ReadFeedback
+      label="请求质量"
+      read={{ data: quality, loading, error, refresh: retry }}
+      retryLabel="重试请求质量"
+      showLoading={false}
+      busyLabel="正在重试质量读取。"
+    />
+
+    <div id="request-quality-details" className={`request-quality-details${expanded ? ' is-expanded' : ''}`}>
+    {!quality ? loading ? <div className="request-quality-loading" role="status"><RefreshCw className="spin" size={15} />正在聚合首试、救回、错误分类与延迟分位数</div> : null : <>
+      <div className="request-quality-metrics">
+        <QualityMetric
+          label="首试成功"
+          value={formatQualityRate(rate)}
+          detail={firstDecided > 0
+            ? `${formatNumber(firstSuccesses)} 成功 · ${formatNumber(firstFailures)} 失败`
+            : '没有已决首试样本'}
+          tone={rate === null ? 'unknown' : rate >= 0.8 ? 'default' : 'warning'}
+        />
+        <QualityMetric label="故障救回" value={formatNumber(quality.recovered_requests)} detail="首试失败后最终成功" />
+        <QualityMetric label="最终失败" value={formatNumber(quality.final_errors)} detail={`${formatNumber(quality.final_successes)} 个最终成功`} tone={quality.final_errors > 0 ? 'danger' : 'default'} />
+        <QualityMetric label="最终取消" value={formatNumber(quality.final_canceled)} detail="独立计数，不进入成功率" tone={quality.final_canceled > 0 ? 'warning' : 'default'} />
+        <QualityMetric label="上游 401 / 429 / 超时" value={`${formatNumber(quality.upstream_401)} / ${formatNumber(quality.upstream_429)} / ${formatNumber(quality.upstream_timeouts)}`} detail="尝试维度，可跨请求重复计数" tone={quality.upstream_401 + quality.upstream_429 + quality.upstream_timeouts > 0 ? 'danger' : 'default'} />
+        <QualityMetric label="缓存命中 / 零上游" value={`${formatNumber(quality.cache_hits)} / ${formatNumber(quality.no_upstream_requests)}`} detail="本地完成，不虚构上游 TTFB" />
+      </div>
+
+      <p className="request-quality-note">
+        首试成功率只在成功或失败已决样本上计算；质量样本不足时显示 —，不会把未知记录显示成确认 100% 健康。旧记录缺少质量标量时单列未知，不进入任何成功率、错误分类或分位数。首试取消 {formatNumber(firstCanceled)} 次、首试零上游 {formatNumber(firstNoUpstream)} 次。
+      </p>
+
+      <div className="request-quality-latency" aria-label="成功请求延迟分位数">
+        <QualityLatencyCard label="成功总时延" latency={quality.latency.success_duration} hint="最终客户端成功请求从开始到完成" />
+        <QualityLatencyCard label="上游 TTFB" latency={quality.latency.upstream_ttfb} hint="最终成功上游尝试的首个响应体或流事件" />
+        <QualityLatencyCard label="客户端 TTFT" latency={quality.latency.client_ttft} hint="网关写出首个非空响应体或事件的耗时" />
+      </div>
+      <p className="request-quality-latency-note" role="note">
+        分位数按最近成功样本计算，每类最多 {formatNumber(Math.max(0, quality.latency.sample_limit))} 个样本{quality.latency.truncated ? '；当前窗口超过样本上限，分位数已截断。' : '；TTFB 与 TTFT 不互相替代。'}
+      </p>
+
+      <section className="request-quality-groups" aria-label="模型与协议质量组">
+        <header>
+          <div><ListTree size={16} /><h4>模型 × 协议质量组</h4></div>
+          <span>{formatNumber(groups.length)} / {formatNumber(groupLimit)} 组{quality.groups_truncated ? ' · 已截断' : ''}</span>
+        </header>
+        {groups.length > 0 ? <div className="request-quality-group-scroll">
+          <table>
+            <caption className="visually-hidden">按精确模型和客户端协议聚合的请求质量，可选择一组回到当前时间范围的请求</caption>
+            <thead>
+              <tr>
+                <th scope="col">模型 × 协议</th>
+                <th scope="col">请求 / 已知</th>
+                <th scope="col">首试成功</th>
+                <th scope="col">救回</th>
+                <th scope="col">最终失败 / 取消</th>
+                <th scope="col">401 / 429 / 超时</th>
+                <th scope="col">总时延 P50</th>
+                <th scope="col">TTFB P50</th>
+                <th scope="col">TTFT P50</th>
+              </tr>
+            </thead>
+            <tbody>
+              {groups.map((group) => {
+                const groupScope = qualityGroupScope(group)
+                const filterable = Boolean(groupScope.model || groupScope.clientProtocol)
+                const active = filterable && model === group.model && clientProtocol === group.client_protocol
+                const groupFirstSuccesses = qualityCount(group.first_attempt_successes)
+                const groupFirstFailures = qualityCount(group.first_attempt_failures)
+                const groupFirstDecided = groupFirstSuccesses + groupFirstFailures
+                return <tr key={`${group.model}\u0000${group.client_protocol}`} className={active ? 'is-active' : undefined}>
+                  <th scope="row">
+                    <button
+                      className="request-quality-group-filter"
+                      type="button"
+                      disabled={!filterable}
+                      aria-pressed={active}
+                      aria-label={filterable ? `筛选质量组：${qualityGroupLabel(group)}` : `${qualityGroupLabel(group)}缺少可精确筛选的模型或协议`}
+                      title={filterable ? '将这一组的精确模型与协议应用到当前时间范围' : '组缺少可精确筛选的模型或协议'}
+                      onClick={() => applyGroup(group)}
+                    >
+                      <strong>{qualityGroupLabel(group)}</strong>
+                      <span>{filterable ? active ? '当前范围 · 点击保持' : '筛选此组' : '无精确筛选身份'}</span>
+                    </button>
+                  </th>
+                  <td><strong>{formatNumber(group.requests)}</strong><small>{formatNumber(group.known_requests)} 已知</small></td>
+                  <td><strong>{formatQualityRate(firstAttemptRate(group))}</strong><small>{formatNumber(groupFirstSuccesses)} / {formatNumber(groupFirstDecided)} 已决</small></td>
+                  <td><strong>{formatNumber(group.recovered_requests)}</strong><small>最终成功</small></td>
+                  <td><strong>{formatNumber(group.final_errors)}</strong><small>{formatNumber(group.final_canceled)} 取消</small></td>
+                  <td><strong>{formatNumber(group.upstream_401)} / {formatNumber(group.upstream_429)} / {formatNumber(group.upstream_timeouts)}</strong><small>尝试计数</small></td>
+                  <td><strong>{formatQualityLatency(group.latency.success_duration.p50)}</strong><small>{formatNumber(group.latency.success_duration.samples)} 样本</small></td>
+                  <td><strong>{formatQualityLatency(group.latency.upstream_ttfb.p50)}</strong><small>{formatNumber(group.latency.upstream_ttfb.samples)} 样本</small></td>
+                  <td><strong>{formatQualityLatency(group.latency.client_ttft.p50)}</strong><small>{formatNumber(group.latency.client_ttft.samples)} 样本</small></td>
+                </tr>
+              })}
+            </tbody>
+          </table>
+        </div> : <div className="request-quality-group-empty">
+          <ListTree size={17} />
+          <div><strong>{quality.requests > 0 ? '当前范围没有可分组的新质量记录' : '当前范围尚无请求样本'}</strong><span>{quality.unknown_requests > 0 ? '旧记录质量未知，不能用模型名或最终结果反推首试与延迟。' : '质量组只由已保存的请求摘要生成。'}</span></div>
+        </div>}
+        {quality.groups_truncated && <p className="request-quality-truncated" role="note">质量组超过 {formatNumber(groupLimit)} 个，仅显示前 {formatNumber(groups.length)} 组；请缩小时间或模型范围后重试。</p>}
+      </section>
+    </>}
+    </div>
+  </section>
+}
+
+function QualityMetric({ label, value, detail, tone = 'default' }: {
+  label: string
+  value: string
+  detail: string
+  tone?: 'default' | 'warning' | 'danger' | 'unknown'
+}) {
+  return <article className={`request-quality-metric request-quality-metric--${tone}`} title={`${label}：${detail}`}>
+    <small>{label}</small>
+    <strong>{value}</strong>
+    <span>{detail}</span>
+  </article>
+}
+
+function QualityLatencyCard({ label, latency, hint }: {
+  label: string
+  latency: RequestTracePercentiles
+  hint: string
+}) {
+  return <article className="request-quality-latency-card" title={`${label}：${hint}`}>
+    <header><strong>{label}</strong><span>{formatNumber(latency.samples)} 样本</span></header>
+    <div>
+      <span><small>P50</small><strong>{formatQualityLatency(latency.p50)}</strong></span>
+      <span><small>P90</small><strong>{formatQualityLatency(latency.p90)}</strong></span>
+      <span><small>P95</small><strong>{formatQualityLatency(latency.p95)}</strong></span>
+    </div>
+    <p>{hint}</p>
+  </article>
+}
+
+function qualityCount(value: number): number {
+  return Number.isSafeInteger(value) && value > 0 ? value : 0
 }
 
 function RequestDetailModal({ requestId, close, loader }: {
@@ -369,7 +753,7 @@ function RequestDetailModal({ requestId, close, loader }: {
     }
   }
 
-  return <Modal title={`完整请求 ${requestId}`} close={close} wide>
+  return <Modal title="完整请求" id={requestId} close={close} wide>
     <div className="request-detail">
       {loading ? <div className="request-detail-state"><LoadingState label="正在加载请求时间线" /></div> : pending ? (
         <div className="request-detail-state request-detail-pending" role="status">

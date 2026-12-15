@@ -3,25 +3,37 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import type { Site, SiteAccount } from '../types'
 import useFocusLayer from '../components/useFocusLayer'
+import '../u03DetailPresentation.css'
 
-export function Modal({ title, children, close, wide = false }: {
+export function Modal({ title, children, close, wide = false, id = '', eyebrow = '详情', closeDisabled = false }: {
   title: string
   children: React.ReactNode
   close: () => void
   wide?: boolean
+  id?: string
+  eyebrow?: string
+  closeDisabled?: boolean
 }) {
   const dialogRef = useRef<HTMLElement>(null)
   const titleId = useId()
-  useFocusLayer(dialogRef, { modal: true, close })
+  const dismiss = closeDisabled ? () => {} : close
+  useFocusLayer(dialogRef, { modal: true, close: dismiss })
   // 必须挂到 body，不能留在页面容器里。.workspace-page/.dashboard-page 都带
   // `animation: page-enter ... both`，而 page-enter 动的是 opacity——fill-mode
   // both 让这个 opacity 一直生效，元素因此成为层叠上下文，把 position:fixed 的
   // .modal-layer 也一起关了进去。于是 z-index:80 只在页面容器内部有效，
   // 比不过外面 z-index:30 的侧边栏，窗口不够宽时弹窗左半边被侧边栏压住。
   return createPortal(
-    <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
+    <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (!closeDisabled && event.target === event.currentTarget) close() }}>
       <section ref={dialogRef} className={`console-modal${wide ? ' console-modal--wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
-        <header><h2 id={titleId}>{title}</h2><button className="icon-button icon-button--surface" type="button" onClick={close} aria-label="关闭弹窗"><X size={17} /></button></header>
+        <header>
+          <div className="modal-title-block">
+            <small>{eyebrow}</small>
+            <h2 id={titleId}>{title}</h2>
+            {id && <code className="modal-title-id" title={id}>{id}</code>}
+          </div>
+          <button className="icon-button icon-button--surface" type="button" onClick={close} disabled={closeDisabled} aria-label="关闭弹窗"><X size={17} /></button>
+        </header>
         {children}
       </section>
     </div>,
@@ -35,16 +47,17 @@ export function StatusBadge({ status }: { status?: string }) {
 
 export function statusTone(status?: string): string {
   if (['healthy', 'success', 'already_checked', 'active'].includes(status || '')) return 'success'
-  if (['degraded', 'partial', 'browser_required', 'running', 'queued', 'pending'].includes(status || '')) return 'warning'
+  if (['degraded', 'partial', 'browser_required', 'running', 'queued', 'pending', 'prepared', 'in_flight', 'unknown'].includes(status || '')) return 'warning'
   if (['expired', 'error', 'failed'].includes(status || '')) return 'danger'
   return 'muted'
 }
 
 export function statusLabel(status?: string): string {
   const labels: Record<string, string> = {
-    healthy: '正常', degraded: '降级', expired: '已过期', disabled: '已禁用', active: '启用', inactive: '已停用', error: '异常', unknown: '未知',
+    healthy: '正常', degraded: '降级', expired: '已过期', disabled: '已禁用', active: '启用', inactive: '已停用', error: '异常', unknown: '待确认',
     success: '成功', failed: '失败', already_checked: '已签到', browser_required: '需浏览器', unsupported: '不支持',
     running: '运行中', queued: '排队中', pending: '等待中', partial: '部分成功', cancelled: '已取消', never: '未发送',
+    prepared: '准备中', in_flight: '请求已发出',
   }
   return labels[status || ''] || status || '未知'
 }

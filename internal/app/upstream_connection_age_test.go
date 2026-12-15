@@ -212,6 +212,31 @@ func TestUpstreamHTTPTransportDrainsActiveResponsesAndRotatesNewRequests(t *test
 	}
 }
 
+func TestSiteProbeTransportHonorsDirectConnection(t *testing.T) {
+	direct := siteProxyURL(&model.Site{UseSystemProxy: false})
+	transport, err := buildChannelProxyTransport(direct, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if transport.Proxy != nil {
+		t.Fatal("direct site probe inherited a proxy")
+	}
+	server := &Server{client: &http.Client{}}
+	config := &model.Config{ID: -1, ProxyURL: direct}
+	client := server.getClientForChannel(config)
+	t.Cleanup(func() { closeUpstreamHTTPClient(client) })
+	if client == server.client || client != server.getClientForChannel(config) {
+		t.Fatal("expected a separate, reusable direct client")
+	}
+	if server.codexWebsocketDialer(config).Proxy != nil {
+		t.Fatal("direct WebSocket dialer inherited a proxy")
+	}
+	config.ProxyURL = siteProxyURL(&model.Site{UseSystemProxy: true})
+	if server.getClientForChannel(config) != server.client || server.codexWebsocketDialer(config).Proxy == nil {
+		t.Fatal("system proxy preference was lost")
+	}
+}
+
 func TestServerAppliesUpstreamConnectionMaxAgeToChannelProxy(t *testing.T) {
 	closed := make(chan struct{}, 2)
 	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

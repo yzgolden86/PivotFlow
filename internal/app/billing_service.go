@@ -418,6 +418,13 @@ func (s *Server) acquireBillingForHTTP(c *gin.Context) (func(), bool) {
 	if s.billing == nil {
 		return func() {}, true
 	}
+	if err := s.journalCapacity.admit(); err != nil {
+		c.Header("Retry-After", "5")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{
+			"type": "server_error", "code": "journal_capacity_blocked", "message": "persistence capacity unavailable",
+		}})
+		return nil, false
+	}
 	release, err := s.billing.acquire()
 	if err == nil {
 		return release, true

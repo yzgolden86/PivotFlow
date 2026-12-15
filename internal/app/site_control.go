@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yzgolden86/PivotFlow/internal/model"
@@ -22,10 +23,12 @@ import (
 	"github.com/yzgolden86/PivotFlow/internal/storage"
 
 	"github.com/gin-gonic/gin"
+	"github.com/yzgolden86/PivotFlow/internal/monitoring"
 	"golang.org/x/sync/singleflight"
 )
 
 type siteControlService struct {
+	outcomes               *siteOutcomeService
 	store                  storage.Store
 	configService          *ConfigService
 	cipher                 *credential.Cipher
@@ -38,6 +41,16 @@ type siteControlService struct {
 	workerSlots            chan struct{}
 	pricingFlights         singleflight.Group
 	webhookMu              sync.Mutex
+	webhookInitMu          sync.Mutex
+	webhookQueue           chan webhookDeliveryJob
+	webhookStarted         bool
+	webhookStopped         bool
+	webhookDropped         atomic.Uint64
+	webhookLastDroppedAt   atomic.Int64
+	webhookOperation       monitoring.OperationMonitor
+	webhookInline          atomic.Bool
+	webhookCancel          context.CancelFunc
+	webhookWg              sync.WaitGroup
 	tasks                  map[string]context.CancelFunc
 	taskStopCauses         map[string]context.CancelCauseFunc
 	cancelledRefreshUntil  sync.Map // account ID -> next scheduled refresh opportunity
@@ -839,6 +852,12 @@ func (s *siteControlService) refreshAccountScheduled(ctx context.Context, task *
 }
 
 func (s *siteControlService) refreshAccountWithOptions(ctx context.Context, task *model.SiteTask, accountID int64, modelRefresh, manual bool) {
+	if !modelRefresh {
+		if err := s.outcomeAdmission(ctx); err != nil {
+			s.pendingOutcome(task, "", err)
+			return
+		}
+	}
 	account, err := s.store.GetSiteAccount(ctx, accountID)
 	if err != nil {
 		s.updateTask(ctx, task, model.SiteTaskStatusFailed, "", "not_found")
@@ -1097,27 +1116,39 @@ func (s *siteControlService) refreshAccountWithOptions(ctx context.Context, task
 			err = refreshErr
 		}
 	}
-	now := time.Now().UnixMilli()
-	account.LastRefreshAt = now
+	at := time.Now().UnixMilli()
+	if at <= account.LastRefreshAt {
+		at = account.LastRefreshAt + 1
+	}
+	e := balanceOutcome("refresh:"+task.ID, account, site, snapshot, at)
+	e.Kind = "refresh"
+	e.Refresh = &model.SiteOutcomeRefresh{Status: "success", AccountStatus: "healthy"}
+	taskStatus, code, ref := "success", "", fmt.Sprintf("site_account:%d", accountID)
 	if err != nil {
-		account.LastRefreshStatus = "failed"
-		account.LastError = provider.ErrorCode(err)
+		snapshot = provider.AccountSnapshot{}
+		e.Balance, e.Currency = nil, ""
+		e.NativeQuota = nil
+		code = safeSiteTaskError(provider.ErrorCode(err))
+		taskStatus = "failed"
+		e.Refresh.Status, e.Refresh.AccountStatus, e.Refresh.Error = "failed", "error", code
 		if provider.ErrorCode(err) == provider.CodeExpired {
-			account.Status = model.SiteAccountStatusExpired
-		} else {
-			account.Status = model.SiteAccountStatusError
+			e.Refresh.AccountStatus = "expired"
 		}
-		account.ConsecutiveFailures++
-		_, _ = s.store.UpdateSiteAccount(ctx, account.ID, account)
-		s.updateTask(ctx, task, model.SiteTaskStatusFailed, "", siteTaskError(err))
+	} else if e.Balance != nil && !finiteBalance(*e.Balance) {
+		e.Balance, e.Currency = nil, ""
+		e.NativeQuota = nil
+		taskStatus, code = "failed", provider.CodeInvalidResponse
+		e.Refresh.Status, e.Refresh.AccountStatus, e.Refresh.Error = "failed", "error", code
+	}
+	e.Task = outcomeTask(task, taskStatus, ref, code)
+	if !s.recordOutcome(task, e) {
 		return
 	}
-	account.LastRefreshStatus, account.Status, account.LastError, account.ConsecutiveFailures = "success", model.SiteAccountStatusHealthy, "", 0
-	applyBalanceSnapshot(account, snapshot, now)
-	s.recordBalanceSnapshot(ctx, account, site, now)
-	_, _ = s.store.UpdateSiteAccount(ctx, account.ID, account)
-	s.evaluateLowBalance(account, site)
-	s.updateTask(ctx, task, model.SiteTaskStatusSuccess, fmt.Sprintf("site_account:%d", accountID), "")
+	if err == nil && e.Balance != nil {
+		applyBalanceSnapshot(account, snapshot, at)
+		s.evaluateLowBalance(account, site)
+	}
+
 }
 
 func (s *siteControlService) routingSnapshots(ctx context.Context, account *model.SiteAccount, site *model.Site, adapter provider.SiteAdapter, creds provider.Credentials) ([]provider.RoutingKeySnapshot, error) {
@@ -1806,272 +1837,6 @@ func (s *siteControlService) rememberCheckinUnavailable(ctx context.Context, sit
 	// was just stored.
 	site.CheckinMethod = provider.CheckinMethodUnavailable
 	site.CheckinMethodCheckedAt = checkedAt
-}
-
-// prepareCheckinAttempt persists the row this run reports through. The table
-// holds one row per account, local day, and trigger scope, so a scheduled
-// check-in that is retried later in the day has to reuse the row its earlier
-// attempt created — a second insert is rejected by the unique key. Reusing it
-// also keeps the account's history to one entry per day and lets attempt_no
-// count the retries, which is what the scheduler paces against.
-func (s *siteControlService) prepareCheckinAttempt(ctx context.Context, run *model.CheckinRun, account *model.SiteAccount, adapter provider.SiteAdapter, day, triggerScope string, balanceBefore *float64) (*model.CheckinAttempt, error) {
-	attempt := &model.CheckinAttempt{
-		RunID:           run.ID,
-		SiteAccountID:   account.ID,
-		ProviderID:      adapter.ID(),
-		LocalDay:        day,
-		TriggerScope:    triggerScope,
-		Status:          "running",
-		AttemptNo:       1,
-		StartedAt:       time.Now().UnixMilli(),
-		BalanceBefore:   balanceBefore,
-		BalanceCurrency: account.BalanceCurrency,
-	}
-	if triggerScope == "daily" {
-		existing, err := s.store.GetDailyCheckinAttempt(ctx, account.ID, day)
-		if err != nil {
-			return nil, err
-		}
-		if existing != nil {
-			attempt.ID = existing.ID
-			attempt.AttemptNo = existing.AttemptNo + 1
-			if attempt.BalanceBefore == nil {
-				attempt.BalanceBefore = existing.BalanceBefore
-			}
-			// Every other field stays at its zero value on purpose: the row is
-			// reset to "running" so a stale reward or error from the previous
-			// attempt cannot leak into the new result.
-			if err := s.store.UpdateCheckinAttempt(ctx, attempt); err != nil {
-				return nil, err
-			}
-			return attempt, nil
-		}
-	}
-	return s.store.CreateCheckinAttempt(ctx, attempt)
-}
-
-func (s *siteControlService) checkin(ctx context.Context, task *model.SiteTask, accountID int64) {
-	s.checkinWithTrigger(ctx, task, accountID, "manual", "manual:"+task.ID)
-}
-
-func (s *siteControlService) checkinWithTrigger(ctx context.Context, task *model.SiteTask, accountID int64, trigger, triggerScope string) {
-	account, err := s.store.GetSiteAccount(ctx, accountID)
-	if err != nil {
-		s.updateTask(ctx, task, model.SiteTaskStatusFailed, "", "not_found")
-		return
-	}
-	site, err := s.store.GetSite(ctx, account.SiteID)
-	if err != nil {
-		s.updateTask(ctx, task, model.SiteTaskStatusFailed, "", "not_found")
-		return
-	}
-	adapter, err := s.adapter(site)
-	if err != nil {
-		s.updateTask(ctx, task, model.SiteTaskStatusFailed, "", provider.ErrorCode(err))
-		return
-	}
-	creds, err := s.operationCredentials(ctx, account, site, adapter)
-	if err != nil {
-		code := provider.ErrorCode(err)
-		if errors.Is(err, credential.ErrCredentialLocked) {
-			code = "credential_locked"
-		}
-		s.updateTask(ctx, task, model.SiteTaskStatusFailed, "", code)
-		return
-	}
-	day := time.Now().In(loadSiteLocation(account.Timezone, site.Timezone)).Format("2006-01-02")
-	run, err := s.store.CreateCheckinRun(ctx, &model.CheckinRun{Trigger: trigger, LocalDay: day, Timezone: loadSiteLocation(account.Timezone, site.Timezone).String(), Status: model.SiteTaskStatusRunning, Total: 1})
-	if err != nil {
-		s.updateTask(ctx, task, model.SiteTaskStatusFailed, "", err.Error())
-		return
-	}
-	var attempt *model.CheckinAttempt
-	// Cancellation cannot write through the cancelled execution context. Leave
-	// a finished attempt so the scheduler does not mistake it for a crashed run
-	// and send the same side-effecting POST on its next tick.
-	defer func() {
-		if ctx.Err() == nil {
-			return
-		}
-		persistCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		run.FinishedAt = time.Now().UnixMilli()
-		if attempt != nil && checkinSettled(attempt.Status) {
-			run.Status = model.SiteTaskStatusSuccess
-		} else {
-			run.Status = model.SiteTaskStatusCancelled
-			run.SuccessCount, run.AlreadyCount, run.FailedCount, run.BrowserRequiredCount = 0, 0, 0, 0
-			if attempt != nil {
-				attempt.Status, attempt.ErrorCode = model.SiteTaskStatusCancelled, "cancelled"
-				attempt.Message = "任务已取消；已提交的上游操作不会撤回，请核实签到结果"
-				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					run.Status, run.FailedCount = model.SiteTaskStatusFailed, 1
-					attempt.Status, attempt.ErrorCode = provider.CheckinFailed, provider.CodeTimeout
-				}
-			}
-		}
-		if attempt != nil {
-			attempt.FinishedAt = run.FinishedAt
-			_ = s.store.UpdateCheckinAttempt(persistCtx, attempt)
-		}
-		_ = s.store.UpdateCheckinRun(persistCtx, run)
-	}()
-	var balanceBefore *float64
-	if account.Balance != nil {
-		value := *account.Balance
-		balanceBefore = &value
-	}
-	preRefreshCtx, cancelPreRefresh := context.WithTimeout(ctx, 20*time.Second)
-	preSnapshot, preRefreshErr := adapter.RefreshAccount(preRefreshCtx, provider.RefreshAccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: creds})
-	cancelPreRefresh()
-	if preRefreshErr == nil && preSnapshot.Balance != nil {
-		value := *preSnapshot.Balance
-		balanceBefore = &value
-		applyBalanceSnapshot(account, preSnapshot, time.Now().UnixMilli())
-		s.recordBalanceSnapshot(ctx, account, site, account.BalanceUpdatedAt)
-	}
-	attempt, err = s.prepareCheckinAttempt(ctx, run, account, adapter, day, triggerScope, balanceBefore)
-	if err != nil {
-		s.updateTask(ctx, task, model.SiteTaskStatusFailed, "", err.Error())
-		return
-	}
-	var result provider.CheckinResult
-	// Discover the site's check-in method before spending a request. A site that
-	// publishes check-in as disabled rejects every POST, so recording that as an
-	// explicit "unsupported" beats surfacing an opaque upstream error. A
-	// Turnstile site is still attempted on purpose: the upstream may answer
-	// "already checked" once a human finished the browser step, and the
-	// challenge only matters when the attempt actually fails.
-	method, methodKnown := s.resolveCheckinMethod(ctx, site, adapter)
-	// Two remembered facts mean "do not spend the request": the site says it
-	// switched check-in off, or a previous attempt found no such route. They are
-	// kept apart because they read differently to an operator, but the scheduler
-	// treats them the same.
-	skipCheckin := methodKnown && (method.Status == provider.CheckinMethodDisabled || method.Status == provider.CheckinMethodUnavailable)
-	if skipCheckin {
-		message, reason := "站点已关闭签到", "站点已关闭签到（checkin_enabled=false）"
-		if method.Status == provider.CheckinMethodUnavailable {
-			message, reason = "站点没有签到接口", "站点没有签到接口（签到端点返回 404）"
-		}
-		result = provider.CheckinResult{Status: provider.CheckinUnsupported, Message: message}
-		err = &provider.Error{Code: provider.CodeUnsupported, Message: reason}
-	}
-	for try := 1; !skipCheckin && try <= 3; try++ {
-		result, err = adapter.Checkin(ctx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: creds})
-		if err == nil || provider.ErrorCode(err) == provider.CodeRateLimited || provider.ErrorCode(err) == provider.CodeBrowserRequired || provider.ErrorCode(err) == provider.CodeUnsupported || provider.ErrorCode(err) == provider.CodeExpired || provider.ErrorCode(err) == provider.CodeUserIDRequired {
-			break
-		}
-		if try < 3 {
-			select {
-			case <-ctx.Done():
-				err = ctx.Err()
-				try = 3
-			case <-time.After(time.Duration(try) * time.Second):
-			}
-		}
-	}
-	if provider.ErrorCode(err) == provider.CodeBrowserRequired {
-		if statusProvider, ok := adapter.(provider.CheckinStatusProvider); ok {
-			statusCtx, cancelStatus := context.WithTimeout(ctx, 15*time.Second)
-			checkedToday, statusErr := statusProvider.CheckedInToday(statusCtx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: creds})
-			cancelStatus()
-			if statusErr == nil && checkedToday {
-				result = provider.CheckinResult{Status: provider.CheckinAlreadyChecked, Message: "上游记录今日已签到"}
-				err = nil
-			}
-		}
-	}
-	if methodKnown && method.Status == provider.CheckinMethodTurnstile && provider.ErrorCode(err) == provider.CodeBrowserRequired {
-		// The public status endpoint already named the blocker: an interactive
-		// Turnstile challenge. Say so, instead of leaving the operator to guess
-		// whether the credential or the site is at fault.
-		result.Message = turnstileCheckinMessage(adapter)
-	}
-	// A 404 is a fact about the site, not about this attempt: the route does not
-	// exist here, so no retry can succeed and every one of them is another
-	// request the site's guard gets to count. Remember it the way a published
-	// capability is remembered, so the next scheduled run skips the request
-	// instead of re-posting on the ordinary retry cadence.
-	if provider.ErrorStatusCode(err) == http.StatusNotFound {
-		s.rememberCheckinUnavailable(ctx, site)
-	}
-	attempt.Status = result.Status
-	attempt.Message = result.Message
-	attempt.RewardText = result.RewardText
-	attempt.FinishedAt = time.Now().UnixMilli()
-	if err != nil {
-		attempt.ErrorCode = provider.ErrorCode(err)
-	}
-	run.FinishedAt = attempt.FinishedAt
-	switch result.Status {
-	case provider.CheckinSuccess:
-		run.Status = model.SiteTaskStatusSuccess
-		run.SuccessCount = 1
-		account.LastCheckinStatus = provider.CheckinSuccess
-		account.LastCheckinAt = attempt.FinishedAt
-		refreshCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-		snapshot, refreshErr := adapter.RefreshAccount(refreshCtx, provider.RefreshAccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: creds})
-		cancel()
-		if refreshErr == nil && snapshot.Balance != nil {
-			after := *snapshot.Balance
-			attempt.BalanceAfter = &after
-			if balanceBefore != nil {
-				delta := after - *balanceBefore
-				attempt.BalanceDelta = &delta
-				if delta > 0.000001 {
-					attempt.RewardText = fmt.Sprintf("+%.2f %s", delta, fallbackString(strings.TrimSpace(snapshot.Currency), account.BalanceCurrency))
-				}
-			}
-			applyBalanceSnapshot(account, snapshot, time.Now().UnixMilli())
-			s.recordBalanceSnapshot(ctx, account, site, account.BalanceUpdatedAt)
-			attempt.BalanceCurrency = account.BalanceCurrency
-			account.LastRefreshAt = account.BalanceUpdatedAt
-			account.LastRefreshStatus = "success"
-			account.Status = model.SiteAccountStatusHealthy
-			account.LastError = ""
-			account.ConsecutiveFailures = 0
-		}
-	case provider.CheckinAlreadyChecked:
-		run.Status = model.SiteTaskStatusSuccess
-		run.AlreadyCount = 1
-		account.LastCheckinStatus = provider.CheckinAlreadyChecked
-		account.LastCheckinAt = attempt.FinishedAt
-	case provider.CheckinBrowserRequired:
-		// A challenge that no server-side retry can clear. Give it its own
-		// outcome so last_checkin_status and browser_required_count read
-		// "waiting for a human" instead of "broken", and so the failure webhook
-		// stays quiet: the console already flags the account as needing
-		// attention, and a Turnstile site would otherwise page every day.
-		run.Status = model.SiteTaskStatusFailed
-		run.BrowserRequiredCount = 1
-		account.LastCheckinStatus = provider.CheckinBrowserRequired
-	default:
-		run.Status = model.SiteTaskStatusFailed
-		run.FailedCount = 1
-		account.LastCheckinStatus = result.Status
-	}
-	// The check-in result is authoritative even if cancellation interrupts the
-	// optional balance read that follows it. Persist the observed side effect.
-	persistCtx := ctx
-	if ctx.Err() != nil && checkinSettled(attempt.Status) {
-		var cancel context.CancelFunc
-		persistCtx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-	}
-	_ = s.store.UpdateCheckinAttempt(persistCtx, attempt)
-	_ = s.store.UpdateCheckinRun(persistCtx, run)
-	_, _ = s.store.UpdateSiteAccount(persistCtx, account.ID, account)
-	if result.Status == provider.CheckinSuccess && attempt.BalanceAfter != nil {
-		s.evaluateLowBalance(account, site)
-	}
-	if result.Status == provider.CheckinFailed && ctx.Err() == nil {
-		s.notifyCheckinFailure(account, site, day, attempt.ErrorCode)
-	}
-	if err != nil {
-		s.updateTask(ctx, task, model.SiteTaskStatusFailed, "checkin_run:"+fmt.Sprint(run.ID), provider.ErrorCode(err))
-		return
-	}
-	s.updateTask(ctx, task, model.SiteTaskStatusSuccess, "checkin_run:"+fmt.Sprint(run.ID), "")
 }
 
 // turnstileCheckinMessage explains that a Turnstile challenge needs a human.

@@ -18,7 +18,7 @@ function queue(): RuntimeQueueStats {
 }
 
 function metrics(): RuntimeMetrics {
-  const ids: RuntimeComponentId[] = ['billing', 'request_history', 'logs', 'token_stats', 'log_replication', 'trace_replication', 'cache_sync', 'log_cleanup', 'debug_cleanup', 'startup_recovery', 'websocket']
+  const ids: RuntimeComponentId[] = ['billing', 'request_history', 'logs', 'token_stats', 'log_replication', 'trace_replication', 'hybrid_replication', 'cache_sync', 'log_cleanup', 'debug_cleanup', 'startup_recovery', 'websocket']
   return {
     started_at: now - 60_000, observed_at: now,
     health: { version: 1, state: 'healthy', components: ids.map((id) => ({ id, state: 'healthy', reason: 'ready' })) },
@@ -37,6 +37,7 @@ function metrics(): RuntimeMetrics {
       mode: 'sqlite', primary: 'sqlite', cache_may_be_stale: false, cache_sync: operation(), startup_recovery: null,
       log_replication: { enabled: false, queued: 0, capacity: 0, dropped: 0, failed: 0, last_dropped_at: 0, operation: operation() },
     },
+    hybrid_replication: { enabled: false, gap_count: 0, oldest_missing_at: 0, outbox_pending: 0, durable_cursor_lane: '', settlement_separate: true, local_history_authority: false },
     responses_websocket: {
       sessions: 0, active_attachments: 0, downstream_connections: 0, rejected_downstream_connections: 0,
       max_downstream_connections: 64, max_downstream_connections_per_token: 8,
@@ -58,7 +59,7 @@ test('component grouping keeps core records visible and folds optional or mainte
 
   const groups = groupRuntimeComponents(value)
   assert.deepEqual(groups.primary, ['billing', 'request_history'])
-  assert.deepEqual(groups.maintenance, ['log_cleanup', 'startup_recovery'])
+  assert.deepEqual(groups.maintenance, ['hybrid_replication', 'log_cleanup', 'startup_recovery'])
   assert.deepEqual(groups.optional, ['log_replication', 'debug_cleanup'])
   assert.deepEqual(groups.routine, ['logs', 'token_stats', 'trace_replication', 'cache_sync', 'websocket'])
 })

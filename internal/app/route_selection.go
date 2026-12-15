@@ -13,22 +13,30 @@ import (
 // routeSelectionSnapshot owns the request-local slices and immutable observations
 // used to form a candidate pool. Only orderRouteSelection advances the balancer.
 type routeSelectionSnapshot struct {
-	now            time.Time
-	aliases        *modelAliasRegistry
-	cooldowns      channelCooldownSnapshot
-	costs          map[int64]float64
-	healthConfig   model.HealthScoreConfig
-	healthStats    map[int64]model.ChannelHealthStats
-	warnings       []string
-	channels       []*model.Config
-	sourceChannels []*model.Config
-	universe       rrGroupKey
-	poolMode       string
-	requestModel   string
+	now             time.Time
+	aliases         *modelAliasRegistry
+	cooldowns       channelCooldownSnapshot
+	costs           map[int64]float64
+	healthConfig    model.HealthScoreConfig
+	healthStats     map[int64]model.ChannelHealthStats
+	routePolicies   *modelRoutePolicyIndex
+	warnings        []string
+	channels        []*model.Config
+	sourceChannels  []*model.Config
+	universe        rrGroupKey
+	poolMode        string
+	requestModel    string
+	requestProtocol string
 }
 
 func (s *Server) loadRouteSelectionSnapshot(ctx context.Context, requestModel string) *routeSelectionSnapshot {
-	view := &routeSelectionSnapshot{now: time.Now(), poolMode: "none", aliases: s.modelAliases.frozen(), requestModel: requestModel}
+	view := &routeSelectionSnapshot{
+		now:           time.Now(),
+		poolMode:      "none",
+		aliases:       s.modelAliases.frozen(),
+		routePolicies: s.modelRoutePolicies.snapshot(),
+		requestModel:  requestModel,
+	}
 	var err error
 	view.cooldowns.channels, err = s.getAllChannelCooldowns(ctx)
 	if err != nil {
@@ -83,7 +91,7 @@ func filterRouteCostLimits(channels []*model.Config, costs map[int64]float64) []
 // attempt stage and must not be silently removed from this pool.
 func (s *Server) routeCandidatePool(view *routeSelectionSnapshot, channels []*model.Config, requestModel, requestProtocol string, allowFallback bool) ([]*model.Config, bool) {
 	eligible := filterAvailableChannelsAt(channels, view.now)
-	eligible = filterRouteCostLimits(eligible, view.costs)
+	eligible = s.filterRouteCostLimitsForSnapshot(eligible, view.costs)
 	if len(eligible) == 0 {
 		return nil, false
 	}
@@ -103,8 +111,15 @@ func (s *Server) routeCandidatePool(view *routeSelectionSnapshot, channels []*mo
 }
 
 func (s *Server) collectModelRouteSelection(ctx context.Context, requestModel, requestProtocol string) (*routeSelectionSnapshot, error) {
+	return s.collectModelRouteSelectionWithReaders(ctx, requestModel, requestProtocol, func(name string, aliases *modelAliasRegistry) ([]*model.Config, error) {
+		return s.getEnabledChannelsSnapshotByUnifiedModelWithAliases(ctx, name, aliases)
+	}, s.store.ListConfigs)
+}
+
+func (s *Server) collectModelRouteSelectionWithReaders(ctx context.Context, requestModel, requestProtocol string, byModel func(string, *modelAliasRegistry) ([]*model.Config, error), allConfigs func(context.Context) ([]*model.Config, error)) (*routeSelectionSnapshot, error) {
 	view := s.loadRouteSelectionSnapshot(ctx, requestModel)
-	channels, err := s.getEnabledChannelsSnapshotByUnifiedModelWithAliases(ctx, requestModel, view.aliases)
+	view.requestProtocol = requestProtocol
+	channels, err := byModel(requestModel, view.aliases)
 	if err != nil {
 		return nil, err
 	}
@@ -118,12 +133,12 @@ func (s *Server) collectModelRouteSelection(ctx context.Context, requestModel, r
 
 	var fallback []*model.Config
 	if requestModel != "*" {
-		source, loadErr := s.getEnabledChannelsSnapshotByModel(ctx, "*")
+		source, loadErr := byModel("*", view.aliases)
 		if loadErr != nil {
 			return nil, loadErr
 		}
 		if len(source) == 0 {
-			source, loadErr = s.store.ListConfigs(ctx)
+			source, loadErr = allConfigs(ctx)
 			if loadErr != nil {
 				return nil, loadErr
 			}
@@ -151,11 +166,27 @@ func (s *Server) orderRouteSelection(view *routeSelectionSnapshot, requestModel,
 	if len(channels) == 0 || view.poolMode == "cooldown_fallback" {
 		return channels
 	}
+	var policyMultipliers map[int64]int
+	var policyFingerprint uint64
+	universe := view.universe
+	if view.routePolicies != nil && s.modelRoutePolicies != nil {
+		canonical := view.aliases.canonicalModelFor(requestModel)
+		if _, configured := view.routePolicies.lookup(canonical); configured {
+			evaluation := s.evaluateModelRoutePolicy(view, requestModel)
+			if evaluation.AppliedToRequests {
+				policyFingerprint = evaluation.PolicyFingerprint
+				universe = rrModelPolicyUniverseKey(universe, modelAliasKey(canonical))
+				if len(evaluation.Multipliers) > 0 {
+					policyMultipliers = evaluation.Multipliers
+				}
+			}
+		}
+	}
 	if view.healthConfig.Enabled {
-		channels = s.sortChannelsByHealthFromSnapshot(channels, view.cooldowns.keys, view.now, view.universe,
-			view.healthConfig, view.healthStats)
+		channels = s.sortChannelsByHealthFromSnapshotWithMultipliers(channels, view.cooldowns.keys, view.now, universe,
+			view.healthConfig, view.healthStats, policyMultipliers, policyFingerprint)
 	} else {
-		channels = s.balanceSamePriorityChannels(channels, view.cooldowns.keys, view.now, view.universe)
+		channels = s.balanceSamePriorityChannelsWithMultipliers(channels, view.cooldowns.keys, view.now, universe, policyMultipliers, policyFingerprint)
 	}
 	if requestModel != "" && requestModel != "*" && s.routeStrategy() == RouteStrategySticky {
 		channels = applyStickyPreference(channels, s.stickyRouter.preferred(stickyScope, requestModel, view.now))

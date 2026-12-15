@@ -29,6 +29,7 @@ import { browserImportHref } from '../browserImport'
 import { batchNoticeTone, countBatchOutcomes, type NoticeTone } from './batchOutcome'
 import OperationDetails from '../components/OperationDetails'
 import { CredentialEditorVerification, credentialConflict, credentialPayload, type CredentialForm } from './credentialEditor'
+import AccountCapabilities from './AccountCapabilities'
 
 type CreateAccountForm = CredentialForm & {
   site_id: number
@@ -696,6 +697,7 @@ function CredentialUpdateView({ account, site, form, change, verification, verif
   const ready = credentialComplete(form)
   return <div className="credential-update">
     <div className="credential-alert"><KeyRound size={17} /><div><strong>{account.label}</strong><span>{site?.name || `站点 #${account.site_id}`} · 当前为 {credentialLabel(account.credential_type, site?.platform)}</span>{account.credential_configured && <small>已保存的凭证经加密存储、无法读回，下方留空表示保持不变；填入内容即整体替换。</small>}{account.last_error && <small>{siteErrorMessage(account.last_error)}</small>}</div></div>
+    <AccountCapabilities key={account.id} accountId={account.id} />
     <details className="credential-import-option"><summary>使用浏览器或插件资料（可选）</summary><a className="secondary-button" href={browserImportHref({ accountId: account.id, siteId: account.site_id })}><FileInput size={15} />导入已有账号资料</a></details>
     <div className="console-form credential-update-form"><CredentialFields form={form} field={change} platform={site?.platform || ''} />
       {verification && <div className="credential-verification"><div className="credential-verification-title"><CheckCircle2 size={16} /><strong>凭证验证通过</strong></div><dl><div><dt>用户</dt><dd>{verification.username || '已验证'}{verification.user_id ? ` · ID ${verification.user_id}` : ''}</dd></div><div><dt>余额</dt><dd>{verification.balance == null ? '未提供' : `${verification.balance.toFixed(2)} ${verification.currency || ''}`}</dd></div><div><dt>模型</dt><dd>{verification.model_count} 个</dd></div><div><dt>路由 Key</dt><dd>{verification.routing_key_available ? '已发现' : '未发现'}</dd></div></dl></div>}

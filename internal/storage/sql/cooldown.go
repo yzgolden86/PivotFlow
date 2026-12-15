@@ -139,13 +139,21 @@ func (s *SQLStore) SetChannelCooldown(ctx context.Context, channelID int64, unti
 		UPDATE channels
 		SET cooldown_until = ?, cooldown_duration_ms = ?, updated_at = ?
 		WHERE id = ?
-	`, timeToUnix(until), durationMs, timeToUnix(now), channelID)
+	`, cooldownDeadlineUnix(until, now), durationMs, timeToUnix(now), channelID)
 
 	if err != nil {
 		return fmt.Errorf("set channel cooldown: %w", err)
 	}
 
 	return nil
+}
+
+func cooldownDeadlineUnix(until, now time.Time) int64 {
+	seconds := until.Unix()
+	if until.After(now) && until.Nanosecond() != 0 {
+		seconds++
+	}
+	return seconds
 }
 
 // GetAllChannelCooldowns 批量查询所有渠道冷却状态（从 channels 表读取）
@@ -319,7 +327,7 @@ func (s *SQLStore) SetModelCooldown(ctx context.Context, channelID int64, model 
 		`
 	}
 
-	if _, err := s.ExecContext(ctx, query, channelID, model, timeToUnix(until), durationMs, timeToUnix(now)); err != nil {
+	if _, err := s.ExecContext(ctx, query, channelID, model, cooldownDeadlineUnix(until, now), durationMs, timeToUnix(now)); err != nil {
 		return fmt.Errorf("set model cooldown: %w", err)
 	}
 	return nil
@@ -458,7 +466,7 @@ func (s *SQLStore) SetKeyCooldown(ctx context.Context, configID int64, keyIndex 
 		UPDATE api_keys
 		SET cooldown_until = ?, cooldown_duration_ms = ?, updated_at = ?
 		WHERE channel_id = ? AND key_index = ?
-	`, timeToUnix(until), durationMs, timeToUnix(now), configID, keyIndex)
+	`, cooldownDeadlineUnix(until, now), durationMs, timeToUnix(now), configID, keyIndex)
 
 	return err
 }

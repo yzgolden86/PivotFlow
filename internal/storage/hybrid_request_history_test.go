@@ -232,10 +232,11 @@ func TestSyncManagerRestoresRequestTraceWindow(t *testing.T) {
 
 func newUnstartedHybridStore(local, remote *sqlstore.SQLStore, queueSize int) *HybridStore {
 	return &HybridStore{
-		sqlite: local,
-		mysql:  remote,
-		syncCh: make(chan *syncTask, queueSize),
-		stopCh: make(chan struct{}),
+		sqlite:            local,
+		mysql:             remote,
+		syncCh:            make(chan *syncTask, queueSize),
+		stopCh:            make(chan struct{}),
+		replicationOutbox: newHybridReplicationOutbox(local),
 	}
 }
 

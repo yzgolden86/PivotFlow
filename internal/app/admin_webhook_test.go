@@ -59,6 +59,7 @@ func TestLowBalanceWebhookCooldownAndRecovery(t *testing.T) {
 	defer endpoint.Close()
 
 	srv := newInMemoryServer(t)
+	srv.siteControl.webhookInline.Store(true)
 	cipher, _ := credential.New([]byte("0123456789abcdef0123456789abcdef"), "webhook-test")
 	srv.siteControl.cipher = cipher
 	srv.siteControl.webhookSender = sitewebhook.Sender{Clients: provider.ClientFactory{AllowPrivate: true}, Timeout: time.Second}

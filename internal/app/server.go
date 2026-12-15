@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -25,6 +26,7 @@ import (
 	"github.com/yzgolden86/PivotFlow/internal/monitoring"
 	"github.com/yzgolden86/PivotFlow/internal/protocol"
 	protocolbuiltin "github.com/yzgolden86/PivotFlow/internal/protocol/builtin"
+	"github.com/yzgolden86/PivotFlow/internal/site/provider"
 	"github.com/yzgolden86/PivotFlow/internal/storage"
 	"github.com/yzgolden86/PivotFlow/internal/util"
 	"github.com/yzgolden86/PivotFlow/internal/version"
@@ -32,16 +34,19 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const serverWorkerShutdownGrace = time.Second
+
 // Server 是 PivotFlow 的核心HTTP服务器，负责代理请求转发和管理API
 type Server struct {
 	// ============================================================================
 	// 服务层
 	// ============================================================================
-	authService   *AuthService   // 认证授权服务
-	logService    *LogService    // 日志管理服务
-	configService *ConfigService // 配置管理服务
-	siteControl   *siteControlService
-	billing       *billingService
+	authService          *AuthService   // 认证授权服务
+	logService           *LogService    // 日志管理服务
+	configService        *ConfigService // 配置管理服务
+	siteControl          *siteControlService
+	siteSchedulerStarted atomic.Bool
+	billing              *billingService
 
 	// ============================================================================
 	// 核心字段
@@ -100,10 +105,11 @@ type Server struct {
 	responsesWebsocketPingIntervalOverride time.Duration
 	protocolTimeouts                       map[string]protocolTimeoutConfig // 按运行时上游协议覆盖超时，0=回退全局
 	// 模型匹配配置（启动时从数据库加载，修改后重启生效）
-	modelAliases      *modelAliasRegistry // 全局统一模型名称映射
-	routeStrategyMode string              // 渠道选择策略（启动时加载，修改后重启生效）
-	stickyRouter      *stickyRouter       // 粘性路由：记录每个模型上次成功的渠道
-	sitePricing       *sitePricingCache   // 站点自身价目表，用于按站点倍率算费用
+	modelAliases       *modelAliasRegistry       // 全局统一模型名称映射
+	modelRoutePolicies *modelRoutePolicyRegistry // 按统一模型组的路由实验策略（保存后热生效）
+	routeStrategyMode  string                    // 渠道选择策略（启动时加载，修改后重启生效）
+	stickyRouter       *stickyRouter             // 粘性路由：记录每个模型上次成功的渠道
+	sitePricing        *sitePricingCache         // 站点自身价目表，用于按站点倍率算费用
 	// 渠道未配置专属规则时使用的进程级默认规则。
 	globalCooldownDetectionRules *model.CooldownDetectionRules
 
@@ -120,12 +126,17 @@ type Server struct {
 	shutdownCh              chan struct{}      // 关闭信号channel
 	shutdownDone            chan struct{}      // Shutdown完成信号（幂等）
 	isShuttingDown          atomic.Bool        // shutdown标志，防止向已关闭channel写入
-	modelCatalogSyncMu      sync.Mutex         // 串行化模型目录启动和关闭，保护 WaitGroup
+	shutdownErrMu           sync.Mutex
+	shutdownErr             error
+	shutdownRetryInterval   time.Duration
+	modelCatalogSyncMu      sync.Mutex // 串行化模型目录启动和关闭，保护 WaitGroup
 	modelCatalogSyncStarted atomic.Bool
 	wg                      sync.WaitGroup // 等待所有后台goroutine结束
 
 	// 指纹任务管理器（内存）
 	fingerprintJobs *FingerprintJobManager
+
+	journalCapacity journalCapacityGuard
 }
 
 // NewServer 创建并初始化一个新的 Server 实例
@@ -203,6 +214,7 @@ func NewServer(store storage.Store) *Server {
 		protocolTimeouts:         runtimeCfg.ProtocolTimeouts,
 		// 模型匹配配置（启动时加载，修改后重启生效）
 		modelAliases:                 loadModelAliasRegistry(configService),
+		modelRoutePolicies:           loadModelRoutePolicyRegistry(configService),
 		routeStrategyMode:            runtimeCfg.RouteStrategy,
 		stickyRouter:                 newStickyRouter(),
 		sitePricing:                  newSitePricingCache(),
@@ -284,14 +296,16 @@ func NewServer(store storage.Store) *Server {
 	// 初始化健康度缓存（启动时读取配置，修改后重启生效）
 	healthConfig := loadHealthScoreConfig(configService)
 	s.healthCache = NewHealthCache(store, healthConfig, s.shutdownCh, &s.isShuttingDown, &s.wg)
+	s.healthCache.Start()
 	if healthConfig.Enabled {
-		s.healthCache.Start()
 		log.Print("[INFO] 健康度排序已启用（基于成功率动态调整渠道优先级；冷却仍按原规则过滤）")
 	}
 
 	// 初始化成本缓存（启动时从数据库加载当日成本）
 	s.costCache = NewCostCache()
-	bootstrapCostAndURLStats(store, s.costCache, s.urlSelector)
+	if err := bootstrapCostAndURLStats(store, s.costCache, s.urlSelector); err != nil {
+		s.startCostLoadRecovery()
+	}
 
 	// 初始化统计缓存层（减少重复聚合查询）
 	s.statsCache = NewStatsCache(store)
@@ -339,7 +353,6 @@ func NewServer(store storage.Store) *Server {
 
 	// 启动后台 worker（Token 统计 / Token 清理 / 状态清理）
 	s.startBackgroundWorkers()
-	s.startSiteScheduler()
 	s.startBackupScheduler()
 
 	channelCheckIntervalHours := normalizeChannelCheckIntervalHours(
@@ -638,13 +651,16 @@ func loadHealthScoreConfig(cs *ConfigService) model.HealthScoreConfig {
 }
 
 // bootstrapCostAndURLStats 启动时从数据库恢复当日渠道成本与多URL运行状态。
-// 失败仅记录 WARN（不影响启动），保留两段独立 10s 超时 context（defer cancel 无条件调用）。
-func bootstrapCostAndURLStats(store storage.Store, costCache *CostCache, urlSelector *URLSelector) {
+// 成本加载失败时缓存保持 unknown；URL 状态失败仍仅记录 WARN。
+func bootstrapCostAndURLStats(store storage.Store, costCache *CostCache, urlSelector *URLSelector) error {
 	costLoadCtx, costCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer costCancel()
-	todayCosts, err := store.GetTodayChannelCosts(costLoadCtx, costCache.DayStart())
+	dayBucket := costCache.currentDayBucket(time.Now())
+	todayCosts, err := store.GetChannelCostsForDay(costLoadCtx, dayBucket)
+	costLoadErr := err
 	if err != nil {
-		log.Printf("[WARN] 加载今日渠道成本失败: %v（成本限额功能可能不准确）", err)
+		costCache.markUnknown()
+		log.Printf("[WARN] 加载今日渠道成本失败: %v（配置限额渠道暂不参与路由）", err)
 	} else {
 		costCache.Load(todayCosts)
 		log.Printf("[INFO] 已加载今日渠道成本缓存（%d个渠道有消耗）", len(todayCosts))
@@ -675,6 +691,77 @@ func bootstrapCostAndURLStats(store storage.Store, costCache *CostCache, urlSele
 		}
 		log.Printf("[INFO] 已恢复手动禁用URL状态（%d条）", count)
 	}
+	return costLoadErr
+}
+
+func (s *Server) retryCostLoadOnce() error {
+	if s.store == nil || s.costCache == nil {
+		return errors.New("cost load retry requires store and cost cache")
+	}
+	ctx, cancel := context.WithTimeout(s.baseCtx, 10*time.Second)
+	defer cancel()
+	costs, err := s.store.GetChannelCostsForDay(ctx, s.costCache.currentDayBucket(time.Now()))
+	if err != nil {
+		s.costCache.markUnknown()
+		return err
+	}
+	s.costCache.Load(costs)
+	return nil
+}
+
+func (s *Server) startCostLoadRecovery() {
+	if s.store == nil || s.costCache == nil {
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		delays := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+		for attempt, delay := range delays {
+			timer := time.NewTimer(delay)
+			select {
+			case <-s.shutdownCh:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			if err := s.retryCostLoadOnce(); err == nil {
+				log.Printf("[INFO] 今日渠道成本缓存恢复成功（第%d次重试）", attempt+1)
+				return
+			} else {
+				log.Printf("[WARN] 今日渠道成本缓存恢复失败（第%d次重试）: %v", attempt+1, err)
+			}
+		}
+		log.Print("[WARN] 今日渠道成本缓存仍未恢复，配置限额渠道继续排除在候选池外")
+	}()
+}
+
+func (s *Server) filterRouteCostLimitsWhenUnknown(channels []*model.Config) []*model.Config {
+	if s.costCache == nil || s.costCache.Status() != "unknown" {
+		return channels
+	}
+	filtered := make([]*model.Config, 0, len(channels))
+	for _, ch := range channels {
+		if ch.DailyCostLimit <= 0 {
+			filtered = append(filtered, ch)
+		}
+	}
+	return filtered
+}
+
+func (s *Server) filterRouteCostLimitsForSnapshot(channels []*model.Config, costs map[int64]float64) []*model.Config {
+	eligible := s.filterRouteCostLimitsWhenUnknown(channels)
+	if s.costCache != nil && s.costCache.Status() == "unknown" {
+		return eligible
+	}
+	return filterRouteCostLimits(eligible, costs)
+}
+
+func (s *Server) filterCostLimitChannels(channels []*model.Config) []*model.Config {
+	if s.costCache == nil || s.costCache.Status() != "unknown" {
+		return s.filterCostLimitExceededChannels(channels)
+	}
+	return s.filterRouteCostLimitsWhenUnknown(channels)
 }
 
 // startBackgroundWorkers 启动所有常驻后台协程。
@@ -805,6 +892,10 @@ func buildChannelProxyTransport(rawProxyURL string, skipTLSVerify bool) (*http.T
 	}
 
 	base := buildHTTPTransport(skipTLSVerify)
+	if rawProxyURL == provider.DirectProxyURL {
+		base.Proxy = nil
+		return base, nil
+	}
 
 	switch u.Scheme {
 	case "http", "https":
@@ -1080,6 +1171,8 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 
 	// 健康检查（公开访问，无需认证，K8s liveness/readiness probe）
 	r.GET("/health", s.HandleHealth)
+	r.GET("/health/live", s.HandleLiveness)
+	r.GET("/health/ready", s.HandleReadiness)
 
 	// Public capability metadata. Usage and traffic summaries are exposed only
 	// through the authenticated /dashboard group below.
@@ -1128,6 +1221,7 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 		admin.POST("/channels/cooldown-detection/test", s.HandleCooldownDetectionTest)
 		admin.GET("/channels/:id", s.HandleChannelByID)
 		admin.PUT("/channels/:id", s.HandleChannelByID)
+		admin.PATCH("/channels/:id/priority", s.HandleChannelPriority)
 		admin.DELETE("/channels/:id", s.HandleChannelByID)
 		admin.POST("/channels/:id/site-sync-restore", s.HandleRestoreChannelAutoSync)
 		admin.GET("/channels/:id/editor", s.HandleChannelEditor)
@@ -1135,6 +1229,9 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 		admin.GET("/channels/:id/route-diagnostics", s.HandleChannelRouteDiagnostics)
 		admin.GET("/routing/models", s.HandleModelRouteInventory)
 		admin.GET("/routing/diagnostics", s.HandleModelRouteDiagnostics)
+		admin.GET("/routing/policy", s.HandleGetModelRoutePolicy)
+		admin.PUT("/routing/policy", s.HandleSaveModelRoutePolicy)
+		admin.DELETE("/routing/policy", s.HandleDeleteModelRoutePolicy)
 		admin.GET("/channels/:id/keys", s.HandleChannelKeys)
 		admin.GET("/channels/:id/key-health", s.HandleChannelKeyHealth)
 		admin.GET("/channels/:id/model-stats", s.HandleChannelModelStats)
@@ -1159,6 +1256,7 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 
 		// 站点控制面
 		admin.GET("/site-inventory", s.siteControl.handleSiteInventory)
+		admin.GET("/balance-diagnostics", s.HandleBalanceDiagnostics)
 		admin.GET("/sites", s.siteControl.handleSites)
 		admin.POST("/sites", s.siteControl.handleSites)
 		admin.GET("/sites/:id", s.siteControl.handleSiteByID)
@@ -1168,12 +1266,14 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 		admin.GET("/sites/:id/accounts", s.siteControl.handleSiteAccounts)
 		admin.POST("/sites/:id/accounts", s.siteControl.handleSiteAccounts)
 		admin.GET("/site-accounts/:id", s.siteControl.handleSiteAccountByID)
+		admin.GET("/site-accounts/:id/capabilities", s.siteControl.handleAccountCapabilities)
 		admin.PATCH("/site-accounts/:id", s.siteControl.handleSiteAccountByID)
 		admin.DELETE("/site-accounts/:id", s.siteControl.handleSiteAccountByID)
 		admin.POST("/site-accounts/:id/credential/verify", s.siteControl.handleSiteAccountCredentialVerify)
 		admin.POST("/site-accounts/:id/refresh", s.siteControl.handleAccountRefresh)
 		admin.POST("/site-accounts/:id/checkin", s.siteControl.handleAccountCheckin)
 		admin.GET("/site-accounts/:id/checkin-runs", s.siteControl.handleAccountCheckinRuns)
+		admin.POST("/site-accounts/:id/checkin-recovery", s.siteControl.handleCheckinRecovery)
 		admin.GET("/checkin-attempts", s.siteControl.handleCheckinAttempts)
 		admin.POST("/site-accounts/:id/models/refresh", s.siteControl.handleAccountModelsRefresh)
 		admin.POST("/site-accounts/:id/sync-preview", s.HandleSiteSyncPreview)
@@ -1209,9 +1309,7 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 		// 统计分析
 		admin.GET("/dashboard", s.HandleAdminDashboard)
 		admin.GET("/logs", s.HandleErrors)
-		admin.GET("/request-traces", s.HandleRequestTraces)
-		admin.GET("/request-traces/stats", s.HandleRequestTraceStats)
-		admin.GET("/request-traces/:request_id", s.HandleRequestTrace)
+		registerRequestTraceRoutes(admin, s)
 		admin.GET("/logs/bootstrap", s.HandleLogsBootstrap)
 		admin.POST("/debug-logs/merged-response", s.HandleMergeDebugResponse)
 		admin.GET("/debug-logs/:log_id", s.HandleGetDebugLog)
@@ -1225,6 +1323,9 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 		admin.GET("/stats/filter-options", s.HandleStatsFilterOptions)
 		admin.GET("/models", s.HandleGetModels)
 		admin.GET("/model-alias-inventory", s.HandleModelAliasInventory)
+		admin.GET("/model-catalog", s.HandleModelCatalog)
+		admin.GET("/model-catalog/override", s.HandleGetModelCatalogOverride)
+		admin.PUT("/model-catalog/override", s.HandleUpdateModelCatalogOverride)
 
 		// API访问令牌管理
 		admin.GET("/auth-tokens", s.HandleListAuthTokens)
@@ -1273,6 +1374,7 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 		systemAPI.GET("/channels/:id/route-diagnostics", s.RequireSystemAccessToken(model.SystemAccessScopeRoutesRead), s.HandleSystemAPIRouteDiagnostics)
 		systemAPI.GET("/logs", s.RequireSystemAccessToken(model.SystemAccessScopeLogsRead), s.HandleSystemAPILogs)
 		systemAPI.GET("/metrics", s.RequireSystemAccessToken(model.SystemAccessScopeMetricsRead), s.HandleSystemAPIMetrics)
+		systemAPI.GET("/runtime-metrics", s.RequireSystemAccessToken(model.SystemAccessScopeMetricsRead), s.HandleSystemAPIRuntimeMetrics)
 	}
 
 	// Web 仪表盘只读 API。API Token 会话由服务端强制绑定 auth_token_id。
@@ -1283,9 +1385,7 @@ func (s *Server) SetupRoutes(r *gin.Engine) {
 		dashboard.GET("/session", s.authService.HandleWebSession)
 		dashboard.GET("/summary", s.HandleDashboardSummary)
 		dashboard.GET("/logs", s.HandleErrors)
-		dashboard.GET("/request-traces", s.HandleRequestTraces)
-		dashboard.GET("/request-traces/stats", s.HandleRequestTraceStats)
-		dashboard.GET("/request-traces/:request_id", s.HandleRequestTrace)
+		registerRequestTraceRoutes(dashboard, s)
 		dashboard.GET("/logs/bootstrap", s.HandleLogsBootstrap)
 		dashboard.GET("/metrics", s.HandleMetrics)
 		dashboard.GET("/stats", s.HandleStats)
@@ -1376,10 +1476,30 @@ func (s *Server) AddLogAsync(entry *model.LogEntry) {
 		entry.LogSource = model.LogSourceProxy
 	}
 
-	// 更新成本缓存（用于每日成本限额功能）。与统计查询共用同一口径：
-	// 站点价目表估算已包含组倍率，不再乘本地渠道倍率；本地估算仍乘倍率。
-	if s.costCache != nil && entry.ChannelID > 0 && entry.Cost > 0 && entry.LogSource == model.LogSourceProxy {
-		s.costCache.Add(entry.ChannelID, effectiveLogCost(entry))
+	// 先写独立费用账本；日志队列丢弃不能抹掉已发生费用。
+	// 与统计查询共用同一口径：站点估算不乘本地倍率，本地估算仍乘倍率。
+	cost := 0.0
+	if entry != nil && entry.ChannelID > 0 && entry.Cost > 0 && entry.LogSource == model.LogSourceProxy {
+		cost = effectiveLogCost(entry)
+	}
+	if cost > 0 {
+		occurredAt := entry.Time.Time
+		if occurredAt.IsZero() {
+			occurredAt = time.Now()
+		}
+		event := model.NewChannelCostEvent(entry.ChannelID, s.costCache.currentDayBucket(occurredAt), cost, entry.RequestID, entry.AttemptNumber, occurredAt)
+		if event.RequestID == "" {
+			event.RequestID = event.ID
+			event = model.NewChannelCostEvent(entry.ChannelID, event.DayBucket, cost, event.RequestID, entry.AttemptNumber, occurredAt)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := s.store.ApplyChannelCostEvent(ctx, event)
+		cancel()
+		if err != nil {
+			log.Printf("[WARN] 渠道费用账本写入失败，本次费用未计入限额: channel=%d request=%s: %v", entry.ChannelID, entry.RequestID, err)
+		} else if s.costCache != nil {
+			s.costCache.Add(entry.ChannelID, cost)
+		}
 	}
 
 	// 委托给 LogService 处理日志写入
@@ -1405,32 +1525,49 @@ func (s *Server) HandleChannelKeys(c *gin.Context) {
 	s.handleGetChannelKeys(c, id)
 }
 
-// Shutdown 优雅关闭Server，等待所有后台goroutine完成
-// 参数ctx用于控制最大等待时间，超时后强制退出
-// 返回值：nil表示成功，context.DeadlineExceeded表示超时
+// Shutdown starts one durable finalizer and lets every caller observe the same
+// result. A caller deadline stops waiting; it does not stop cleanup or close
+// resources that a worker or an unpersisted known result still owns.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.modelCatalogSyncMu.Lock()
-	if s.isShuttingDown.Swap(true) {
-		s.modelCatalogSyncMu.Unlock()
+	first := !s.isShuttingDown.Swap(true)
+	s.modelCatalogSyncMu.Unlock()
+	if first {
+		initialErr := s.initiateShutdown(ctx)
+		go s.finishShutdown(initialErr)
+	}
+
+	select {
+	case <-s.shutdownDone:
+		return s.shutdownResult()
+	default:
+	}
+	select {
+	case <-s.shutdownDone:
+		return s.shutdownResult()
+	case <-ctx.Done():
+		grace := time.NewTimer(serverWorkerShutdownGrace)
+		defer grace.Stop()
 		select {
 		case <-s.shutdownDone:
-			return nil
-		case <-ctx.Done():
+			return s.shutdownResult()
+		case <-grace.C:
+			log.Print("[WARN] Server关闭等待超时，后台最终清理继续运行")
 			return ctx.Err()
 		}
 	}
-	s.modelCatalogSyncMu.Unlock()
-	defer close(s.shutdownDone)
+}
 
+func (s *Server) initiateShutdown(ctx context.Context) error {
 	log.Print("🛑 正在关闭Server，等待后台任务完成...")
 
-	// 先阻止站点控制面登记新任务，再取消所有已登记任务。
 	if s.siteControl != nil {
 		s.siteControl.stopTasks()
 	}
 	s.stopConfigPreviews()
-
-	// 取消server级context，通知所有派生的后台任务退出
 	s.baseCancel()
 	if s.codexOAuth != nil {
 		s.codexOAuth.close()
@@ -1441,73 +1578,113 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.responsesExecutionSessions != nil {
 		s.responsesExecutionSessions.close()
 	}
-
-	// 关闭shutdownCh，通知所有goroutine退出（幂等：由isShuttingDown守护）
 	close(s.shutdownCh)
-
-	// 停止LoginRateLimiter的cleanupLoop
 	if s.loginRateLimiter != nil {
 		s.loginRateLimiter.Stop()
 	}
-
-	// 关闭AuthService的后台worker
 	if s.authService != nil {
 		s.authService.Close()
 	}
-
-	// 关闭StatsCache的后台清理worker
 	if s.statsCache != nil {
 		s.statsCache.Close()
 	}
 
-	var fingerprintShutdownErr error
+	var shutdownErr error
 	if s.fingerprintJobs != nil {
-		fingerprintShutdownErr = s.fingerprintJobs.Close(ctx)
+		shutdownErr = s.fingerprintJobs.Close(ctx)
 	}
 	if s.billing != nil {
 		if billingErr := s.billing.close(ctx); billingErr != nil {
 			log.Printf("[ERROR] Billing shutdown: %v", billingErr)
-			if fingerprintShutdownErr == nil {
-				fingerprintShutdownErr = billingErr
-			}
+			shutdownErr = errors.Join(shutdownErr, billingErr)
 		}
 	}
+	return shutdownErr
+}
 
-	// 使用channel等待所有goroutine完成
-	done := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(done)
-	}()
-
-	// 等待完成或超时
-	var err error
-	if fingerprintShutdownErr != nil {
-		err = fingerprintShutdownErr
+func (s *Server) finishShutdown(initialErr error) {
+	s.wg.Wait()
+	err := initialErr
+	if s.siteControl != nil && s.siteControl.outcomes != nil && s.siteControl.outcomes.journal != nil && !s.siteControl.outcomes.hasVolatile() {
+		checkCtx, checkCancel := context.WithTimeout(context.Background(), siteOutcomeWriteTimeout)
+		if checkErr := s.siteControl.outcomes.journal.Check(checkCtx); checkErr != nil {
+			err = errors.Join(err, errors.Join(errSiteOutcomeUnavailable, checkErr))
+		}
+		if count, countErr := s.siteControl.outcomes.journal.Count(checkCtx); countErr != nil {
+			err = errors.Join(err, errors.Join(errSiteOutcomePending, countErr))
+		} else if count > 0 {
+			err = errors.Join(err, errSiteOutcomePending)
+		}
+		checkCancel()
 	}
-	select {
-	case <-done:
-		log.Print("[INFO] Server优雅关闭完成")
-	case <-ctx.Done():
-		log.Print("[WARN]  Server关闭超时，部分后台任务可能未完成")
-		if err == nil {
-			err = ctx.Err()
+	retryInterval := s.shutdownRetryInterval
+	if retryInterval <= 0 {
+		retryInterval = time.Second
+	}
+	retryingVolatile := false
+
+	for {
+		var flushErr error
+		if s.siteControl != nil && s.siteControl.outcomes != nil {
+			// The caller's budget may already be exhausted. All writers have
+			// stopped here, so an independent bounded context is safe.
+			flushCtx, flushCancel := context.WithTimeout(context.Background(), siteOutcomeWriteTimeout)
+			flushErr = s.siteControl.outcomes.flush(flushCtx)
+			flushCancel()
+		}
+		if flushErr == nil {
+			break
+		}
+		pendingCtx, pendingCancel := context.WithTimeout(context.Background(), siteOutcomeWriteTimeout)
+		pending := s.siteControl != nil && s.siteControl.outcomes != nil && s.siteControl.outcomes.hasPending(pendingCtx)
+		pendingCancel()
+		if errors.Is(flushErr, errSiteOutcomePending) && !pending {
+			log.Printf("[WARN] 站点结果仍在持久账本中，留待下次启动恢复: %v", flushErr)
+			err = errors.Join(err, flushErr)
+			break
+		}
+		if !pending {
+			log.Printf("[WARN] 站点结果最终落盘失败，持久账本保留待下次启动恢复: %v", flushErr)
+			err = errors.Join(err, flushErr)
+			break
+		}
+		if !retryingVolatile {
+			log.Printf("[WARN] 站点结果仍在内存中，保留资源和存储并重试最终落盘: %v", flushErr)
+			retryingVolatile = true
+		}
+		time.Sleep(retryInterval)
+	}
+
+	if s.siteControl != nil && s.siteControl.outcomes != nil && s.siteControl.outcomes.journal != nil {
+		if closeErr := s.siteControl.outcomes.journal.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
 		}
 	}
-
-	// 停止连接池老化计时器并关闭全局及渠道代理 Transport 的空闲连接。
 	closeUpstreamHTTPClient(s.client)
 	s.proxyTransports.Range(func(_, v any) bool {
 		closeUpstreamHTTPClient(v.(*http.Client))
 		return true
 	})
-
-	// 无论成功还是超时，都要关闭数据库连接
 	if closer, ok := s.store.(interface{ Close() error }); ok {
 		if closeErr := closer.Close(); closeErr != nil {
 			log.Printf("[ERROR] 关闭数据库连接失败: %v", closeErr)
+			err = errors.Join(err, closeErr)
 		}
 	}
 
-	return err
+	if err == nil {
+		log.Print("[INFO] Server优雅关闭完成")
+	} else {
+		log.Printf("[ERROR] Server关闭完成但存在错误: %v", err)
+	}
+	s.shutdownErrMu.Lock()
+	s.shutdownErr = err
+	s.shutdownErrMu.Unlock()
+	close(s.shutdownDone)
+}
+
+func (s *Server) shutdownResult() error {
+	s.shutdownErrMu.Lock()
+	defer s.shutdownErrMu.Unlock()
+	return s.shutdownErr
 }

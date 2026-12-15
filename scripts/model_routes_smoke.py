@@ -8,6 +8,7 @@ full-page PNGs.
 import argparse
 import copy
 import gzip
+import hashlib
 import json
 import re
 import time
@@ -189,6 +190,17 @@ def build_diagnostic(model, client_protocol, token_id, offset, limit, marker='',
             'actual_window': 'today',
             'actual_known': True,
             'actual_total_requests': 184,
+            'model_group_policy': {
+                'configured': False,
+                'model': MODEL,
+                'mode': '',
+                'preset': '',
+                'min_samples': 20,
+                'hysteresis_percent': 10,
+                'status': 'not_configured',
+                'applied_to_requests': False,
+                'summary': ['当前模型组跟随全局路由策略；没有保存按组实验。'],
+            },
             'sticky': {
                 'channel_id': 201,
                 'channel_name': '合成路由渠道 201',
@@ -280,6 +292,38 @@ def history_stats(items):
     }
 
 
+def history_quality(items):
+    empty = lambda: {'samples': 0, 'p50': None, 'p90': None, 'p95': None}
+    return {
+        'requests': len(items),
+        'known_requests': 0,
+        'unknown_requests': len(items),
+        'first_attempt_successes': 0,
+        'first_attempt_failures': 0,
+        'first_attempt_canceled': 0,
+        'first_attempt_no_upstream': 0,
+        'recovered_requests': 0,
+        'final_successes': 0,
+        'final_errors': 0,
+        'final_canceled': 0,
+        'upstream_401': 0,
+        'upstream_429': 0,
+        'upstream_timeouts': 0,
+        'cache_hits': 0,
+        'no_upstream_requests': 0,
+        'latency': {
+            'sample_limit': 2000,
+            'truncated': False,
+            'success_duration': empty(),
+            'upstream_ttfb': empty(),
+            'client_ttft': empty(),
+        },
+        'groups': [],
+        'group_limit': 12,
+        'groups_truncated': False,
+    }
+
+
 class ModelRoutesData(SyntheticData):
     """Synthetic admin API with literal routing, history, and editor fixtures."""
 
@@ -298,6 +342,11 @@ class ModelRoutesData(SyntheticData):
         self.fail_tokens = False
         self.site_model_reads = 0
         self.token_writes = []
+        self.route_policy = None
+        self.policy_reads = 0
+        self.policy_writes = []
+        self.policy_fail_reads = False
+        self.allowed_mutation_paths = set()
         retained_models = [f'legacy-selected-name-{number:03d}' for number in range(1, 56)]
         for number in range(1, 106):
             token = copy.deepcopy(fixtures.AUTH_TOKENS[0])
@@ -339,6 +388,32 @@ class ModelRoutesData(SyntheticData):
         limit = int(query.get('limit', ['20'])[0])
         self.fulfill(route, build_diagnostic(model, protocol, token_id, offset, limit, marker, self.diagnostic_channel_count))
 
+    def policy_revision(self):
+        encoded = json.dumps(self.route_policy, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+        return hashlib.sha256(encoded.encode('utf-8')).hexdigest()
+
+    def policy_canonical(self, requested):
+        return MODEL if requested in (MODEL, SECOND_MODEL) else requested
+
+    def policy_view(self, requested):
+        canonical = self.policy_canonical(requested)
+        policy = copy.deepcopy(self.route_policy) if self.route_policy and self.route_policy['model'] == canonical else None
+        return {
+            'version': 1,
+            'model': requested,
+            'canonical_model': canonical,
+            'revision': self.policy_revision(),
+            'policy': policy,
+            'defaults': {
+                'model': '',
+                'mode': 'shadow',
+                'preset': 'balanced',
+                'min_samples': 20,
+                'hysteresis_percent': 10,
+                'weights': [],
+            },
+        }
+
     def route(self, route):
         parsed = urlsplit(route.request.url)
         path, query = parsed.path, parse_qs(parsed.query)
@@ -348,6 +423,17 @@ class ModelRoutesData(SyntheticData):
             'query': query,
             'url': route.request.url,
         })
+        if path == '/admin/routing/policy' and route.request.method == 'GET':
+            self.policy_reads += 1
+            if self.policy_fail_reads:
+                route.fulfill(
+                    status=503,
+                    content_type='application/json',
+                    body='{"success":false,"error":"synthetic_route_policy_unavailable"}',
+                )
+                return
+            self.fulfill(route, self.policy_view(query.get('model', [''])[0]))
+            return
         if path == '/dashboard/session':
             route.fulfill(
                 status=200,
@@ -426,6 +512,9 @@ class ModelRoutesData(SyntheticData):
             return
         if path == '/admin/request-traces/stats':
             self.fulfill(route, history_stats(self._history_items(query)))
+            return
+        if path == '/admin/request-traces/quality':
+            self.fulfill(route, history_quality(self._history_items(query)))
             return
         if path.startswith('/admin/request-traces/'):
             request_id = path.rsplit('/', 1)[-1]
@@ -546,6 +635,7 @@ class ModelRoutesRunner(Runner):
         super().__init__(browser, base, output, case_names)
         self.root = root
         self.evidence = []
+        self.data_factory = ModelRoutesData
 
     def record(self, name, **values):
         self.evidence.append({'case': name, **values})
@@ -567,7 +657,7 @@ class ModelRoutesRunner(Runner):
         context.add_init_script(
             f"localStorage.setItem('pivotflow_theme', {json.dumps(theme)});"
         )
-        data = ModelRoutesData()
+        data = self.data_factory()
         page = context.new_page()
         self.current_page = page
         page.on(
@@ -596,7 +686,8 @@ class ModelRoutesRunner(Runner):
                 call for call in data.calls if forbidden_read_effect(call)
             ]
             mutation_calls = [
-                call for call in forbidden_calls if call['method'] != 'GET'
+                call for call in forbidden_calls
+                if call['method'] != 'GET' and call['path'] not in data.allowed_mutation_paths
             ]
             read_effect_calls = [
                 call for call in forbidden_calls if call['method'] == 'GET'
@@ -1089,7 +1180,7 @@ def history_cases(runner):
         expect(page.get_by_label('历史客户端协议', exact=True)).to_have_value('codex')
         expect(page.get_by_label('完整请求访问令牌', exact=True)).to_have_value('101')
         detail = page.locator('button.request-ledger-row').first
-        expect(detail).to_have_attribute('aria-label', re.compile(r'^查看.+的请求 .+ 详情$'))
+        expect(detail).to_have_attribute('aria-label', re.compile(r'^查看.+的请求 .+ 详情；'))
         detail.click()
         expect(page.get_by_role('dialog')).to_be_visible()
         path, query = hash_parts(page)

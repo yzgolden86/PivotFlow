@@ -49,6 +49,7 @@ type UpdateManagerOptions struct {
 	Interval            time.Duration
 	Channel             ReleaseChannel
 	ApplyUpdates        bool
+	UpgradeReadiness    func(context.Context, string) (UpgradeReadiness, error)
 	RestartPollInterval time.Duration
 	RetryDelays         []time.Duration
 	ReleaseSources      []ReleaseSource
@@ -65,6 +66,7 @@ type UpdateManager struct {
 	interval            time.Duration
 	channel             ReleaseChannel
 	applyUpdates        bool
+	upgradeReadiness    func(context.Context, string) (UpgradeReadiness, error)
 	restartPollInterval time.Duration
 	retryDelays         []time.Duration
 	releaseSources      []ReleaseSource
@@ -142,6 +144,7 @@ func NewUpdateManager(opts UpdateManagerOptions) (*UpdateManager, error) {
 		interval:            opts.Interval,
 		channel:             opts.Channel,
 		applyUpdates:        opts.ApplyUpdates,
+		upgradeReadiness:    opts.UpgradeReadiness,
 		restartPollInterval: opts.RestartPollInterval,
 		retryDelays:         append([]time.Duration(nil), opts.RetryDelays...),
 		releaseSources:      append([]ReleaseSource(nil), opts.ReleaseSources...),
@@ -188,6 +191,16 @@ func (u *UpdateManager) State() UpdateState {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.state
+}
+
+// ReleaseChannel returns the channel used by this manager for release checks.
+func (u *UpdateManager) ReleaseChannel() ReleaseChannel {
+	if u == nil {
+		return ReleaseChannelStable
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.channel
 }
 
 // CheckNow performs one explicit release check without downloading or applying
@@ -242,7 +255,6 @@ func (u *UpdateManager) recordUpdateError(err error) {
 	if err != nil {
 		u.mu.Lock()
 		u.state.LastError = err.Error()
-		u.state.LastCheck = time.Now()
 		u.mu.Unlock()
 	}
 }
@@ -323,6 +335,9 @@ func (u *UpdateManager) updateOnce(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("unsupported platform: %s/%s", u.goos, u.goarch)
 	}
+	if u.upgradeReadiness == nil {
+		return errors.New("upgrade readiness evidence is required before applying updates")
+	}
 
 	var sourceErrors []error
 	for _, source := range u.releaseSources {
@@ -391,6 +406,23 @@ func (u *UpdateManager) downloadVerifyAndReplace(ctx context.Context, tag, asset
 
 	if err := verifyFileChecksum(tmpPath, assetName, checksums); err != nil {
 		return err
+	}
+	if u.upgradeReadiness == nil {
+		return errors.New("upgrade readiness evidence is required before replacing executable")
+	}
+	readiness, err := u.upgradeReadiness(ctx, tag)
+	if err != nil {
+		return fmt.Errorf("upgrade readiness: %w", err)
+	}
+	if readiness.TargetVersion != tag || readiness.CurrentVersion != Version || readiness.Channel != u.channel ||
+		readiness.GOOS != u.goos || readiness.GOARCH != u.goarch {
+		return errors.New("upgrade readiness does not match current version, release or platform")
+	}
+	if readiness.Artifact.Name != assetName || !strings.EqualFold(readiness.Artifact.SHA256, checksums[assetName]) {
+		return errors.New("upgrade readiness artifact does not match downloaded artifact")
+	}
+	if err := readiness.Validate(); err != nil {
+		return fmt.Errorf("upgrade readiness: %w", err)
 	}
 	if err := os.Rename(tmpPath, u.executablePath); err != nil {
 		return fmt.Errorf("replace executable: %w", err)

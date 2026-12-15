@@ -39,12 +39,16 @@ type HybridStore struct {
 
 	// Token accounting mutations update both stores; serialize them so a
 	// canonical snapshot cannot race a legacy incremental replica update.
-	tokenAccountingMu sync.Mutex
+	tokenAccountingMu     sync.Mutex
+	historyReplicationMu  sync.Mutex
+	historyReplayMu       sync.Mutex
+	historyReplayNextLane int
 
 	// configurationMu orders every in-process configuration write and the
 	// postcommit snapshot/publication of WithConfigurationTransaction. When both
 	// locks are needed, acquire configurationMu before tokenAccountingMu.
-	configurationMu sync.Mutex
+	configurationMu      sync.Mutex
+	channelMirrorPending sync.Map
 
 	// 异步同步队列（logs 与 request history）
 	syncCh    chan *syncTask
@@ -72,14 +76,16 @@ type HybridStore struct {
 	traceReplicationDropped       atomic.Uint64
 	traceReplicationFailed        atomic.Uint64
 	traceReplicationLastDroppedAt atomic.Int64
+	replicationOutbox             *hybridReplicationOutbox
 }
 
 var _ Store = (*HybridStore)(nil)
 
 // syncTask 同步任务
 type syncTask struct {
-	operation string
-	data      any
+	operation    string
+	data         any
+	historyEvent *model.HybridHistoryEvent
 }
 
 // syncTaskLog 日志同步数据
@@ -112,10 +118,11 @@ type RequestTraceReplicationStats = model.ReplicationRuntimeStats
 // NewHybridStore 创建混合存储实例
 func NewHybridStore(sqlite, mysql *sqlstore.SQLStore) *HybridStore {
 	h := &HybridStore{
-		sqlite: sqlite,
-		mysql:  mysql,
-		syncCh: make(chan *syncTask, syncQueueSize),
-		stopCh: make(chan struct{}),
+		sqlite:            sqlite,
+		mysql:             mysql,
+		syncCh:            make(chan *syncTask, syncQueueSize),
+		stopCh:            make(chan struct{}),
+		replicationOutbox: newHybridReplicationOutbox(sqlite),
 	}
 
 	// 启动异步同步 worker
@@ -180,6 +187,8 @@ func cloneRequestTraceForSync(trace *model.RequestTrace) (*model.RequestTrace, e
 
 func (h *HybridStore) syncWorker() {
 	defer h.syncWg.Done()
+	retry := time.NewTicker(time.Second)
+	defer retry.Stop()
 
 	for {
 		select {
@@ -188,6 +197,12 @@ func (h *HybridStore) syncWorker() {
 			return
 		case task := <-h.syncCh:
 			h.executeSyncTask(task)
+		case <-retry.C:
+			if gap := h.HybridReplicationGap(); gap.OutboxPending > 0 || gap.StateUnavailable {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = h.ReplayHybridReplication(ctx, 16)
+				cancel()
+			}
 		}
 	}
 }
@@ -252,14 +267,27 @@ func (h *HybridStore) executeSyncTask(task *syncTask) {
 		if finish != nil {
 			finish(err)
 		}
-		if !isRequestTrace {
-			return
+		if isRequestTrace {
+			h.releaseRequestTraceReplicationSlot()
 		}
-		h.releaseRequestTraceReplicationSlot()
-		if err != nil {
+		if err != nil && isRequestTrace {
 			h.traceReplicationFailed.Add(1)
 		}
+		if err != nil {
+			h.recordHistoryReplicationFailure(task)
+		}
 	}()
+	if task.historyEvent != nil {
+		monitor := &h.logReplicationOperation
+		if isRequestTrace {
+			monitor = &h.traceReplicationOperation
+		}
+		finish = monitor.Begin()
+		h.historyReplayMu.Lock()
+		err = h.applyHistoryReplication(ctx, task.historyEvent)
+		h.historyReplayMu.Unlock()
+		return
+	}
 
 	switch task.operation {
 	case "log":
@@ -303,6 +331,7 @@ func (h *HybridStore) enqueueLogSync(task *syncTask) {
 		return
 	}
 	h.recordLogReplicationDrop("queue_unavailable")
+	h.recordHistoryReplicationFailure(task)
 }
 
 func (h *HybridStore) recordLogReplicationDrop(reason string) {
@@ -335,6 +364,7 @@ func (h *HybridStore) releaseRequestTraceReplicationSlot() {
 func (h *HybridStore) enqueueRequestTraceSync(task *syncTask) {
 	if !h.tryReserveRequestTraceReplicationSlot() {
 		h.recordRequestTraceReplicationDrop("capacity")
+		h.recordHistoryReplicationFailure(task)
 		return
 	}
 	if h.enqueueSyncTask(task) {
@@ -342,6 +372,7 @@ func (h *HybridStore) enqueueRequestTraceSync(task *syncTask) {
 	}
 	h.releaseRequestTraceReplicationSlot()
 	h.recordRequestTraceReplicationDrop("shared_queue")
+	h.recordHistoryReplicationFailure(task)
 }
 
 func (h *HybridStore) recordRequestTraceReplicationDrop(reason string) {
@@ -434,8 +465,7 @@ func (h *HybridStore) CreateConfig(ctx context.Context, c *model.Config) (*model
 	}
 
 	h.syncToSQLite("CreateConfig", func() error {
-		_, err := h.sqlite.CreateConfig(ctx, result)
-		return err
+		return h.mirrorConfigurationChannels(ctx, []int64{result.ID})
 	})
 
 	return result, nil
@@ -451,8 +481,7 @@ func (h *HybridStore) UpdateConfig(ctx context.Context, id int64, upd *model.Con
 	}
 
 	h.syncToSQLite("UpdateConfig", func() error {
-		_, err := h.sqlite.UpdateConfig(ctx, id, result)
-		return err
+		return h.mirrorConfigurationChannels(ctx, []int64{id})
 	})
 
 	return result, nil
@@ -481,10 +510,24 @@ func (h *HybridStore) UpdateChannelEnabled(ctx context.Context, id int64, enable
 	}
 
 	h.syncToSQLite("UpdateChannelEnabled", func() error {
-		_, err := h.sqlite.UpdateChannelEnabled(ctx, id, enabled)
-		return err
+		return h.mirrorConfigurationChannels(ctx, []int64{id})
 	})
 
+	return result, nil
+}
+
+func (h *HybridStore) UpdateConfigPriority(ctx context.Context, id int64, priority int, expectedRevision uint64) (*model.Config, error) {
+	h.configurationMu.Lock()
+	defer h.configurationMu.Unlock()
+
+	result, err := h.mysql.UpdateConfigPriority(ctx, id, priority, expectedRevision)
+	if err != nil {
+		return nil, err
+	}
+	h.syncToSQLite("UpdateConfigPriority", func() error {
+		_, err := h.sqlite.SyncConfigPriority(ctx, id, result.Priority, result.Revision)
+		return err
+	})
 	return result, nil
 }
 
@@ -530,8 +573,7 @@ func (h *HybridStore) BatchPatchConfigs(ctx context.Context, channelIDs []int64,
 	}
 
 	h.syncToSQLite("BatchPatchConfigs", func() error {
-		_, err := h.sqlite.BatchPatchConfigs(ctx, channelIDs, patch)
-		return err
+		return h.mirrorConfigurationChannels(ctx, channelIDs)
 	})
 
 	return result, nil
@@ -546,7 +588,7 @@ func (h *HybridStore) DeleteConfig(ctx context.Context, id int64) error {
 	}
 
 	h.syncToSQLite("DeleteConfig", func() error {
-		return h.sqlite.DeleteConfig(ctx, id)
+		return h.mirrorConfigurationChannels(ctx, []int64{id})
 	})
 
 	return nil
@@ -569,8 +611,11 @@ func (h *HybridStore) BatchUpdatePriority(ctx context.Context, updates []struct 
 	}
 
 	h.syncToSQLite("BatchUpdatePriority", func() error {
-		_, err := h.sqlite.BatchUpdatePriority(ctx, updates)
-		return err
+		channelIDs := make([]int64, 0, len(updates))
+		for _, update := range updates {
+			channelIDs = append(channelIDs, update.ID)
+		}
+		return h.mirrorConfigurationChannels(ctx, channelIDs)
 	})
 
 	return affected, nil
@@ -600,7 +645,7 @@ func (h *HybridStore) SetAPIKeyDisabled(ctx context.Context, channelID int64, ke
 		return err
 	}
 	h.syncToSQLite("SetAPIKeyDisabled", func() error {
-		return h.sqlite.SetAPIKeyDisabled(ctx, channelID, keyIndex, disabled)
+		return h.mirrorConfigurationChannels(ctx, []int64{channelID})
 	})
 	return nil
 }
@@ -642,7 +687,13 @@ func (h *HybridStore) CreateAPIKeysBatch(ctx context.Context, keys []*model.APIK
 	}
 
 	h.syncToSQLite("CreateAPIKeysBatch", func() error {
-		return h.sqlite.CreateAPIKeysBatch(ctx, keys)
+		channelIDs := make([]int64, 0, len(keys))
+		for _, key := range keys {
+			if key != nil {
+				channelIDs = append(channelIDs, key.ChannelID)
+			}
+		}
+		return h.mirrorConfigurationChannels(ctx, channelIDs)
 	})
 
 	return nil
@@ -657,7 +708,7 @@ func (h *HybridStore) UpdateAPIKeysStrategy(ctx context.Context, channelID int64
 	}
 
 	h.syncToSQLite("UpdateAPIKeysStrategy", func() error {
-		return h.sqlite.UpdateAPIKeysStrategy(ctx, channelID, strategy)
+		return h.mirrorConfigurationChannels(ctx, []int64{channelID})
 	})
 
 	return nil
@@ -672,7 +723,7 @@ func (h *HybridStore) UpdateAPIKeyNotes(ctx context.Context, channelID int64, no
 	}
 
 	h.syncToSQLite("UpdateAPIKeyNotes", func() error {
-		return h.sqlite.UpdateAPIKeyNotes(ctx, channelID, notesByIndex)
+		return h.mirrorConfigurationChannels(ctx, []int64{channelID})
 	})
 
 	return nil
@@ -687,7 +738,7 @@ func (h *HybridStore) UpdateAPIKeyMetadata(ctx context.Context, channelID int64,
 	}
 
 	h.syncToSQLite("UpdateAPIKeyMetadata", func() error {
-		return h.sqlite.UpdateAPIKeyMetadata(ctx, channelID, metadataByIndex)
+		return h.mirrorConfigurationChannels(ctx, []int64{channelID})
 	})
 
 	return nil
@@ -702,7 +753,7 @@ func (h *HybridStore) DeleteAPIKey(ctx context.Context, channelID int64, keyInde
 	}
 
 	h.syncToSQLite("DeleteAPIKey", func() error {
-		return h.sqlite.DeleteAPIKey(ctx, channelID, keyIndex)
+		return h.mirrorConfigurationChannels(ctx, []int64{channelID})
 	})
 
 	return nil
@@ -717,7 +768,7 @@ func (h *HybridStore) CompactKeyIndices(ctx context.Context, channelID int64, re
 	}
 
 	h.syncToSQLite("CompactKeyIndices", func() error {
-		return h.sqlite.CompactKeyIndices(ctx, channelID, removedIndex)
+		return h.mirrorConfigurationChannels(ctx, []int64{channelID})
 	})
 
 	return nil
@@ -732,7 +783,7 @@ func (h *HybridStore) DeleteAllAPIKeys(ctx context.Context, channelID int64) err
 	}
 
 	h.syncToSQLite("DeleteAllAPIKeys", func() error {
-		return h.sqlite.DeleteAllAPIKeys(ctx, channelID)
+		return h.mirrorConfigurationChannels(ctx, []int64{channelID})
 	})
 
 	return nil
@@ -923,24 +974,45 @@ func (h *HybridStore) ResetModelCooldown(ctx context.Context, channelID int64, m
 // 日志特殊处理：写 SQLite（快）+ 异步同步到 MySQL（备份）
 
 func (h *HybridStore) AddLog(ctx context.Context, e *model.LogEntry) error {
-	if err := h.sqlite.AddLog(ctx, e); err != nil {
+	if err := h.repairPendingChannelMirrors(ctx, []*model.LogEntry{e}); err != nil {
 		return err
+	}
+	h.historyReplicationMu.Lock()
+	event, err := h.sqlite.AppendHybridLogs(ctx, []*model.LogEntry{e})
+	h.replicationOutbox.refresh(h.sqlite)
+	h.historyReplicationMu.Unlock()
+	if err != nil {
+		return err
+	}
+	if event == nil {
+		return nil
 	}
 
 	// 启用 Debug 日志的条目只保留在 SQLite，不同步到 MySQL（避免上游原始请求/响应体膨胀 MySQL）
 	// clone 时已剔除 DebugData，logs 主数据仍需同步到 MySQL
 
 	h.enqueueLogSync(&syncTask{
-		operation: "log",
-		data:      &syncTaskLog{entry: cloneLogEntryForSync(e)},
+		operation:    "log",
+		data:         &syncTaskLog{entry: cloneLogEntryForSync(e)},
+		historyEvent: event,
 	})
 
 	return nil
 }
 
 func (h *HybridStore) BatchAddLogs(ctx context.Context, logs []*model.LogEntry) error {
-	if err := h.sqlite.BatchAddLogs(ctx, logs); err != nil {
+	if err := h.repairPendingChannelMirrors(ctx, logs); err != nil {
 		return err
+	}
+	h.historyReplicationMu.Lock()
+	event, err := h.sqlite.AppendHybridLogs(ctx, logs)
+	h.replicationOutbox.refresh(h.sqlite)
+	h.historyReplicationMu.Unlock()
+	if err != nil {
+		return err
+	}
+	if event == nil {
+		return nil
 	}
 
 	syncable := make([]*model.LogEntry, 0, len(logs))
@@ -953,8 +1025,9 @@ func (h *HybridStore) BatchAddLogs(ctx context.Context, logs []*model.LogEntry) 
 
 	if len(syncable) > 0 {
 		h.enqueueLogSync(&syncTask{
-			operation: "log_batch",
-			data:      &syncTaskLogBatch{entries: cloneLogEntriesForSync(syncable)},
+			operation:    "log_batch",
+			data:         &syncTaskLogBatch{entries: cloneLogEntriesForSync(syncable)},
+			historyEvent: event,
 		})
 	}
 
@@ -990,7 +1063,16 @@ func (h *HybridStore) GetTodayChannelURLStats(ctx context.Context, dayStart time
 }
 
 func (h *HybridStore) CleanupLogsBefore(ctx context.Context, cutoff time.Time) error {
+	h.historyReplayMu.Lock()
+	defer h.historyReplayMu.Unlock()
+	h.historyReplicationMu.Lock()
+	h.replicationOutbox.refresh(h.sqlite)
+	if h != nil && historyHasUnreplicatedRecords(h.HybridReplicationGap()) {
+		h.historyReplicationMu.Unlock()
+		return fmt.Errorf("retention blocked: %w", errHybridReplicationUnreplicated)
+	}
 	localErr := h.sqlite.CleanupLogsBefore(ctx, cutoff)
+	h.historyReplicationMu.Unlock()
 	remoteErr := h.mysql.CleanupLogsBefore(ctx, cutoff)
 	if localErr != nil {
 		localErr = fmt.Errorf("cleanup local request history and logs: %w", localErr)
@@ -1017,13 +1099,18 @@ func (h *HybridStore) BatchAddRequestTraces(ctx context.Context, traces []*model
 		}
 		syncable = append(syncable, clone)
 	}
-	if err := h.sqlite.BatchAddRequestTraces(ctx, syncable); err != nil {
+	h.historyReplicationMu.Lock()
+	event, err := h.sqlite.AppendHybridRequestTraces(ctx, syncable)
+	h.replicationOutbox.refresh(h.sqlite)
+	h.historyReplicationMu.Unlock()
+	if err != nil {
 		return err
 	}
-	if len(syncable) > 0 {
+	if event != nil {
 		h.enqueueRequestTraceSync(&syncTask{
-			operation: "request_trace_batch",
-			data:      &syncTaskRequestTraceBatch{traces: syncable},
+			operation:    "request_trace_batch",
+			data:         &syncTaskRequestTraceBatch{traces: syncable},
+			historyEvent: event,
 		})
 	}
 	return nil
@@ -1048,6 +1135,14 @@ func (h *HybridStore) GetRequestTraceStats(
 	filter *model.RequestTraceFilter,
 ) (*model.RequestTraceStats, error) {
 	return h.sqlite.GetRequestTraceStats(ctx, since, until, filter)
+}
+
+func (h *HybridStore) GetRequestTraceQuality(
+	ctx context.Context,
+	since, until time.Time,
+	filter *model.RequestTraceFilter,
+) (*model.RequestTraceQuality, error) {
+	return h.sqlite.GetRequestTraceQuality(ctx, since, until, filter)
 }
 
 // === Metrics & Statistics ===
@@ -1094,6 +1189,14 @@ func (h *HybridStore) GetHealthTimeline(ctx context.Context, params model.Health
 
 func (h *HybridStore) GetTodayChannelCosts(ctx context.Context, todayStart time.Time) (map[int64]float64, error) {
 	return h.sqlite.GetTodayChannelCosts(ctx, todayStart)
+}
+
+func (h *HybridStore) ApplyChannelCostEvent(ctx context.Context, event model.ChannelCostEvent) error {
+	return h.sqlite.ApplyChannelCostEvent(ctx, event)
+}
+
+func (h *HybridStore) GetChannelCostsForDay(ctx context.Context, dayBucket string) (map[int64]float64, error) {
+	return h.sqlite.GetChannelCostsForDay(ctx, dayBucket)
 }
 
 // === Auth Token Management ===
@@ -1457,8 +1560,13 @@ func (h *HybridStore) ImportChannelBatch(ctx context.Context, channels []*model.
 	}
 
 	h.syncToSQLite("ImportChannelBatch", func() error {
-		_, _, err := h.sqlite.ImportChannelBatch(ctx, channels)
-		return err
+		channelIDs := make([]int64, 0, len(channels))
+		for _, channel := range channels {
+			if channel != nil && channel.Config != nil {
+				channelIDs = append(channelIDs, channel.Config.ID)
+			}
+		}
+		return h.mirrorConfigurationChannels(ctx, channelIDs)
 	})
 
 	return created, updated, nil

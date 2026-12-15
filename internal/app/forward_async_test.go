@@ -180,6 +180,51 @@ func TestBuildProxyRequest_ExactURLMarkerSkipsEndpointPath(t *testing.T) {
 	}
 }
 
+func TestBuildProxyRequest_GeminiStreamQuery(test *testing.T) {
+	server := newInMemoryServer(test)
+	for _, scenario := range []struct {
+		name      string
+		client    protocol.Protocol
+		streaming bool
+		exact     bool
+		wantURI   string
+	}{
+		{"chat", protocol.OpenAI, true, false, "/v1beta/models/demo:streamGenerateContent?alt=sse"},
+		{"responses", protocol.Codex, true, false, "/v1beta/models/demo:streamGenerateContent?alt=sse"},
+		{"messages", protocol.Anthropic, true, false, "/v1beta/models/demo:streamGenerateContent?alt=sse"},
+		{"non_stream", protocol.OpenAI, false, false, "/v1beta/models/demo:generateContent"},
+		{"native", protocol.Gemini, true, false, "/v1beta/models/demo:streamGenerateContent?alt=json&prettyPrint=false"},
+		{"exact", protocol.Codex, true, true, "/custom/endpoint"},
+	} {
+		test.Run(scenario.name, func(test *testing.T) {
+			baseURL := "https://example.com"
+			if scenario.exact {
+				baseURL += "/custom/endpoint#"
+			}
+			path := buildGeminiGeneratePath("demo", scenario.streaming)
+			requestCtx := &requestContext{
+				ctx:         test.Context(),
+				isStreaming: scenario.streaming,
+				transformPlan: protocol.TransformPlan{
+					ClientProtocol:   scenario.client,
+					UpstreamProtocol: protocol.Gemini,
+					UpstreamPath:     path,
+					Streaming:        scenario.streaming,
+					NeedsTransform:   scenario.client != protocol.Gemini,
+				},
+			}
+			request, err := server.buildProxyRequest(requestCtx, &model.Config{}, "synthetic", http.MethodPost,
+				[]byte(`{"contents":[]}`), http.Header{}, "alt=json&prettyPrint=false", path, baseURL)
+			if err != nil {
+				test.Fatal(err)
+			}
+			if got := request.URL.RequestURI(); got != scenario.wantURI {
+				test.Errorf("upstream URI %q, want %q", got, scenario.wantURI)
+			}
+		})
+	}
+}
+
 func TestBuildProxyRequest_KeepsAnthropicHeadersForRuntimeAnthropicUpstream(t *testing.T) {
 	srv := newInMemoryServer(t)
 

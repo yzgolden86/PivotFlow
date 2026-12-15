@@ -14,6 +14,7 @@ import (
 
 	"github.com/yzgolden86/PivotFlow/internal/model"
 	"github.com/yzgolden86/PivotFlow/internal/site/credential"
+	"github.com/yzgolden86/PivotFlow/internal/site/outcome"
 	"github.com/yzgolden86/PivotFlow/internal/site/provider"
 	"github.com/yzgolden86/PivotFlow/internal/storage"
 
@@ -142,6 +143,7 @@ func TestSiteSchedulerLimitsGlobalConcurrencyAndSerializesEachSite(t *testing.T)
 		maxBySite:    make(map[string]int),
 	}
 	service := &siteControlService{store: store, cipher: cipher, registry: provider.NewRegistry(adapter)}
+	configureSiteOutcomeJournalForTest(t, service)
 	ctx := context.Background()
 	accountCount := 0
 	for siteIndex := 0; siteIndex < 5; siteIndex++ {
@@ -293,6 +295,12 @@ func TestManualAccountRefreshesSerializePerSite(t *testing.T) {
 		wg:       &wg,
 		tasks:    make(map[string]context.CancelFunc),
 	}
+	journal, err := outcome.Open(filepath.Join(t.TempDir(), "site-outcomes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = journal.Close() }()
+	service.outcomes = newSiteOutcomeService(store, journal)
 	ctx := context.Background()
 	var accounts []int64
 	for siteIndex := 0; siteIndex < 2; siteIndex++ {
@@ -435,12 +443,18 @@ func newSiteRefreshTestService(t *testing.T, adapter provider.SiteAdapter) (*sit
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &siteControlService{store: store, cipher: cipher, registry: provider.NewRegistry(adapter), baseCtx: context.Background(), tasks: make(map[string]context.CancelFunc)}, site, account
+	service := &siteControlService{store: store, cipher: cipher, registry: provider.NewRegistry(adapter), baseCtx: context.Background(), tasks: make(map[string]context.CancelFunc)}
+	configureSiteOutcomeJournalForTest(t, service)
+	return service, site, account
 }
 
 func runSiteRefreshTask(t *testing.T, service *siteControlService, accountID int64) *model.SiteTask {
 	t.Helper()
-	task := &model.SiteTask{ID: newSiteTaskID(), Kind: "refresh", Status: model.SiteTaskStatusQueued, ProgressJSON: "{}", CreatedAt: time.Now().UnixMilli()}
+	account, err := service.store.GetSiteAccount(context.Background(), accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &model.SiteTask{ID: newSiteTaskID(), SiteID: account.SiteID, SiteAccountID: account.ID, Kind: "refresh", Status: model.SiteTaskStatusQueued, ProgressJSON: "{}", CreatedAt: time.Now().UnixMilli()}
 	if err := service.store.CreateSiteTask(context.Background(), task); err != nil {
 		t.Fatal(err)
 	}

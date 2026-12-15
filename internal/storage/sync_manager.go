@@ -61,6 +61,7 @@ func (sm *SyncManager) RestoreOnStartup(ctx context.Context, logDays int) error 
 	configTables := []string{
 		"system_settings",
 		"channels",
+		"hybrid_channel_tombstones",
 		"channel_models",
 		"channel_model_cooldowns",
 		"api_keys",
@@ -326,6 +327,13 @@ func (sm *SyncManager) restoreLogsSnapshot(ctx context.Context, days int) error 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var pending int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM hybrid_replication_outbox WHERE lane='logs' AND acknowledged=0").Scan(&pending); err != nil {
+		return fmt.Errorf("检查本地日志复制缺口失败: %w", err)
+	}
+	if pending > 0 {
+		return fmt.Errorf("保留待复制的本地日志，跳过远端快照替换: %w", errHybridReplicationUnreplicated)
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM logs WHERE time >= ?", startTime); err != nil {
 		return fmt.Errorf("清理 SQLite 日志窗口失败: %w", err)
 	}

@@ -12,7 +12,7 @@
 }
 .model-routes-page > .page-header { flex: 0 0 auto; margin-bottom: 0; }
 .model-routes-layout { display: grid; min-height: 0; height: 100%; grid-template-columns: minmax(260px, 310px) minmax(0, 1fr); gap: 20px; align-items: stretch; }
-.model-route-inventory, .model-route-scope, .model-route-snapshot, .model-route-channel { border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+.model-route-inventory, .model-route-scope, .model-route-snapshot, .model-route-policy, .model-route-channel { border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
 .model-route-inventory { display: flex; min-width: 0; min-height: 0; height: 100%; flex-direction: column; overflow: hidden; padding: 16px; }
 .model-route-inventory > header, .model-route-channels > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
 .model-route-inventory > header { flex: 0 0 auto; }
@@ -93,6 +93,44 @@
 .model-route-links { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 15px; }
 .model-route-links a, .model-route-channel footer a { display: inline-flex; align-items: center; gap: 5px; color: var(--green-text); font-size: 12px; text-decoration: none; }
 .model-route-links a:hover, .model-route-channel footer a:hover { text-decoration: underline; }
+.model-route-policy { min-width: 0; padding: 18px 20px; }
+.model-route-policy > header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.model-route-policy > header > div { min-width: 0; }
+.model-route-policy-kicker { display: inline-flex; align-items: center; gap: 6px; color: var(--green-text); font-size: 11px; font-weight: 600; }
+.model-route-policy h2 { margin: 6px 0 0; font-size: 16px; line-height: 1.55; overflow-wrap: anywhere; }
+.model-route-policy-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.model-route-policy-danger { color: var(--coral-text); }
+.model-route-policy-state { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
+.model-route-policy-state > span:first-child { color: var(--text); font-weight: 600; }
+.model-route-policy-state.is-green { border-color: color-mix(in srgb, var(--green) 30%, var(--border)); background: var(--green-soft); color: var(--green-text); }
+.model-route-policy-state.is-amber { border-color: color-mix(in srgb, var(--amber) 32%, var(--border)); background: var(--amber-soft); color: var(--amber-text); }
+.model-route-policy-state.is-blue { border-color: color-mix(in srgb, var(--blue) 30%, var(--border)); background: var(--blue-soft); color: var(--blue-text); }
+.model-route-policy-summary { margin: 10px 0 0; padding-left: 20px; color: var(--text-secondary); font-size: 12px; line-height: 1.75; overflow-wrap: anywhere; }
+.model-route-policy-message { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 12px 0 0; padding: 10px 12px; border-radius: var(--radius-control); background: var(--green-soft); color: var(--green-text); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.model-route-policy-message code { color: inherit; font-size: 11px; }
+.model-route-policy-comparison { min-width: 0; margin-top: 14px; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
+.model-route-policy-comparison-head, .model-route-policy-comparison-row { display: grid; min-width: 0; grid-template-columns: minmax(120px, 1.15fr) minmax(92px, .8fr) minmax(76px, .6fr) minmax(88px, .7fr) minmax(150px, 1.4fr); gap: 10px; align-items: start; padding: 10px 12px; }
+.model-route-policy-comparison-head { background: var(--surface-muted); color: var(--text-muted); font-size: 11px; }
+.model-route-policy-comparison-row { border-top: 1px solid var(--border); font-size: 12px; line-height: 1.55; }
+.model-route-policy-comparison-row > span { display: grid; align-content: start; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.model-route-policy-comparison-row strong { font-family: var(--font-numeric); font-size: 12px; }
+.model-route-policy-comparison-row small { color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
+.model-route-policy-comparison-row.is-cold_start, .model-route-policy-comparison-row.is-insufficient_samples, .model-route-policy-comparison-row.is-unknown_cost { background: color-mix(in srgb, var(--amber-soft) 45%, var(--surface)); }
+.model-route-policy-form { display: grid; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.model-route-policy-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.model-route-policy-form label { display: grid; gap: 6px; min-width: 0; color: var(--text-secondary); font-size: 12px; }
+.model-route-policy-form input, .model-route-policy-form select { width: 100%; min-width: 0; height: 36px; padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface-muted); color: var(--text); font: inherit; font-size: 13px; }
+.model-route-policy-form label > small { color: var(--text-muted); font-size: 11px; line-height: 1.55; }
+.model-route-policy-manual { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); }
+.model-route-policy-manual > div:first-child { display: grid; gap: 4px; }
+.model-route-policy-manual > div:first-child span { color: var(--text-muted); font-size: 11px; line-height: 1.55; }
+.model-route-policy-weight-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.model-route-policy-weight-grid label { display: grid; grid-template-columns: minmax(0, 1fr) 76px; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
+.model-route-policy-weight-grid label > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.model-route-policy-weight-grid small { color: var(--text-muted); font-size: 11px; }
+.model-route-policy-form-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.model-route-policy-form-actions > span { color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
+.model-route-policy-form-actions > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .model-route-channels > header { margin: 4px 0 12px; }
 .model-route-channels h2 { margin: 0; font-size: 15px; }
 .model-route-channels h2 small { color: var(--text-muted); font-size: 12px; font-weight: 400; margin-left: 5px; }
@@ -133,6 +171,8 @@
   .model-route-pipeline > div:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
   .model-route-scope-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .model-route-scope-options > label:last-child { grid-column: 1 / -1; }
+  .model-route-policy-comparison-head, .model-route-policy-comparison-row { grid-template-columns: minmax(110px, 1.1fr) minmax(88px, .8fr) minmax(70px, .6fr) minmax(84px, .7fr); }
+  .model-route-policy-comparison-head > span:last-child, .model-route-policy-comparison-row > span:last-child { grid-column: 1 / -1; padding-top: 4px; border-top: 1px dashed var(--border); }
 }
 @media (max-width: 900px) {
   .model-routes-page { display: block; height: auto; min-height: 0; overflow: visible; padding: 20px 20px 24px; }
@@ -151,6 +191,7 @@
   .model-route-inventory.is-collapsed .model-route-inventory-browser { display: none; }
   .model-route-workspace { height: auto; overflow: visible; padding-right: 0; scrollbar-gutter: auto; }
   .model-route-model { padding: 10px; }
+  .model-route-policy-weight-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 480px) {
   .model-routes-page { padding: 16px 14px 24px; }
@@ -161,6 +202,18 @@
   .model-route-snapshot-header { flex-wrap: wrap; gap: 8px; }
   .model-route-snapshot h2 { font-size: 17px; }
   .model-route-pipeline > div { padding: 11px; }
+  .model-route-policy { padding: 14px; }
+  .model-route-policy-actions { width: 100%; }
+  .model-route-policy-actions > button { flex: 1 1 auto; justify-content: center; }
+  .model-route-policy-fields { grid-template-columns: 1fr; }
+  .model-route-policy-comparison-head { display: none; }
+  .model-route-policy-comparison-row { grid-template-columns: 1fr; gap: 8px; }
+  .model-route-policy-comparison-row > span { grid-template-columns: 92px minmax(0, 1fr); align-items: baseline; }
+  .model-route-policy-comparison-row > span::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 3; color: var(--text-muted); font-size: 11px; }
+  .model-route-policy-comparison-row > span > * { grid-column: 2; }
+  .model-route-policy-comparison-row > span:last-child { grid-column: auto; padding-top: 0; border-top: 0; }
+  .model-route-policy-form-actions { align-items: stretch; }
+  .model-route-policy-form-actions > div, .model-route-policy-form-actions button { width: 100%; }
   .model-route-channel { padding: 13px; }
   .model-route-channel > header { flex-wrap: wrap; }
   .model-route-observations dl { grid-template-columns: 1fr; }

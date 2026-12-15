@@ -86,6 +86,6 @@ type failingCheckinAdapter struct {
 }
 
 func (a *failingCheckinAdapter) Checkin(context.Context, provider.AccountRequest) (provider.CheckinResult, error) {
-	return provider.CheckinResult{Status: provider.CheckinFailed, Message: "upstream rejected the request"},
+	return provider.CheckinResult{OutcomeKnown: true, Status: provider.CheckinFailed, Message: "upstream rejected the request"},
 		&provider.Error{Code: provider.CodeRequestFailed, Message: "upstream rejected the request"}
 }

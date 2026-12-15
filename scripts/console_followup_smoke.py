@@ -121,7 +121,7 @@ def price_geometry(runner, page, data):
     else:
         items, prices = cards, strip
     expect(prices).to_have_attribute('aria-busy', 'true')
-    page.get_by_role('heading', name='模型测试', exact=True).scroll_into_view_if_needed()
+    page.get_by_role('heading', name='模型', exact=True).scroll_into_view_if_needed()
     before = items.evaluate_all('(nodes) => nodes.map(node => {const r=node.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]})')
     runner.photo(page, 'pending')
     data.release_prices()

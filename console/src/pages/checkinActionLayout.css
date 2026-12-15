@@ -96,7 +96,7 @@
   text-overflow: ellipsis;
   line-height: 18px;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 12px;
   text-align: left;
 }
 
@@ -150,5 +150,77 @@
   .checkin-workspace .checkin-actions.checkin-action-layout > .checkin-blocker-recovery:not(.checkin-action-primary),
   .checkin-workspace .checkin-actions.checkin-action-layout > .checkin-action-help {
     grid-column: 1;
+  }
+}
+
+/* Unknown check-in recovery is a two-action task: inspect the upstream first,
+   then record an explicit human conclusion. The help line spans both slots. */
+.checkin-workspace .record-row > .checkin-actions.checkin-recovery-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.checkin-workspace .checkin-recovery-actions > .checkin-action-open {
+  grid-column: 1;
+}
+
+.checkin-workspace .checkin-recovery-actions > .checkin-action-help {
+  grid-column: 1 / -1;
+}
+
+.checkin-recovery-form {
+  gap: 14px;
+}
+
+.checkin-recovery-boundary {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--amber) 30%, var(--border));
+  border-radius: var(--radius-control);
+  background: var(--amber-soft);
+}
+
+.checkin-recovery-boundary strong {
+  display: block;
+  color: var(--amber-text);
+  font-size: 12px;
+}
+
+.checkin-recovery-boundary p {
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.checkin-recovery-identity {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.checkin-recovery-identity > div {
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-muted);
+}
+
+.checkin-recovery-identity dt {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.checkin-recovery-identity dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 620;
+}
+
+@media (max-width: 520px) {
+  .checkin-recovery-identity {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

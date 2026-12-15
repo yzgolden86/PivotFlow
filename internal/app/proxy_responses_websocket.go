@@ -508,6 +508,7 @@ func (s *Server) executeResponsesWebsocketTurn(
 	}()
 
 	bridgeWriter := newResponsesWebsocketBridgeWriter(conn, s.bodyLimits.maxForPath("/v1/responses"))
+	bridgeWriter.trace = trace
 	clientReplay := false
 	stopBeforeNativeWebsocket := func(current, next *model.Config, result *proxyResult) bool {
 		if isNativeCodexWebsocketCandidate(current) || !isNativeCodexWebsocketCandidate(next) {
@@ -709,6 +710,7 @@ func responsesWebsocketUpstreamHeaders(source http.Header) http.Header {
 
 type responsesWebsocketBridgeWriter struct {
 	conn                   *websocket.Conn
+	trace                  *requestTrace
 	header                 http.Header
 	status                 int
 	pending                bytes.Buffer
@@ -799,6 +801,9 @@ func (w *responsesWebsocketBridgeWriter) Write(data []byte) (int, error) {
 		}
 		if err := w.conn.SetWriteDeadline(time.Now().Add(responsesWebsocketWriteTimeout)); err != nil {
 			return 0, err
+		}
+		if w.trace != nil {
+			w.trace.markClientFirstTTFT()
 		}
 		if err := w.conn.WriteMessage(websocket.TextMessage, payload); err != nil {
 			return 0, err

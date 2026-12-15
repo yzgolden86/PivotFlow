@@ -150,11 +150,12 @@ func closeReaderOnContextCancel(ctx context.Context, src io.Reader) func() {
 
 // deferredResponseWriter 延迟提交响应头，允许在首个可见输出前中止本次流并切换到其他上游。
 type deferredResponseWriter struct {
-	target    http.ResponseWriter
-	header    http.Header
-	status    int
-	committed bool
-	buffer    bytes.Buffer
+	target        http.ResponseWriter
+	header        http.Header
+	status        int
+	committed     bool
+	commitOnWrite bool
+	buffer        bytes.Buffer
 }
 
 func newDeferredResponseWriter(target http.ResponseWriter) *deferredResponseWriter {
@@ -162,6 +163,12 @@ func newDeferredResponseWriter(target http.ResponseWriter) *deferredResponseWrit
 		target: target,
 		header: make(http.Header),
 	}
+}
+
+func newAutoCommitDeferredResponseWriter(target http.ResponseWriter) *deferredResponseWriter {
+	writer := newDeferredResponseWriter(target)
+	writer.commitOnWrite = true
+	return writer
 }
 
 func (w *deferredResponseWriter) Header() http.Header {
@@ -177,6 +184,12 @@ func (w *deferredResponseWriter) WriteHeader(status int) {
 
 func (w *deferredResponseWriter) Write(p []byte) (int, error) {
 	if !w.committed {
+		if w.commitOnWrite && len(p) > 0 {
+			if err := w.Commit(); err != nil {
+				return 0, err
+			}
+			return w.target.Write(p)
+		}
 		return w.buffer.Write(p)
 	}
 	return w.target.Write(p)

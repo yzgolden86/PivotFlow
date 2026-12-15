@@ -176,12 +176,12 @@ func TestSiteTaskQueueScheduledTaskIsCancelableAndSharesManualCheckin(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.Status != model.SiteTaskStatusCancelled {
-		t.Fatalf("cancelled schedule status=%s", stored.Status)
+	if stored.Status != "unknown" {
+		t.Fatalf("sent but cancelled schedule status=%s, want unknown", stored.Status)
 	}
 	day := time.Now().In(loadSiteLocation(account.Timezone, site.Timezone)).Format("2006-01-02")
 	attempt, err := service.store.GetDailyCheckinAttempt(context.Background(), account.ID, day)
-	if err != nil || attempt == nil || attempt.Status != "cancelled" || attempt.FinishedAt == 0 {
+	if err != nil || attempt == nil || attempt.Status != "unknown" || attempt.FinishedAt == 0 {
 		t.Fatalf("cancelled attempt remained in flight: %+v err=%v", attempt, err)
 	}
 	if due, _ := checkinRetryDue(attempt, time.Now().Add(time.Minute)); due {

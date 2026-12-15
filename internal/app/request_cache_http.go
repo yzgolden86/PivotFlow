@@ -44,6 +44,7 @@ func (s *Server) writeRequestCacheHit(c *gin.Context, ctx context.Context, trace
 	c.Header("Content-Type", cached.contentType)
 	disableResponseWriteTimeout(c.Writer, "缓存响应")
 	c.Writer.WriteHeader(http.StatusOK)
+	trace.markClientFirstTTFT()
 	n, err := c.Writer.Write(cached.body)
 	if err == nil && n != len(cached.body) {
 		err = io.ErrShortWrite
@@ -58,7 +59,7 @@ func (s *Server) writeRequestCacheHit(c *gin.Context, ctx context.Context, trace
 		return status
 	}
 	trace.setCache("hit", "reused")
-	s.requestCache.deliveredHit()
+	s.requestCache.deliveredHit(cached, time.Since(start))
 	// The nil forward result is essential: a response-cache hit incurs zero
 	// NEW provider tokens/cost, while counting one successful client request in
 	// the existing durable, idempotent settlement path.
@@ -92,9 +93,24 @@ func (s *Server) finishRequestCacheFill(ctx context.Context, trace *requestTrace
 		s.requestCache.reject(reason)
 		return
 	}
-	if !s.requestCache.put(ticket, source, header.Get("Content-Type"), body, time.Now()) {
+	observation := requestCacheFillObservation{Duration: requestCacheFillDuration(trace)}
+	if result != nil {
+		observation.Cost = result.costSnapshot
+	}
+	if !s.requestCache.put(ticket, source, header.Get("Content-Type"), body, time.Now(), observation) {
 		trace.setCache(cacheTraceStatus(ticket), "invalidated")
 		return
 	}
 	trace.setCache(cacheTraceStatus(ticket), lookupReason)
+}
+
+func requestCacheFillDuration(trace *requestTrace) time.Duration {
+	if trace == nil || trace.started.IsZero() {
+		return 0
+	}
+	elapsed := time.Since(trace.started)
+	if elapsed <= 0 {
+		return 0
+	}
+	return elapsed
 }

@@ -200,7 +200,7 @@ def main():
             ("渠道分发", "渠道分发", "#/channels", channels_path),
             ("请求日志", "请求日志", "#/logs", logs_path),
             ("数据面板", "数据面板", "#/stats", stats_path),
-            ("模型测试", "模型测试", "#/models", model_test_path),
+            ("模型", "模型", "#/models", model_test_path),
             ("令牌管理", "令牌管理", "#/tokens", tokens_path),
             ("系统设置", "系统设置", "#/system", system_path),
         ]
@@ -231,10 +231,10 @@ def main():
         )
         page.screenshot(path=system_path, full_page=True)
 
-        page.get_by_role("navigation", name="主导航").get_by_role("link", name="模型测试", exact=True).click()
+        page.get_by_role("navigation", name="主导航").get_by_role("link", name="模型", exact=True).click()
         page.wait_for_url("**/#/models")
-        expect(page.get_by_role("tab", name="模型清单")).to_have_attribute("aria-selected", "true")
-        page.get_by_role("tab", name="连通测试").click()
+        expect(page.get_by_role('navigation', name='模型工作区').get_by_role('link', name='可用模型', exact=True)).to_have_attribute('aria-current', 'page')
+        page.get_by_role('navigation', name='模型工作区').get_by_role('link', name='连通测试', exact=True).click()
         expect(page.get_by_role("button", name="站点账号直测", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="路由渠道", exact=True)).to_be_visible()
 

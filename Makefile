@@ -44,6 +44,7 @@ LDFLAGS = -s -w \
 	-X $(VERSION_PKG).BuiltBy=$(BUILT_BY)
 
 .PHONY: backend-test ci-guard-test baseline-test browser-baseline browser-smoke postgres-test mysql-test verify-fast verify-extended help build docker-build console-install console-build console-check web-test verify-web race-fast race www-setup www-run www-release generate-plist inject-env-vars install-service uninstall-service start stop restart status logs clean
+.PHONY: release-assets-test
 
 # 默认目标
 help:
@@ -121,6 +122,9 @@ verify-web: web-test console-check
 backend-test:
 	@go test -tags "$(GOTAGS)" ./internal/... -count=1
 
+release-assets-test:
+	@go test -tags "$(GOTAGS)" ./scripts/releaseassets . -count=1
+
 ci-guard-test:
 	@$(PYTHON) -B -m unittest discover -s scripts -p test_verify_go_test_report.py -v
 
@@ -151,7 +155,7 @@ mysql-test:
 	@go test -json -tags "$(GOTAGS) mysql_integration" ./internal/storage -run "^TestMySQL$$" -count=1 > "$(CI_RESULTS)/mysql.jsonl"
 	@$(PYTHON) -B scripts/verify_go_test_report.py "$(CI_RESULTS)/mysql.jsonl" --package github.com/yzgolden86/PivotFlow/internal/storage --require-test TestMySQL
 
-verify-fast: backend-test ci-guard-test baseline-test verify-web
+verify-fast: backend-test release-assets-test ci-guard-test baseline-test verify-web
 
 verify-extended: verify-fast race-fast postgres-test mysql-test browser-smoke browser-baseline
 

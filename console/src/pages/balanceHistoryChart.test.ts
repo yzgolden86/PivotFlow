@@ -389,6 +389,14 @@ test('daily readouts retain precise original values even when another day is lar
   assert.equal(formatDailyDelta(null, 'USD'), '未知')
 })
 
+test('daily readouts suppress floating point tails without losing meaningful small changes', () => {
+  assert.equal(formatDailyDelta(-11.236400000000074, 'CNY'), '-¥11.2364')
+  assert.equal(formatDailyDelta(-2.9223000000000003, 'USD'), '-US$2.9223')
+  assert.equal(formatDailyDelta(0.1 + 0.2, 'USD'), '+US$0.30')
+  assert.equal(formatDailyDelta(0.000000001, 'USD'), '+US$0.000000001')
+  assert.equal(formatDailyDelta(1.123456789, 'USD'), '+US$1.123456789')
+})
+
 test('explicit server day fixes the entire 7/14 calendar even with one old observation', () => {
   const source = [point('2026-11-22', -3)]
   const week = balanceHistoryOverlay(source, 7, '2026-11-26')

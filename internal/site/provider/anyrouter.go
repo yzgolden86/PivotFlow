@@ -50,7 +50,9 @@ func (p *AnyRouter) DiscoverCheckin(ctx context.Context, req AccountRequest) (Ch
 }
 
 func (p *AnyRouter) RefreshAccount(ctx context.Context, req RefreshAccountRequest) (AccountSnapshot, error) {
-	return p.family.RefreshAccount(ctx, req)
+	snapshot, err := p.family.RefreshAccount(ctx, req)
+	snapshot.NativeQuota = nil
+	return snapshot, err
 }
 
 func (p *AnyRouter) Login(ctx context.Context, req LoginRequest) (Credentials, error) {
@@ -108,7 +110,7 @@ func anyRouterCheckinPayload(payload envelope) (CheckinResult, error) {
 	}
 	if !payload.Success {
 		failure := responseError(payload, http.StatusOK)
-		return CheckinResult{Status: checkinStatusFromCode(ErrorCode(failure)), Message: message}, failure
+		return CheckinResult{OutcomeKnown: true, Status: checkinStatusFromCode(ErrorCode(failure)), Message: message}, failure
 	}
 	lower := strings.ToLower(message)
 	if strings.Contains(lower, "success") || strings.Contains(message, "签到成功") {
@@ -122,8 +124,17 @@ func anyRouterCheckinPayload(payload envelope) (CheckinResult, error) {
 
 func anyRouterShouldFallbackToCookie(message string, err error) bool {
 	code := ErrorCode(err)
-	if code == CodeUnsupported || code == CodeExpired || code == CodeUserIDRequired || code == CodeInvalidResponse {
+	switch code {
+	case CodeUnsupported, CodeExpired, CodeUserIDRequired:
 		return true
+	case CodeInvalidResponse, CodeTimeout, CodeRateLimited, CodeBrowserRequired:
+		return false
+	}
+	// The provider message is trustworthy only after a complete envelope was
+	// decoded. It may describe a legacy session rejection even when the generic
+	// response classifier cannot assign a code.
+	if code != CodeRequestFailed {
+		return false
 	}
 	text := strings.ToLower(strings.TrimSpace(message + " " + ErrorMessage(err)))
 	return strings.Contains(text, "not login") || strings.Contains(text, "not logged") || strings.Contains(text, "unauthorized") || strings.Contains(text, "forbidden") || strings.Contains(text, "未登录") || strings.Contains(text, "未提供")

@@ -273,7 +273,7 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 				}
 				responseParts := make([][]byte, 0, len(orderedOutputs))
 				for _, output := range orderedOutputs {
-					responseParts = append(responseParts, buildOpenAIResponsesFunctionResponsePart(output, functionNamesByCallID))
+					responseParts = append(responseParts, buildOpenAIResponsesFunctionResponseParts(output, functionNamesByCallID)...)
 				}
 				if len(responseParts) > 0 {
 					contentItems = append(contentItems, geminiContent("user", responseParts))
@@ -714,7 +714,7 @@ func buildOpenAIResponsesFunctionCallPart(item gjson.Result, signature string) [
 	return functionCall
 }
 
-func buildOpenAIResponsesFunctionResponsePart(item gjson.Result, functionNamesByCallID map[string]string) []byte {
+func buildOpenAIResponsesFunctionResponseParts(item gjson.Result, functionNamesByCallID map[string]string) [][]byte {
 	callID := item.Get("call_id").String()
 	functionName := "unknown"
 	if matchedName, ok := functionNamesByCallID[callID]; ok {
@@ -724,7 +724,31 @@ func buildOpenAIResponsesFunctionResponsePart(item gjson.Result, functionNamesBy
 	functionResponse, _ = sjson.SetBytes(functionResponse, "functionResponse.name", util.SanitizeFunctionName(functionName))
 	functionResponse, _ = sjson.SetBytes(functionResponse, "functionResponse.id", callID)
 
-	outputRaw := item.Get("output").Str
+	value := item.Get("output")
+	if value.IsArray() {
+		parts := make([][]byte, 1)
+		var blocks [][]byte
+		for _, block := range value.Array() {
+			if block.Get("type").String() == "input_image" {
+				media, data, encoded := strings.Cut(block.Get("image_url").String(), ";base64,")
+				if encoded && strings.HasPrefix(media, "data:image/") && data != "" {
+					image := []byte(`{"inline_data":{}}`)
+					image, _ = sjson.SetBytes(image, "inline_data.mime_type", strings.TrimPrefix(media, "data:"))
+					image, _ = sjson.SetBytes(image, "inline_data.data", data)
+					parts = append(parts, image)
+					continue
+				}
+			}
+			blocks = append(blocks, []byte(block.Raw))
+		}
+		result := translatorcommon.JoinRawArray(blocks)
+		if len(blocks) == 0 && len(parts) > 1 {
+			result = []byte(`""`)
+		}
+		parts[0], _ = sjson.SetRawBytes(functionResponse, "functionResponse.response.result", result)
+		return parts
+	}
+	outputRaw := value.Str
 	if outputRaw != "" && outputRaw != "null" {
 		output := gjson.Parse(outputRaw)
 		if output.Type == gjson.JSON && json.Valid([]byte(output.Raw)) {
@@ -733,7 +757,7 @@ func buildOpenAIResponsesFunctionResponsePart(item gjson.Result, functionNamesBy
 			functionResponse, _ = sjson.SetBytes(functionResponse, "functionResponse.response.result", outputRaw)
 		}
 	}
-	return functionResponse
+	return [][]byte{functionResponse}
 }
 
 func collectOpenAIResponsesFunctionCallOutputs(items []gjson.Result, start int, pendingCallIDs []string) ([]gjson.Result, map[int]bool, []string) {

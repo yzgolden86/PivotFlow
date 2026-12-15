@@ -33,13 +33,17 @@ type runtimeHealthSnapshot struct {
 type runtimeMetricsSnapshot struct {
 	StartedAt          int64                               `json:"started_at"`
 	ObservedAt         int64                               `json:"observed_at"`
+	Process            processRuntimeMetrics               `json:"process"`
 	ResponsesWebsocket responsesExecutionSessionStoreStats `json:"responses_websocket"`
 	Billing            billingRuntimeStats                 `json:"billing"`
+	JournalCapacity    journalCapacityStats                `json:"journal_capacity"`
 	TokenFailureStats  queueRuntimeStats                   `json:"token_failure_stats"`
+	Notifications      queueRuntimeStats                   `json:"notifications"`
 	RequestTraces      requestTraceRuntimeStats            `json:"request_traces"`
 	Logs               queueRuntimeStats                   `json:"logs"`
 	Cleanup            cleanupRuntimeStats                 `json:"cleanup"`
 	Storage            model.StorageRuntimeStats           `json:"storage"`
+	HybridReplication  hybridReplicationSnapshot           `json:"hybrid_replication"`
 	Health             runtimeHealthSnapshot               `json:"health"`
 	RequestCache       *requestCacheSnapshot               `json:"request_cache,omitempty"`
 }
@@ -48,7 +52,7 @@ type runtimeMetricsSnapshot struct {
 // copied from the real work paths; cumulative loss is separate from health.
 func (s *Server) collectRuntimeMetrics(now time.Time) runtimeMetricsSnapshot {
 	snapshot := runtimeMetricsSnapshot{StartedAt: s.runtimeStartedAt, ObservedAt: now.UnixMilli(),
-		Storage: model.StorageRuntimeStats{Mode: "unknown", Primary: "unknown"},
+		Process: collectProcessRuntimeMetrics(), Storage: model.StorageRuntimeStats{Mode: "unknown", Primary: "unknown"},
 	}
 	if s.responsesExecutionSessions != nil {
 		snapshot.ResponsesWebsocket = s.responsesExecutionSessions.stats()
@@ -63,6 +67,7 @@ func (s *Server) collectRuntimeMetrics(now time.Time) runtimeMetricsSnapshot {
 	if s.billing != nil {
 		snapshot.Billing = s.billing.stats()
 	}
+	snapshot.JournalCapacity = s.journalCapacity.stats(now)
 	if s.requestCache != nil {
 		cache := s.requestCacheSnapshot(now)
 		snapshot.RequestCache = &cache
@@ -80,6 +85,9 @@ func (s *Server) collectRuntimeMetrics(now time.Time) runtimeMetricsSnapshot {
 		Written: operation.Succeeded, WriteFailed: operation.Failed,
 		LastDroppedAt: s.tokenStatsLastDroppedAt.Load(), Operation: operation,
 	}
+	if s.siteControl != nil {
+		snapshot.Notifications = s.siteControl.webhookRuntimeStats(now)
+	}
 	if source, ok := s.store.(interface {
 		StorageRuntimeStats() model.StorageRuntimeStats
 	}); ok {
@@ -92,21 +100,40 @@ func (s *Server) collectRuntimeMetrics(now time.Time) runtimeMetricsSnapshot {
 		replication.Operation = safeOperationStats(replication.Operation)
 		snapshot.RequestTraces.Replication = &replication
 	}
+	if source, ok := s.store.(interface {
+		HybridReplicationGap() storage.HybridReplicationStats
+	}); ok {
+		gap := source.HybridReplicationGap()
+		var oldestMissingAt int64
+		if !gap.OldestMissingAt.IsZero() {
+			oldestMissingAt = gap.OldestMissingAt.UnixMilli()
+		}
+		snapshot.HybridReplication = hybridReplicationSnapshot{
+			Enabled: gap.Enabled, GapCount: gap.GapCount,
+			OldestMissingAt: oldestMissingAt, OutboxPending: gap.OutboxPending,
+			StateUnavailable:  gap.StateUnavailable,
+			DurableCursorLane: gap.DurableCursor.Lane, SettlementSeparate: gap.SettlementSeparate,
+			LocalHistoryAuthority: gap.LocalHistoryAuthority,
+		}
+	}
 	components := []runtimeHealthComponent{
 		billingComponentState(snapshot.Billing, now),
+		journalCapacityComponentState(snapshot.JournalCapacity),
 		queueComponentState("request_history", snapshot.RequestTraces.queueRuntimeStats, now),
 		queueComponentState("logs", snapshot.Logs, now),
 		queueComponentState("token_stats", snapshot.TokenFailureStats, now),
+		queueComponentState("notifications", snapshot.Notifications, now),
 		replicationComponentState("log_replication", snapshot.Storage.LogReplication, now),
 		cacheComponentState(snapshot.Storage),
 		cleanupComponentState("log_cleanup", snapshot.Cleanup.Logs),
 		cleanupComponentState("debug_cleanup", snapshot.Cleanup.DebugLogs),
 		startupRecoveryComponentState(snapshot.Storage),
+		hybridReplicationComponentState(snapshot.HybridReplication),
 		websocketComponentState(s.responsesExecutionSessions != nil || s.responsesWebsocketConnections != nil, snapshot.ResponsesWebsocket),
 	}
 	if snapshot.Storage.Mode == "unknown" {
 		for i := range components {
-			if components[i].ID == "log_replication" || components[i].ID == "cache_sync" {
+			if components[i].ID == "log_replication" || components[i].ID == "cache_sync" || components[i].ID == "hybrid_replication" {
 				components[i].State, components[i].Reason = "unknown", "storage_unknown"
 			}
 		}
@@ -114,6 +141,9 @@ func (s *Server) collectRuntimeMetrics(now time.Time) runtimeMetricsSnapshot {
 	traceReplication := runtimeHealthComponent{ID: "trace_replication", State: "disabled", Reason: "not_enabled"}
 	if snapshot.RequestTraces.Replication != nil {
 		traceReplication = replicationComponentState("trace_replication", *snapshot.RequestTraces.Replication, now)
+		if snapshot.HybridReplication.Enabled && traceReplication.State == "healthy" && snapshot.HybridReplication.GapCount > 0 {
+			traceReplication.State, traceReplication.Reason = "warning", "replication_gap"
+		}
 	} else if snapshot.Storage.Mode == "hybrid" {
 		traceReplication.State, traceReplication.Reason = "unknown", "replication_unobserved"
 	} else if snapshot.Storage.Mode == "unknown" {
@@ -122,6 +152,22 @@ func (s *Server) collectRuntimeMetrics(now time.Time) runtimeMetricsSnapshot {
 	components = append(components, traceReplication)
 	snapshot.Health = runtimeHealthSnapshot{Version: 1, State: overallRuntimeHealth(components), Components: components}
 	return snapshot
+}
+
+func journalCapacityComponentState(stats journalCapacityStats) runtimeHealthComponent {
+	component := runtimeHealthComponent{ID: "journal_capacity", State: "disabled", Reason: "not_enabled"}
+	if !stats.Enabled {
+		return component
+	}
+	switch stats.State {
+	case "critical":
+		component.State, component.Reason = "blocked", "admission_closed"
+	case "warning":
+		component.State, component.Reason = "warning", "capacity_pressure"
+	default:
+		component.State, component.Reason = "healthy", "ready"
+	}
+	return component
 }
 
 func queueComponentState(id string, stats queueRuntimeStats, now time.Time) runtimeHealthComponent {
@@ -165,6 +211,34 @@ func billingComponentState(stats billingRuntimeStats, now time.Time) runtimeHeal
 	case stats.Settlement.Succeeded > 0:
 		component.State, component.Reason = "healthy", "ready"
 	}
+	return component
+}
+
+type hybridReplicationSnapshot struct {
+	Enabled               bool   `json:"enabled"`
+	StateUnavailable      bool   `json:"state_unavailable"`
+	GapCount              int    `json:"gap_count"`
+	OldestMissingAt       int64  `json:"oldest_missing_at"`
+	OutboxPending         int    `json:"outbox_pending"`
+	DurableCursorLane     string `json:"durable_cursor_lane"`
+	SettlementSeparate    bool   `json:"settlement_separate"`
+	LocalHistoryAuthority bool   `json:"local_history_authority"`
+}
+
+func hybridReplicationComponentState(stats hybridReplicationSnapshot) runtimeHealthComponent {
+	component := runtimeHealthComponent{ID: "hybrid_replication", State: "disabled", Reason: "not_hybrid"}
+	if !stats.Enabled {
+		return component
+	}
+	if stats.StateUnavailable {
+		component.State, component.Reason = "unknown", "storage_unknown"
+		return component
+	}
+	if stats.GapCount > 0 || stats.OutboxPending > 0 {
+		component.State, component.Reason = "warning", "replication_gap"
+		return component
+	}
+	component.State, component.Reason = "healthy", "ready"
 	return component
 }
 

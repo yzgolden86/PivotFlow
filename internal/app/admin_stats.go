@@ -282,12 +282,7 @@ func (s *Server) HandlePublicVersion(c *gin.Context) {
 	if s.updateManager != nil {
 		state = s.updateManager.State()
 	}
-	RespondJSON(c, http.StatusOK, gin.H{
-		"version":        version.Version,
-		"has_update":     state.HasUpdate,
-		"latest_version": state.LatestVersion,
-		"release_url":    state.ReleaseURL,
-	})
+	RespondJSON(c, http.StatusOK, versionPayload(version.Version, state, s.versionReleaseChannel()))
 }
 
 // HandleCheckForUpdates runs one explicit, check-only PivotFlow release lookup.
@@ -316,26 +311,16 @@ func (s *Server) HandleCheckForUpdates(c *gin.Context) {
 	}
 	if err := manager.CheckNow(c.Request.Context()); err != nil {
 		state := manager.State()
-		RespondJSON(c, http.StatusOK, gin.H{
-			"version":        version.Version,
-			"has_update":     state.HasUpdate,
-			"latest_version": state.LatestVersion,
-			"release_url":    state.ReleaseURL,
-			"last_check":     state.LastCheck,
-			"error":          err.Error(),
-			"message":        "上游版本检查失败",
-		})
+		payload := versionPayload(version.Version, state, s.versionReleaseChannel())
+		payload["error"] = err.Error()
+		payload["message"] = "上游版本检查失败"
+		RespondJSON(c, http.StatusOK, payload)
 		return
 	}
 	state := manager.State()
-	RespondJSON(c, http.StatusOK, gin.H{
-		"version":        version.Version,
-		"has_update":     state.HasUpdate,
-		"latest_version": state.LatestVersion,
-		"release_url":    state.ReleaseURL,
-		"last_check":     state.LastCheck,
-		"message":        "已完成上游版本检查",
-	})
+	payload := versionPayload(version.Version, state, s.versionReleaseChannel())
+	payload["message"] = "已完成上游版本检查"
+	RespondJSON(c, http.StatusOK, payload)
 }
 
 // ModelsChannelsResponse 日志筛选所需的模型、渠道和状态码列表响应。
@@ -415,6 +400,33 @@ func (s *Server) HandleHealth(c *gin.Context) {
 	}
 
 	RespondJSON(c, http.StatusOK, gin.H{"status": "ok"})
+}
+
+// HandleLiveness 只回答进程/HTTP 是否仍可服务，不依赖数据库或计费准入。
+// GET /health/live
+func (s *Server) HandleLiveness(c *gin.Context) {
+	RespondJSON(c, http.StatusOK, gin.H{"status": "ok", "probe": "liveness"})
+}
+
+// HandleReadiness 反映当前是否允许承接新的代理调用。结算 journal 阻断时
+// 进程仍活着，但不能接受会产生新费用的请求，因此必须返回 503。
+// GET /health/ready
+func (s *Server) HandleReadiness(c *gin.Context) {
+	admission := "ready"
+	blocked := []string{}
+	if s.billing != nil {
+		stats := s.billing.stats()
+		if stats.Blocked {
+			admission = "blocked"
+			blocked = append(blocked, "billing")
+		}
+	}
+	payload := gin.H{"status": "ok", "probe": "readiness", "admission": admission, "blocked": blocked}
+	if admission != "ready" {
+		RespondJSON(c, http.StatusServiceUnavailable, payload)
+		return
+	}
+	RespondJSON(c, http.StatusOK, payload)
 }
 
 // fillHealthTimeline 为每个统计条目填充健康时间线

@@ -1,0 +1,8 @@
+.model-workspace-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.model-workspace-tabs a { padding: 8px 14px; border-radius: var(--radius-control); color: var(--text-secondary); text-decoration: none; }
+.model-workspace-tabs a.is-active { color: var(--green); background: var(--surface-muted); font-weight: 650; }
+.model-workspace-tabs a:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.catalog-override-reconciliation { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); }
+.catalog-override-reconciliation ul { display: grid; gap: 12px; padding-left: 20px; }
+.catalog-override-reconciliation code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.catalog-override-conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

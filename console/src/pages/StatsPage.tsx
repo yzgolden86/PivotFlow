@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, BarChart3, ChevronDown, CircleDollarSign, Gauge, LineChart, List, PieChart, RefreshCw, WalletCards, Zap } from 'lucide-react'
-import { getDashboard, getStats, getStatsFilterOptions, getUsageTrend } from '../api'
+import { getBalanceDiagnostics, getDashboard, getStats, getStatsFilterOptions, getUsageTrend } from '../api'
 import HelpTip from '../components/HelpTip'
 import useReadSnapshot from '../components/useReadSnapshot'
 import ReadFeedback from '../components/ReadFeedback'
 import type { CostBasis, CostSource, CostStatus, DashboardRange, MetricPoint, StatsEntry, StatsSnapshot } from '../types'
+import type { BalanceDiagnostics } from '../types'
 import { donutSlicePath, donutSlices } from './donutGeometry'
 import { EmptyState, formatMoney, formatNumber, LoadingState, PageHeader, successTone } from './shared'
 import { analyzeCostSummary, COST_BASIS_FILTER_OPTIONS, COST_SOURCE_FILTER_OPTIONS, COST_STATUS_FILTER_OPTIONS } from '../costSemantics.ts'
@@ -12,6 +13,7 @@ import { moneyDigits } from '../format.ts'
 import { balanceHistoryNotice, balanceHistoryOverlay, balanceScheduleCaption, dailyComparisonLabel, formatBalanceAmount, formatBalanceComparisonTime, formatDailyDelta, selectBalanceCurrencies } from './balanceHistoryChart.ts'
 import type { BalanceChartPoint, BalanceHistoryDays, BalanceHistoryInput } from './balanceHistoryChart.ts'
 import { startBalanceHistoryPolling } from './balanceHistoryPolling.ts'
+import { balanceDiagnosticSummary } from './balanceDiagnostics.ts'
 import { refreshedBalanceHistory, type BalanceSnapshot } from './balanceHistorySnapshot.ts'
 import { statsDistribution } from './statsDistribution.ts'
 import type { DistributionItem, DistributionMode } from './statsDistribution.ts'
@@ -33,6 +35,9 @@ export default function StatsPage() {
   const [balance, setBalance] = useState<BalanceSnapshot>()
   const appliedBalanceSource = useRef<StatsSnapshot>()
   const [balanceReadError, setBalanceReadError] = useState('')
+  const [diagnosticOpen, setDiagnosticOpen] = useState(false)
+  const [diagnostic, setDiagnostic] = useState<BalanceDiagnostics | null>(null)
+  const [diagnosticError, setDiagnosticError] = useState('')
   const balancePolling = useRef<{ refresh: () => void } | null>(null)
   const filters = useMemo(() => ({ range, channel_name: channel, model, cost_source: costSource, cost_status: costStatus, cost_basis: costBasis }), [channel, costBasis, costSource, costStatus, model, range])
   const readStats = useCallback((signal: AbortSignal) => {
@@ -67,6 +72,16 @@ export default function StatsPage() {
     return () => { polling.stop(); balancePolling.current = null }
   }, [])
   const retryBalance = useCallback(() => balancePolling.current?.refresh(), [])
+  const loadDiagnostic = useCallback(() => {
+    const controller = new AbortController()
+    setDiagnosticError('')
+    getBalanceDiagnostics(controller.signal).then((value) => {
+      setDiagnostic(value)
+      setDiagnosticOpen(true)
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setDiagnosticError(error instanceof Error ? error.message : '余额诊断读取失败')
+    })
+  }, [])
   const trendFilters = useMemo(() => ({ range: trendRange, channel_name: channel, model, cost_source: costSource, cost_status: costStatus, cost_basis: costBasis }), [channel, costBasis, costSource, costStatus, model, trendRange])
   const readTrend = useCallback((signal: AbortSignal) => getUsageTrend(trendFilters, signal), [trendFilters])
   const trend = useReadSnapshot(JSON.stringify(trendFilters), readTrend)
@@ -140,7 +155,16 @@ export default function StatsPage() {
         <ReadFeedback label="用量走势" read={trend} retryLabel="重试用量走势" />
         {trend.data ? <CombinedTrendChart points={trend.data} mode={chartMode} /> : null}
       </section>
-      {balance ? <BalanceHistoryPanel points={balance.balance_history || []} schedule={balanceSchedule} days={balanceDays} asOfDay={balanceAsOf} onDaysChange={setBalanceDays} historyStatus={balance.balance_history_status} readError={balanceReadError} retry={retryBalance} retryDisabled={statsRead.loading} /> : <section className="balance-change-panel" aria-label="余额变化"><header><h2>余额变化</h2></header><ReadFeedback label="余额记录" read={{ loading: statsRead.loading, error: balanceReadError, refresh: retryBalance }} retryLabel="重试余额记录" busyLabel="等待统计读取完成。" /></section>}
+      {balance ? <BalanceHistoryPanel points={balance.balance_history || []} schedule={balanceSchedule} days={balanceDays} asOfDay={balanceAsOf} onDaysChange={setBalanceDays} historyStatus={balance.balance_history_status} readError={balanceReadError} retry={retryBalance} retryDisabled={statsRead.loading} diagnostic={diagnostic} diagnosticError={diagnosticError} diagnosticOpen={diagnosticOpen} onToggleDiagnostic={() => { if (diagnosticOpen) setDiagnosticOpen(false); else if (diagnostic) setDiagnosticOpen(true); else loadDiagnostic() }} onDownloadDiagnostic={() => {
+        if (!diagnostic) return
+        const blob = new Blob([JSON.stringify(diagnostic, null, 2)], { type: 'application/json' })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `balance-diagnostics-${diagnostic.business_day}.json`
+        link.click()
+        URL.revokeObjectURL(url)
+      }} /> : <section className="balance-change-panel" aria-label="余额变化"><header><h2>余额变化</h2></header><ReadFeedback label="余额记录" read={{ loading: statsRead.loading, error: balanceReadError, refresh: retryBalance }} retryLabel="重试余额记录" busyLabel="等待统计读取完成。" /></section>}
       </div>
 
       {snapshot && entries.length > 0 ? <StatsDistribution entries={entries} /> : null}
@@ -371,7 +395,7 @@ function DistributionList({ items, mode }: { items: DistributionItem[]; mode: Di
   </div>
 }
 
-function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange, historyStatus, readError, retry, retryDisabled }: { points: BalanceHistoryInput[]; schedule: unknown; days: BalanceHistoryDays; asOfDay?: string; onDaysChange: (value: BalanceHistoryDays) => void; historyStatus?: string; readError?: string; retry: () => void; retryDisabled?: boolean }) {
+function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange, historyStatus, readError, retry, retryDisabled, diagnostic, diagnosticError, diagnosticOpen, onToggleDiagnostic, onDownloadDiagnostic }: { points: BalanceHistoryInput[]; schedule: unknown; days: BalanceHistoryDays; asOfDay?: string; onDaysChange: (value: BalanceHistoryDays) => void; historyStatus?: string; readError?: string; retry: () => void; retryDisabled?: boolean; diagnostic: BalanceDiagnostics | null; diagnosticError: string; diagnosticOpen: boolean; onToggleDiagnostic: () => void; onDownloadDiagnostic: () => void }) {
   const overlay = useMemo(() => balanceHistoryOverlay(points, days, asOfDay), [points, days, asOfDay])
   const [requestedCurrencies, setRequestedCurrencies] = useState<string[]>([])
   const [activeDay, setActiveDay] = useState<string | null>(null)
@@ -380,6 +404,7 @@ function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange, hi
   const selected = selectBalanceCurrencies(currencies, requestedCurrencies)
   const charts = selected.map((currency) => overlay.series.find((chart) => chart.currency === currency)!)
   const notice = balanceHistoryNotice(charts, schedule, historyStatus)
+  const diagnosticSummary = diagnostic ? balanceDiagnosticSummary(diagnostic) : null
   const day = overlay.days.find((item) => item.day === activeDay) ?? null
   const label = (currency: string) => currency || '币种未知'
   const digits = (chart: typeof charts[number]) => moneyDigits(chart.points.map((item) => item.dailyDelta ?? undefined))
@@ -407,12 +432,23 @@ function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange, hi
     <header>
       <div><WalletCards size={17} /><h2>余额变化</h2><HelpTip label="余额变化" text={`${readError ? readError + ' ' : ''}${historyStatus === 'partial_history' ? '部分旧历史暂时读取失败。' : ''}按${days}日固定日历展示，每日一点；${balanceScheduleCaption(schedule)}。各币种独立刻度，不换算、不相加。逐账号优先比较前日最后采样，无前日基线时从当日可比较基线计算日内部分时段净变化。部分账号不可用时保留已测结果，覆盖范围与成功采样时间见图内浮框。缺失不补零。页面可见时每分钟更新记录，不额外请求上游余额。`}/></div>
       <div className="balance-history-header-controls">
+        <button className="icon-button icon-button--surface" type="button" onClick={onToggleDiagnostic} aria-expanded={diagnosticOpen} aria-label="查看余额采样诊断" title="查看余额采样诊断"><Activity size={15} /></button>
         <div className="balance-history-range" role="group" aria-label="余额变化区间">
           {([7, 14] as const).map((value) => <button type="button" className={days === value ? 'is-active' : ''} aria-pressed={days === value} onClick={() => changeDays(value)} key={value}>{value}日</button>)}
         </div>
       </div>
     </header>
     <ReadFeedback label="余额记录" read={{ data: points, loading: Boolean(retryDisabled), error: readError || '', refresh: retry }} retryLabel="重试余额记录" showLoading={false} busyLabel="等待统计读取完成。" />
+    {diagnosticOpen && <div className="balance-diagnostic" role="status">
+      <strong>余额采样诊断</strong>
+      {diagnosticError ? <span>{diagnosticError}</span> : diagnosticSummary ? <>
+        <span>{diagnosticSummary.status}</span>
+        <span>{diagnosticSummary.schedule}</span>
+        <span>{diagnosticSummary.coverage}</span>
+        <span>失败原因：{diagnosticSummary.failures}</span>
+        <button type="button" onClick={onDownloadDiagnostic}>下载脱敏 JSON</button>
+      </> : <span>正在读取诊断…</span>}
+    </div>}
     {charts.length ? <>
       <div className="balance-history-series-controls">
         {charts.map((chart, index) => <div className={`balance-history-currency-summary balance-series-${index}`} data-currency={chart.currency} key={index}>

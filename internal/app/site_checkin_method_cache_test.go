@@ -90,8 +90,16 @@ func TestCheckinMethodIsDiscoveredOncePerSite(t *testing.T) {
 		t.Fatalf("site check-in method=%q checkedAt=%d, want %q persisted with a timestamp", stored.CheckinMethod, stored.CheckinMethodCheckedAt, provider.CheckinMethodAvailable)
 	}
 
-	// A second check-in for the same site must reuse the stored answer.
-	runCheckinTask(t, service, site, account)
+	// A second account on this site reuses capability discovery; the already
+	// settled first account must not send another POST on the same local day.
+	another := *account
+	another.ID = 0
+	another.Label = "second-account"
+	second, err := service.store.CreateSiteAccount(ctx, &another)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckinTask(t, service, site, second)
 	if got := adapter.discoveries.Load(); got != 1 {
 		t.Fatalf("discovery probes=%d after a second check-in, want the cached answer to be reused", got)
 	}
@@ -117,7 +125,14 @@ func TestCheckinMethodIsRediscoveredAfterTTL(t *testing.T) {
 	if err := service.store.UpdateSiteCheckinMethod(ctx, site.ID, provider.CheckinMethodTurnstile, stale); err != nil {
 		t.Fatal(err)
 	}
-	runCheckinTask(t, service, site, account)
+	another := *account
+	another.ID = 0
+	another.Label = "second-account"
+	second, err := service.store.CreateSiteAccount(ctx, &another)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckinTask(t, service, site, second)
 	if got := adapter.discoveries.Load(); got != 2 {
 		t.Fatalf("discovery probes=%d after the TTL elapsed, want a fresh probe", got)
 	}

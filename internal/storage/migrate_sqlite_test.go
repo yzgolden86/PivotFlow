@@ -1818,6 +1818,64 @@ func TestInitDefaultSettings_PreservesExistingResponsesSessionTTL(t *testing.T) 
 	}
 }
 
+func TestInitDefaultSettings_MigratesLegacyLogAutoRefreshDefault(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	if err := migrate(ctx, db, DialectSQLite); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	var value, defaultValue, description string
+	read := func() {
+		t.Helper()
+		if err := db.QueryRowContext(ctx, `
+			SELECT value, default_value, description
+			FROM system_settings
+			WHERE key = 'auto_refresh_interval_seconds'
+		`).Scan(&value, &defaultValue, &description); err != nil {
+			t.Fatalf("query auto refresh setting: %v", err)
+		}
+	}
+
+	read()
+	if value != "5" || defaultValue != "5" {
+		t.Fatalf("new auto refresh value/default=%q/%q, want 5/5", value, defaultValue)
+	}
+	if !strings.Contains(description, "默认5秒") {
+		t.Fatalf("new auto refresh description=%q, want default interval", description)
+	}
+
+	if _, err := db.ExecContext(ctx, `
+		UPDATE system_settings
+		SET value = '0', default_value = '0', description = 'legacy default'
+		WHERE key = 'auto_refresh_interval_seconds'
+	`); err != nil {
+		t.Fatalf("restore legacy auto refresh default: %v", err)
+	}
+	if err := initDefaultSettings(ctx, db, DialectSQLite); err != nil {
+		t.Fatalf("migrate legacy auto refresh default: %v", err)
+	}
+	read()
+	if value != "5" || defaultValue != "5" {
+		t.Fatalf("migrated legacy auto refresh value/default=%q/%q, want 5/5", value, defaultValue)
+	}
+
+	if _, err := db.ExecContext(ctx, `
+		UPDATE system_settings
+		SET value = '0'
+		WHERE key = 'auto_refresh_interval_seconds'
+	`); err != nil {
+		t.Fatalf("set explicit auto refresh opt-out: %v", err)
+	}
+	if err := initDefaultSettings(ctx, db, DialectSQLite); err != nil {
+		t.Fatalf("preserve explicit auto refresh opt-out: %v", err)
+	}
+	read()
+	if value != "0" || defaultValue != "5" {
+		t.Fatalf("explicit auto refresh value/default=%q/%q, want 0/5", value, defaultValue)
+	}
+}
+
 func TestInitDefaultSettings_MigratesOldCooldownThreshold(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()

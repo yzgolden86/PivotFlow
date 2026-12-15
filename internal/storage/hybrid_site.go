@@ -300,3 +300,37 @@ func (h *HybridStore) PruneSiteProjectionsExcept(ctx context.Context, siteAccoun
 
 	return h.mysql.PruneSiteProjectionsExcept(ctx, siteAccountID, activeProjectionKeys)
 }
+
+func (h *HybridStore) ApplySiteOutcome(ctx context.Context, event model.SiteOutcome) error {
+	return h.mysql.ApplySiteOutcome(ctx, event)
+}
+func (h *HybridStore) GetSiteOutcomeReceipt(ctx context.Context, id string) (*model.SiteOutcomeReceipt, error) {
+	return h.mysql.GetSiteOutcomeReceipt(ctx, id)
+}
+
+func (h *HybridStore) GetSiteAccountNativeQuota(ctx context.Context, accountID int64) (*model.SiteAccountNativeQuota, error) {
+	return h.mysql.GetSiteAccountNativeQuota(ctx, accountID)
+}
+
+func (h *HybridStore) ClaimSiteCheckin(ctx context.Context, a *model.CheckinAttempt, taskID string) (*model.CheckinAttempt, error) {
+	return h.mysql.ClaimSiteCheckin(ctx, a, taskID)
+}
+func (h *HybridStore) BeginSiteCheckin(ctx context.Context, run *model.CheckinRun, a *model.CheckinAttempt, taskID string) (*model.CheckinRun, *model.CheckinAttempt, error) {
+	return h.mysql.BeginSiteCheckin(ctx, run, a, taskID)
+}
+func (h *HybridStore) MarkSiteCheckinSent(ctx context.Context, id int64, no int, taskID string, now int64) (bool, error) {
+	return h.mysql.MarkSiteCheckinSent(ctx, id, no, taskID, now)
+}
+func (h *HybridStore) RecoverSiteCheckins(ctx context.Context, now int64) error {
+	return h.mysql.RecoverSiteCheckins(ctx, now)
+}
+func (h *HybridStore) ClaimSiteCheckinRecovery(ctx context.Context, attemptID int64, attemptNo int, siteAccountID int64, localDay, source string, now int64) (*model.SiteCheckinRecoveryClaim, error) {
+	return h.mysql.ClaimSiteCheckinRecovery(ctx, attemptID, attemptNo, siteAccountID, localDay, source, now)
+}
+func (h *HybridStore) ListUnreplayedSiteCheckinDecisions(ctx context.Context) ([]model.SiteCheckinRecoveryReplay, error) {
+	return h.mysql.ListUnreplayedSiteCheckinDecisions(ctx)
+}
+
+func (h *HybridStore) GetCheckinAttempt(ctx context.Context, id int64) (*model.CheckinAttempt, error) {
+	return h.mysql.GetCheckinAttempt(ctx, id)
+}

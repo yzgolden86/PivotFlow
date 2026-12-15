@@ -27,7 +27,7 @@ function queue(): RuntimeQueueStats {
 }
 
 function metrics(): RuntimeMetrics {
-  const ids: RuntimeComponentId[] = ['billing', 'request_history', 'logs', 'token_stats', 'log_replication', 'trace_replication', 'cache_sync', 'log_cleanup', 'debug_cleanup', 'startup_recovery', 'websocket']
+  const ids: RuntimeComponentId[] = ['billing', 'request_history', 'logs', 'token_stats', 'log_replication', 'trace_replication', 'hybrid_replication', 'cache_sync', 'log_cleanup', 'debug_cleanup', 'startup_recovery', 'websocket']
   return {
     started_at: now - 60_000, observed_at: now,
     health: { version: 1, state: 'idle', components: ids.map((id) => ({ id, state: 'idle', reason: 'awaiting_work' })) },
@@ -46,6 +46,7 @@ function metrics(): RuntimeMetrics {
       mode: 'sqlite', primary: 'sqlite', cache_may_be_stale: false, cache_sync: operation(), startup_recovery: null,
       log_replication: { enabled: false, queued: 0, capacity: 0, dropped: 0, failed: 0, last_dropped_at: 0, operation: operation() },
     },
+    hybrid_replication: { enabled: false, gap_count: 0, oldest_missing_at: 0, outbox_pending: 0, durable_cursor_lane: '', settlement_separate: true, local_history_authority: false },
     responses_websocket: {
       sessions: 0, active_attachments: 0, downstream_connections: 0, rejected_downstream_connections: 0,
       max_downstream_connections: 64, max_downstream_connections_per_token: 8,
@@ -63,8 +64,11 @@ function rawRequestCacheObservation() {
     config: { enabled: false, ttl_seconds: 60, max_entries: 256, max_bytes: 33_554_432, max_entry_bytes: 1_048_576 },
     stats: {
       entries: 0, bytes: 0, expired_entries: 0, captures: 0, capture_bytes: 0,
-      lookups: 0, hits: 0, misses: 0, refreshes: 0, bypasses: 2, stored: 0,
+      requests: 2, eligible: 0, lookups: 0, hits: 0, misses: 0, refreshes: 0, bypasses: 2, stored: 0,
       expired: 0, evicted: 0, rejected: 0, clears: 0,
+      saved_latency_ms: 0, saved_cost_micro_usd: 0,
+      savings_latency_hits: 0, savings_latency_unknown_hits: 0,
+      savings_cost_hits: 0, savings_cost_unknown_hits: 0,
       invalidations: {}, reasons: { disabled: 2 }, last_invalidation_reason: '', last_invalidation_at: 0,
     },
   }
@@ -76,7 +80,15 @@ test('valid runtime observations preserve no-traffic and disabled facts', () => 
   assert.equal(result.billing.last_success_at, 0)
   assert.equal(result.cleanup.debug_logs.enabled, false)
   assert.equal(result.storage.startup_recovery, null)
+  assert.equal(result.hybrid_replication.enabled, false)
   assert.equal(result.cleanup.logs.next_run_at, now + 3_600_000)
+})
+
+test('O06 recovery state availability survives diagnostic projection', () => {
+  const value = metrics()
+  const result = parseRuntimeMetrics({ ...value, hybrid_replication: { ...value.hybrid_replication, state_unavailable: true } })
+  assert.equal(result.hybrid_replication.state_unavailable, true)
+  assert.equal(parseRuntimeMetrics(value).hybrid_replication.state_unavailable, false)
 })
 
 test('runtime diagnostics retain a validated optional request cache observation', () => {

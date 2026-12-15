@@ -90,7 +90,7 @@ func cliproxyOpenAIRequestToCodex(model string, raw []byte, stream bool) ([]byte
 	if err := cliproxyValidateOpenAIRequest(raw); err != nil {
 		return nil, err
 	}
-	return cliproxyJSONRequest("openai request to codex", raw, oaicodex.ConvertOpenAIRequestToCodex(model, raw, stream))
+	return translateOpenAIResponsesOptions(raw, oaicodex.ConvertOpenAIRequestToCodex(model, raw, stream))
 }
 
 func cliproxyCodexResponseToOpenAIStream(ctx context.Context, model string, original, translated, raw []byte, param *any) ([][]byte, error) {

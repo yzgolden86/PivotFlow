@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   APIResponse,
   Channel,
   ChannelEditorSnapshot,
@@ -11,6 +11,13 @@
   RouteDiagnosticResponse,
   ModelRouteInventory,
   ModelRouteDiagnosticResponse,
+  ModelRoutePolicySaveRequest,
+  ModelRoutePolicyView,
+  ModelCatalogFilters,
+  ModelCatalogResponse,
+  CatalogOverrideRecord,
+  CatalogOverrideSaveResult,
+  CatalogOverrideUpdate,
   DashboardRange,
   DashboardSnapshot,
   DashboardSummary,
@@ -22,9 +29,11 @@
   StatsFilters,
   StatsFilterOptions,
   StatsSnapshot,
+  BalanceDiagnostics,
   CheckinAttempt,
   Site,
   SiteAccount,
+  SiteAccountCapabilities,
   SiteCredentialVerification,
   SiteAnnouncement,
   SiteInventory,
@@ -35,7 +44,9 @@
 	WebhookConfig,
   ActiveRequest,
   RequestTrace,
+  RequestTraceExport,
   RequestTraceFilters,
+  RequestTraceQuality,
   RequestTraceStats,
   RequestCacheObservation,
   AuthToken,
@@ -58,6 +69,10 @@
 } from './types'
 import { parseRuntimeMetrics } from './pages/runtimeHealth.ts'
 import { parseRequestCacheObservation } from './pages/requestCache.ts'
+import { catalogQuery, parseCatalogResponse } from './pages/modelCatalogPresentation.ts'
+import { parseCatalogOverrideRecord } from './pages/modelCatalogOverrides.ts'
+import { parseModelRoutePolicyView } from './pages/modelRoutePolicyPresentation.ts'
+import { parseRequestTraceExport } from './pages/requestTraceExport.ts'
 
 const TOKEN_KEY = 'pivotflow_token'
 const EXPIRY_KEY = 'pivotflow_token_expiry'
@@ -373,6 +388,40 @@ export async function getModelRouteDiagnostics(filters: { model: string; client_
   return value
 }
 
+export async function getModelRoutePolicy(model: string, signal?: AbortSignal): Promise<ModelRoutePolicyView> {
+  const value = await apiRequest<unknown>(`/admin/routing/policy?model=${encodeURIComponent(model)}`, signal)
+  return parseModelRoutePolicyView(value, model)
+}
+
+export async function saveModelRoutePolicy(update: ModelRoutePolicySaveRequest, signal?: AbortSignal): Promise<ModelRoutePolicyView> {
+  const value = await apiMutation<unknown>('/admin/routing/policy', update, 'PUT', signal)
+  return parseModelRoutePolicyView(value, update.model)
+}
+
+export async function deleteModelRoutePolicy(model: string, expectedRevision: string, signal?: AbortSignal): Promise<ModelRoutePolicyView> {
+  const params = new URLSearchParams({ model, expected_revision: expectedRevision })
+  const value = await apiMutation<unknown>(`/admin/routing/policy?${params}`, undefined, 'DELETE', signal)
+  return parseModelRoutePolicyView(value, model)
+}
+
+export async function getModelCatalog(filters: ModelCatalogFilters = {}, signal?: AbortSignal): Promise<ModelCatalogResponse> {
+  const value = await apiRequest<unknown>(`/admin/model-catalog?${catalogQuery(filters)}`, signal)
+  return parseCatalogResponse(value)
+}
+
+export async function getModelCatalogOverride(model: string, signal?: AbortSignal): Promise<CatalogOverrideRecord> {
+  const value = await apiRequest<unknown>(`/admin/model-catalog/override?model=${encodeURIComponent(model)}`, signal)
+  return parseCatalogOverrideRecord(value, model)
+}
+
+export async function saveModelCatalogOverride(update: CatalogOverrideUpdate, signal?: AbortSignal): Promise<CatalogOverrideSaveResult> {
+  const value = await apiMutation<unknown>('/admin/model-catalog/override', update, 'PUT', signal)
+  if (!value || typeof value !== 'object' || !('record' in value) || !('replica_degraded' in value) || typeof value.replica_degraded !== 'boolean') throw new Error('人工覆盖保存结果不完整，请重新读取后确认')
+  const record = parseCatalogOverrideRecord(value.record, update.model)
+  if (record.revision !== update.expected_revision + 1) throw new Error('人工覆盖保存版本未确认，请重新读取后确认')
+  return { record, replica_degraded: value.replica_degraded }
+}
+
 export async function setChannelKeyEnabled(channelId: number, keyIndex: number, keyId: number, enabled: boolean): Promise<void> {
   await apiMutation(`/admin/channels/${channelId}/key-${enabled ? 'enable' : 'disable'}`, { key_index: keyIndex, key_id: keyId })
   invalidateChannels()
@@ -391,6 +440,15 @@ export async function createChannel(payload: ChannelMutation): Promise<Channel> 
 
 export async function updateChannel(channelId: number, payload: ChannelMutation): Promise<Channel> {
   const result = await apiMutation<Channel>(`/admin/channels/${channelId}`, payload, 'PUT')
+  invalidateChannels()
+  return result
+}
+
+export async function updateChannelPriority(channelId: number, priority: number, expectedRevision: number): Promise<Channel> {
+  const result = await apiMutation<Channel>(`/admin/channels/${channelId}/priority`, {
+    priority,
+    expected_revision: expectedRevision,
+  }, 'PATCH')
   invalidateChannels()
   return result
 }
@@ -465,8 +523,23 @@ export function getRequestTraceStats(
   return apiRequest<RequestTraceStats>(`/admin/request-traces/stats?${requestTraceParams(filters)}`, signal)
 }
 
+export function getRequestTraceQuality(
+  filters: Pick<RequestTraceFilters, 'range' | 'search' | 'outcome' | 'auth_token_id' | 'model' | 'client_protocol' | 'upstream_failures_only'>,
+  signal?: AbortSignal,
+): Promise<RequestTraceQuality> {
+  return apiRequest<RequestTraceQuality>(`/admin/request-traces/quality?${requestTraceParams(filters)}`, signal)
+}
+
 export function getRequestTrace(requestId: string, signal?: AbortSignal): Promise<RequestTrace> {
   return apiRequest<RequestTrace>(`/admin/request-traces/${encodeURIComponent(requestId)}`, signal)
+}
+
+export async function exportRequestTraces(
+  filters: Pick<RequestTraceFilters, 'range' | 'search' | 'outcome' | 'auth_token_id' | 'model' | 'client_protocol' | 'upstream_failures_only'>,
+  signal?: AbortSignal,
+): Promise<RequestTraceExport> {
+  const value = await apiRequest<unknown>(`/admin/request-traces/export?${requestTraceParams(filters)}`, signal)
+  return parseRequestTraceExport(value)
 }
 
 export async function getRequestCacheObservation(signal?: AbortSignal): Promise<RequestCacheObservation> {
@@ -501,6 +574,10 @@ export function getUsageTrend(filters: StatsFilters, signal?: AbortSignal): Prom
 
 export function getStatsFilterOptions(range: DashboardRange, signal?: AbortSignal): Promise<StatsFilterOptions> {
   return apiRequest<StatsFilterOptions>(`/admin/stats/filter-options?range=${range}`, signal)
+}
+
+export function getBalanceDiagnostics(signal?: AbortSignal): Promise<BalanceDiagnostics> {
+  return apiRequest<BalanceDiagnostics>('/admin/balance-diagnostics', signal)
 }
 
 export function testChannel(
@@ -641,6 +718,10 @@ export function verifySiteAccountCredential(accountId: number, payload: {
   return apiMutation<SiteCredentialVerification>(`/admin/site-accounts/${accountId}/credential/verify`, payload)
 }
 
+export function getSiteAccountCapabilities(accountId: number, signal?: AbortSignal): Promise<SiteAccountCapabilities> {
+  return apiRequest<SiteAccountCapabilities>(`/admin/site-accounts/${accountId}/capabilities`, signal)
+}
+
 export function getSiteChannelBindings(signal?: AbortSignal): Promise<import('./types').SiteChannelBinding[]> {
   return apiRequest<import('./types').SiteChannelBinding[]>('/admin/site-channel-bindings', signal)
 }
@@ -727,6 +808,18 @@ export async function runAccountTask(accountId: number, kind: 'checkin' | 'refre
   return result
 }
 
+export async function recoverCheckinAttempt(
+  accountId: number,
+  payload: { attempt_id: number; attempt_no: number; action: 'recheck' | 'confirm_checked'; confirmed: boolean },
+): Promise<import('./types').CheckinRecoveryResponse> {
+  const result = await apiMutation<import('./types').CheckinRecoveryResponse>(
+    `/admin/site-accounts/${accountId}/checkin-recovery`,
+    payload,
+  )
+  invalidateSiteInventory()
+  invalidateCheckinAttempts()
+  return result
+}
 export async function getCheckinAttempts(accountId: number, signal?: AbortSignal): Promise<CheckinAttempt[]> {
   return apiRequest<CheckinAttempt[]>(`/admin/site-accounts/${accountId}/checkin-runs?limit=100`, signal)
 }
@@ -917,12 +1010,18 @@ export function getModelAliasInventory(signal?: AbortSignal): Promise<ModelAlias
   return apiRequest<ModelAliasInventory>('/admin/model-alias-inventory', signal)
 }
 
-export function updateSystemSettings(values: Record<string, string>): Promise<SystemSettingMutationResult> {
-  return apiMutation('/admin/settings/batch', values)
+export function updateSystemSettings(
+  values: Record<string, string>,
+  expectedRevisions: Record<string, string> = {},
+): Promise<SystemSettingMutationResult> {
+  const body = Object.keys(expectedRevisions).length > 0
+    ? { values, expected_revisions: expectedRevisions }
+    : values
+  return apiMutation('/admin/settings/batch', body)
 }
 
-export function resetSystemSetting(key: string): Promise<SystemSettingMutationResult> {
-  return apiMutation(`/admin/settings/${encodeURIComponent(key)}/reset`)
+export function resetSystemSetting(key: string, expectedRevision?: string): Promise<SystemSettingMutationResult> {
+  return apiMutation(`/admin/settings/${encodeURIComponent(key)}/reset`, expectedRevision ? { expected_revision: expectedRevision } : undefined)
 }
 
 export function exportBackup(type: BackupType): Promise<BackupDocument> {

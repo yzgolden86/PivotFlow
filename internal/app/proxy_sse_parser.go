@@ -56,7 +56,8 @@ type sseUsageParser struct {
 	// [INFO] 新增：流结束标志（用于判断流是否正常完成）
 	// OpenAI: data: [DONE]
 	// Anthropic: event: message_stop
-	streamComplete bool
+	streamComplete  bool
+	protocolSuccess bool
 
 	// hasStreamOutput 表示已经看到应转发给客户端的非心跳流事件。
 	// ping 只是上游保活，不能让 200 空流被误判为成功。
@@ -109,9 +110,10 @@ type usageParser interface {
 	GetToolCostUSD() float64                                       // 返回 Responses 工具调用的额外费用
 	GetThinkingEffort() string
 	GetReasoningTokens() int
-	GetLastError() []byte   // [INFO] 返回SSE流中检测到的最后一个error事件（用于1308等错误的延迟处理）
-	IsStreamComplete() bool // [INFO] 返回是否检测到流结束标志（[DONE]/message_stop）
-	HasStreamOutput() bool  // 返回是否已经看到非心跳的可见响应内容
+	GetLastError() []byte    // [INFO] 返回SSE流中检测到的最后一个error事件（用于1308等错误的延迟处理）
+	IsStreamComplete() bool  // 返回是否检测到流终止语义（包括 incomplete）
+	IsProtocolSuccess() bool // 返回是否检测到协议定义的完整成功终止
+	HasStreamOutput() bool   // 返回是否已经看到非心跳的可见响应内容
 	GetResponsesTurnResult() (responsesWebsocketTurnResult, bool)
 }
 
@@ -467,6 +469,7 @@ func (p *sseUsageParser) parseEvent(eventType, data string) error {
 
 	if data == "[DONE]" {
 		p.streamComplete = true
+		p.protocolSuccess = true
 		return nil
 	}
 	if isHeartbeatEvent(eventType, data) {
@@ -507,10 +510,13 @@ func (p *sseUsageParser) parseEvent(eventType, data string) error {
 	}
 
 	payloadType, _ := event["type"].(string)
-	if eventType == "message_stop" || isSuccessfulResponsesTerminal(eventType) || isSuccessfulResponsesTerminal(payloadType) {
+	if eventType == "message_stop" || isResponsesStreamTerminal(eventType) || isResponsesStreamTerminal(payloadType) {
 		p.streamComplete = true
 	}
-	if isSuccessfulResponsesTerminal(payloadType) {
+	if eventType == "message_stop" || isResponsesSuccessfulCompletion(eventType) || isResponsesSuccessfulCompletion(payloadType) {
+		p.protocolSuccess = true
+	}
+	if isResponsesStreamTerminal(payloadType) {
 		if response, ok := event["response"].(map[string]any); ok {
 			output, _ := json.Marshal(response["output"])
 			if len(output) == 0 || string(output) == "null" {
@@ -596,6 +602,10 @@ func (p *sseUsageParser) IsStreamComplete() bool {
 	return p.streamComplete
 }
 
+func (p *sseUsageParser) IsProtocolSuccess() bool {
+	return p.protocolSuccess
+}
+
 func (p *sseUsageParser) HasStreamOutput() bool {
 	return p.hasStreamOutput
 }
@@ -604,9 +614,18 @@ func (p *sseUsageParser) GetResponsesTurnResult() (responsesWebsocketTurnResult,
 	return p.responsesTurnResult, p.hasResponsesTurn
 }
 
-func isSuccessfulResponsesTerminal(eventType string) bool {
+func isResponsesStreamTerminal(eventType string) bool {
 	switch eventType {
 	case "response.completed", "response.done", "response.incomplete":
+		return true
+	default:
+		return false
+	}
+}
+
+func isResponsesSuccessfulCompletion(eventType string) bool {
+	switch eventType {
+	case "response.completed", "response.done":
 		return true
 	default:
 		return false
@@ -941,6 +960,21 @@ func (p *jsonUsageParser) GetLastError() []byte {
 // [INFO] IsStreamComplete 返回false（非流式请求无结束标志概念）
 func (p *jsonUsageParser) IsStreamComplete() bool {
 	return false // JSON解析器不处理流结束标志
+}
+
+func (p *jsonUsageParser) IsProtocolSuccess() bool {
+	if p.truncated || p.buffer.Len() == 0 {
+		return false
+	}
+	data := p.buffer.Bytes()
+	if looksLikeSSE(data) {
+		parser := newSSEUsageParser(p.upstreamProtocol)
+		return parser.Feed(data) == nil && parser.IsProtocolSuccess()
+	}
+	if p.upstreamProtocol != util.ProtocolCodex {
+		return true
+	}
+	return responsesJSONProtocolSuccess(data)
 }
 
 func (p *jsonUsageParser) HasStreamOutput() bool {

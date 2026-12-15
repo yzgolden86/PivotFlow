@@ -69,6 +69,8 @@ function observation(): RequestCacheObservation {
       expired_entries: 1,
       captures: 8,
       capture_bytes: 2_048,
+      requests: 12,
+      eligible: 5,
       lookups: 9,
       hits: 3,
       misses: 2,
@@ -79,6 +81,12 @@ function observation(): RequestCacheObservation {
       evicted: 0,
       rejected: 1,
       clears: 2,
+      saved_latency_ms: 300,
+      saved_cost_micro_usd: 700,
+      savings_latency_hits: 3,
+      savings_latency_unknown_hits: 0,
+      savings_cost_hits: 2,
+      savings_cost_unknown_hits: 1,
       invalidations: { ...invalidationReasons },
       reasons: { ...cacheReasons },
       last_invalidation_reason: 'manual_clear',
@@ -137,6 +145,22 @@ test('rejects impossible resident and in-flight capacity observations', () => {
     assert.throws(() => parseRequestCacheObservation({
       ...observation(), stats: { ...observation().stats, ...patch },
     }), /容量|驻留|过期/)
+  }
+})
+
+test('rejects savings counters that cannot be reconciled with hits', () => {
+  for (const patch of [
+    { eligible: 13 },
+    { savings_latency_hits: 2 },
+    { savings_latency_unknown_hits: 1 },
+    { savings_cost_hits: 1 },
+    { savings_cost_unknown_hits: 2 },
+    { saved_latency_ms: 0 },
+    { saved_cost_micro_usd: 0 },
+  ]) {
+    assert.throws(() => parseRequestCacheObservation({
+      ...observation(), stats: { ...observation().stats, ...patch },
+    }), /适用|收益|命中|核对/)
   }
 })
 

@@ -19,6 +19,26 @@ import (
 
 const maxCodexNonStreamOutputBytes = 32 << 20
 
+func responsesJSONProtocolSuccess(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	status := gjson.GetBytes(body, "status").String()
+	if status == "" {
+		status = gjson.GetBytes(body, "response.status").String()
+	}
+	switch status {
+	case "completed", "done":
+		return true
+	}
+	switch gjson.GetBytes(body, "type").String() {
+	case "response.completed", "response.done":
+		return true
+	default:
+		return false
+	}
+}
+
 func isCodexOAuthResponsesRequest(cfg *model.Config, upstreamProtocol protocol.Protocol, requestPath string) bool {
 	if cfg == nil || !cfg.UsesCodexOAuth() || upstreamProtocol != protocol.Codex {
 		return false
@@ -134,6 +154,7 @@ func (s *Server) handleCodexOAuthNonStreamSuccessResponse(
 	}
 
 	terminal := collector.patchedTerminal()
+	terminalType := gjson.GetBytes(terminal, "type").String()
 	response := gjson.GetBytes(terminal, "response")
 	if !response.Exists() || response.Type != gjson.JSON {
 		return result, reqCtx.Duration().Seconds(), fmt.Errorf("codex terminal event is missing response")
@@ -168,6 +189,8 @@ func (s *Server) handleCodexOAuthNonStreamSuccessResponse(
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(responseBody)
 	result.ResponseCommitted = true
+	result.StreamComplete = true
+	result.ProtocolSuccess = isResponsesSuccessfulCompletion(terminalType)
 	return result, reqCtx.Duration().Seconds(), nil
 }
 

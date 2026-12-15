@@ -127,6 +127,9 @@ func resolveLatestRelease(ctx context.Context, client *http.Client, sources []Re
 				continue
 			}
 			release, err = fetchLatestRelease(ctx, client, source.LatestURL)
+			if err == nil && !classifyRelease(release.TagName, channel).Stable {
+				err = fmt.Errorf("release %q does not satisfy stable channel", release.TagName)
+			}
 		case ReleaseChannelPreview:
 			if strings.TrimSpace(source.ReleasesURL) == "" {
 				continue

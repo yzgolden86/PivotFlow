@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -68,9 +69,16 @@ func getTrustedProxies() []string {
 	if v == "none" {
 		return nil
 	}
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
 	var proxies []string
 	for p := range strings.SplitSeq(v, ",") {
 		if p = strings.TrimSpace(p); p != "" {
+			if p == "0.0.0.0/0" || p == "::/0" {
+				log.Print("[WARN] 忽略过于宽泛的可信代理 CIDR，转发头不会被信任")
+				continue
+			}
 			proxies = append(proxies, p)
 		}
 	}
@@ -80,13 +88,45 @@ func getTrustedProxies() []string {
 	return proxies
 }
 
+func listenAddress() string {
+	if address := strings.TrimSpace(os.Getenv("BIND_ADDRESS")); address != "" {
+		return address
+	}
+	port := strings.TrimSpace(os.Getenv("PORT"))
+	if port == "" {
+		port = "8080"
+	}
+	if !strings.HasPrefix(port, ":") {
+		port = ":" + port
+	}
+	if os.Getenv("PIVOTFLOW_CONTAINER") == "1" {
+		return "0.0.0.0" + port
+	}
+	return "127.0.0.1" + port
+}
+
 func main() {
+	if handled, exitCode := runReleaseAssetsCommand(os.Args[1:], WebFS, os.Stdout); handled {
+		os.Exit(exitCode)
+	}
+
 	// 打印启动 Banner
 	version.PrintBanner()
 
 	// 优先读取.env文件
 	if err := godotenv.Load(); err != nil {
 		log.Printf("未找到 .env 文件: %v", err)
+	}
+
+	if len(os.Args) > 1 {
+		flags, err := parseMaintenanceCommand(os.Args[1:])
+		if err != nil {
+			log.Fatalf("维护命令参数无效: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		exitCode := runMaintenanceCommand(ctx, flags, os.Stdout)
+		cancel()
+		os.Exit(exitCode)
 	}
 
 	// 设置Gin运行模式
@@ -96,6 +136,33 @@ func main() {
 
 	// 初始化嵌入的静态资源文件系统
 	app.SetEmbedFS(WebFS, "web")
+	instancePath := strings.TrimSpace(os.Getenv("SQLITE_PATH"))
+	if instancePath == "" {
+		instancePath = filepath.Join("data", "pivotflow.db")
+	}
+	billingPath, err := app.BillingJournalPath()
+	if err != nil {
+		log.Fatalf("计费记录配置失败: %v", err)
+	}
+	outcomePath, err := app.SiteOutcomeJournalPath()
+	if err != nil {
+		log.Fatalf("站点结果记录配置失败: %v", err)
+	}
+	instancePaths := []string{billingPath, outcomePath}
+	if instancePath != ":memory:" && !strings.HasPrefix(strings.ToLower(instancePath), "file:") {
+		instancePaths = append(instancePaths, instancePath)
+	}
+	lockCtx, lockCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	releaseInstance, err := storage.AcquireInstanceLocks(lockCtx, instancePaths...)
+	lockCancel()
+	if err != nil {
+		log.Fatalf("实例数据库正在被其他服务或维护命令使用: %v", err)
+	}
+	defer func() {
+		if err := releaseInstance(); err != nil {
+			log.Printf("[WARN] 释放实例锁失败: %v", err)
+		}
+	}()
 
 	// 使用工厂函数创建存储实例（自动识别MySQL/SQLite）
 	store, err := storage.NewStore()
@@ -106,12 +173,12 @@ func main() {
 	// 渠道仅从数据库管理与读取；不再从本地文件初始化。
 
 	srv := app.NewServer(store)
-	billingPath, err := app.BillingJournalPath()
-	if err != nil {
-		log.Fatalf("计费记录配置失败: %v", err)
-	}
 	if err := srv.EnableDurableBilling(billingPath); err != nil {
 		log.Fatalf("计费恢复失败: %v", err)
+	}
+	outcomeErr := srv.EnableDurableSiteOutcomes(outcomePath)
+	if outcomeErr != nil {
+		log.Printf("[WARN] 站点结果恢复尚未就绪，站点写操作暂停；网关服务继续运行: %v", outcomeErr)
 	}
 	srv.StartModelCatalogSync()
 
@@ -164,13 +231,7 @@ func main() {
 
 	// session清理循环在NewServer中已启动，避免重复启动
 
-	addr := ":8080"
-	if v := os.Getenv("PORT"); v != "" {
-		if !strings.HasPrefix(v, ":") {
-			v = ":" + v
-		}
-		addr = v
-	}
+	addr := listenAddress()
 
 	// 使用http.Server支持优雅关闭
 	// WriteTimeout 动态计算：确保不早于流式/非流式业务总超时
@@ -220,10 +281,20 @@ func main() {
 
 	// 关闭Server后台任务（设置10秒超时）
 	taskShutdownCtx, taskCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer taskCancel()
 
-	if err := srv.Shutdown(taskShutdownCtx); err != nil {
-		log.Printf("Server后台任务关闭错误: %v", err)
+	shutdownErr := srv.Shutdown(taskShutdownCtx)
+	taskCancel()
+	if shutdownErr != nil {
+		finalCtx, finalCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownErr = srv.Shutdown(finalCtx)
+		finalCancel()
+	}
+	if shutdownErr != nil {
+		log.Printf("[ERROR] Server后台任务关闭未完成，拒绝报告优雅关闭或自动重启: %v", shutdownErr)
+		if restartRequested.Load() {
+			log.Println("[ERROR] 已取消自动重启，避免旧实例仍持有未落盘结果时启动第二个进程")
+		}
+		os.Exit(1)
 	}
 
 	log.Println("✅ 服务器已优雅关闭")
@@ -231,6 +302,10 @@ func main() {
 	// 检查是否需要重启
 	if restartRequested.Load() {
 		log.Println("🔄 检测到重启请求，正在重启...")
+		if err := releaseInstance(); err != nil {
+			log.Printf("[ERROR] 释放旧实例锁失败，取消自动重启: %v", err)
+			return
+		}
 		execSelf()
 		// execSelf 不会返回，如果到这里说明重启失败
 		log.Println("[ERROR] 重启失败，程序退出")

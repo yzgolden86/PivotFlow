@@ -121,6 +121,7 @@ func credentialLifecycleFixture(t *testing.T, ctx context.Context, probe *creden
 		store: store, cipher: cipher, baseCtx: ctx, wg: &sync.WaitGroup{}, requestBudget: budget,
 		registry: provider.NewRegistry(provider.NewSub2API(provider.ClientFactory{AllowPrivate: true, Budget: budget})),
 	}
+	configureSiteOutcomeJournalForTest(t, service)
 	t.Cleanup(func() { service.stopTasks(); service.wg.Wait() })
 	site, err := store.CreateSite(ctx, &model.Site{
 		Name: "synthetic-sub2api-audit", Platform: model.SitePlatformSub2API,

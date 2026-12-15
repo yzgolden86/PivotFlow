@@ -45,6 +45,28 @@ func runHandleSuccessResponse(t *testing.T, body string, headers http.Header, is
 	return res, rec.Body.String()
 }
 
+func TestSafeExplicitProtocolFallbackStatus(t *testing.T) {
+	tests := []struct {
+		status int
+		want   bool
+	}{
+		{status: http.StatusBadRequest, want: false},
+		{status: http.StatusUnauthorized, want: false},
+		{status: http.StatusNotFound, want: false},
+		{status: http.StatusMethodNotAllowed, want: false},
+		{status: http.StatusGone, want: true},
+		{status: http.StatusInternalServerError, want: true},
+		{status: http.StatusServiceUnavailable, want: true},
+		{status: 599, want: true},
+		{status: 600, want: false},
+	}
+	for _, test := range tests {
+		if got := isSafeExplicitProtocolFallbackStatus(test.status); got != test.want {
+			t.Errorf("status %d: got %v, want %v", test.status, got, test.want)
+		}
+	}
+}
+
 func TestCodexOAuthRequestUsesRuntimeCredentialAndCodexWireContract(t *testing.T) {
 	srv := newInMemoryServer(t)
 	cfg := &model.Config{
@@ -219,7 +241,8 @@ func TestCodexOAuthNonStreamReassemblesTerminalResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handleSuccessResponse() error = %v", err)
 	}
-	if !result.ResponseCommitted || result.InputTokens != 10 || result.OutputTokens != 2 {
+	if !result.ResponseCommitted || !result.StreamComplete || !result.ProtocolSuccess ||
+		result.InputTokens != 10 || result.OutputTokens != 2 {
 		t.Fatalf("result = %#v", result)
 	}
 	if got := gjson.Get(recorder.Body.String(), "id").String(); got != "resp-1" {
@@ -230,6 +253,37 @@ func TestCodexOAuthNonStreamReassemblesTerminalResponse(t *testing.T) {
 	}
 	if strings.Contains(recorder.Body.String(), "data:") || strings.Contains(recorder.Body.String(), "response.completed") {
 		t.Fatalf("SSE framing leaked to non-stream client: %s", recorder.Body.String())
+	}
+}
+
+func TestCodexOAuthNonStreamIncompleteIsNotProtocolSuccess(t *testing.T) {
+	body := "event: response.output_item.done\n" +
+		`data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg-partial","content":[{"type":"output_text","text":"partial"}]}}` + "\n\n" +
+		"event: response.incomplete\n" +
+		`data: {"type":"response.incomplete","response":{"id":"resp-incomplete","status":"incomplete","output":[]}}` + "\n\n"
+	reqCtx := &requestContext{
+		ctx: context.Background(), startTime: time.Now(), codexOAuthNonStream: true,
+	}
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+	recorder := newRecorder()
+	result, _, err := (&Server{}).handleSuccessResponse(
+		reqCtx, resp, resp.Header.Clone(), recorder, string(protocol.Codex), &streamReadStats{}, nil,
+	)
+	if err != nil {
+		t.Fatalf("handleSuccessResponse() error = %v", err)
+	}
+	if !result.ResponseCommitted || !result.StreamComplete {
+		t.Fatalf("incomplete terminal was not treated as a completed transport: %#v", result)
+	}
+	if result.ProtocolSuccess {
+		t.Fatalf("incomplete terminal incorrectly marked protocol success: %#v", result)
+	}
+	if got := gjson.Get(recorder.Body.String(), "status").String(); got != "incomplete" {
+		t.Fatalf("response status = %q, body=%s", got, recorder.Body.String())
 	}
 }
 
@@ -360,6 +414,69 @@ func TestHandleSuccessResponse_ExtractsUsageFromTextPlainSSE(t *testing.T) {
 
 	if forwardedBody != body {
 		t.Fatalf("unexpected response body forwarded: %q", forwardedBody)
+	}
+}
+
+func TestExplicitProtocolFallbackHintRequiresRejectedAndRecommendedEndpoints(t *testing.T) {
+	tests := []struct {
+		name string
+		body []byte
+		path string
+		want bool
+	}{
+		{name: "Responses disabled and Chat explicitly recommended", body: []byte(`{"type":"error","error":{"message":"本站已停用 /v1/responses 接口，请改用 /v1/chat/completions"}}`), path: "/v1/responses", want: true},
+		{name: "Chat disabled and Responses explicitly recommended", body: []byte(`{"error":"本站已停用 /v1/chat/completions 接口，请改用 /v1/responses（Responses API），例如 Codex CLI 或在客户端里把接口类型选为 Responses。"}`), path: "/v1/chat/completions", want: true},
+		{name: "ordinary request validation", body: []byte(`{"error":{"message":"input is required"}}`), path: "/v1/responses"},
+		{name: "disabled unrelated route", body: []byte(`{"error":"本站已停用 /v1/embeddings，请改用 /v1/responses"}`), path: "/v1/responses"},
+		{name: "hint does not name current route", body: []byte(`{"error":"本站已停用 /v1/messages，请改用 /v1/responses"}`), path: "/v1/responses"},
+		{name: "missing recommendation", body: []byte(`{"error":"本站已停用 /v1/responses 接口"}`), path: "/v1/responses"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := explicitProtocolFallbackHint(tc.body, tc.path); got != tc.want {
+				t.Fatalf("explicitProtocolFallbackHint(%s,%q)=%v want %v", tc.path, tc.body, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsResponsesModelUnsupportedError(t *testing.T) {
+	if !isResponsesModelUnsupportedError([]byte(`{"error":{"code":"RESPONSES_MODEL_NOT_SUPPORTED","message":"当前模型不支持 Responses API：synthetic-model"}}`)) {
+		t.Fatal("model-scoped Responses rejection was not recognized")
+	}
+	if !isResponsesModelUnsupportedError([]byte(`{"type":"response.failed","response":{"error":{"code":"RESPONSES_MODEL_NOT_SUPPORTED","message":"model does not support responses"}}}`)) {
+		t.Fatal("nested streaming response.failed rejection was not recognized")
+	}
+	if !isResponsesModelUnsupportedError([]byte(`{"code":"RESPONSES_MODEL_NOT_SUPPORTED","message":"model does not support responses"}`)) {
+		t.Fatal("top-level Responses model rejection was not recognized")
+	}
+	if !isResponsesModelUnsupportedError([]byte(`{"error":"模型不支持 Responses API"}`)) {
+		t.Fatal("string-form Responses model rejection was not recognized")
+	}
+	if !isResponsesModelUnsupportedError([]byte(`{"error":"RESPONSES_MODEL_NOT_SUPPORTED"}`)) {
+		t.Fatal("string-form Responses model error code was not recognized")
+	}
+	if isResponsesModelUnsupportedError([]byte(`{"error":{"code":"endpoint_disabled","message":"Responses endpoint disabled"}}`)) {
+		t.Fatal("endpoint-wide rejection was incorrectly classified as model-scoped")
+	}
+	if isResponsesModelUnsupportedError([]byte(`invalid request: prompt contained RESPONSES_MODEL_NOT_SUPPORTED`)) {
+		t.Fatal("an unstructured body mentioning the error code must not be treated as a structured model rejection")
+	}
+}
+
+func TestIsResponsesEndpointUnsupportedError(t *testing.T) {
+	for _, body := range [][]byte{
+		[]byte(`{"type":"response.failed","response":{"error":{"code":"endpoint_disabled","message":"Responses endpoint is disabled"}}}`),
+		[]byte(`{"code":"ENDPOINT_DISABLED","message":"Responses endpoint is disabled"}`),
+		[]byte(`{"error":{"code":"endpoint_disabled","message":"Responses endpoint is disabled"}}`),
+		[]byte(`{"error":"endpoint_disabled"}`),
+	} {
+		if !isResponsesEndpointUnsupportedError(body) {
+			t.Fatalf("structured Responses endpoint rejection was not recognized: %s", body)
+		}
+	}
+	if isResponsesEndpointUnsupportedError([]byte(`{"error":{"code":"model_not_found","message":"model missing"}}`)) {
+		t.Fatal("an ordinary model error was incorrectly classified as endpoint-wide rejection")
 	}
 }
 

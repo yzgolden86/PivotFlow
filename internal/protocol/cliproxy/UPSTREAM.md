@@ -55,6 +55,26 @@ including canonical Anthropic JSON/SSE non-stream responses, terminal SSE
 events, cross-chunk tool arguments, reasoning/signature propagation, usage
 details, and mixed Chat Completions/Responses ingress handling.
 
+Chat-to-Responses option preservation is implemented outside this snapshot in
+`internal/protocol/builtin/openai_responses_options.go`. The adapter restores
+temperature, top-p, token limits, parallel tool-call preference and supported
+request metadata after the fixed converter runs. It maps Chat token limits to
+`max_output_tokens` and JSON-object format to `text.format`. Controls that cannot
+be represented, including stop sequences, seed, multiple choices and named
+participants, reject the conversion instead of disappearing. Automatic routing
+uses native Chat for those requests before consulting learned URL capabilities;
+that request-specific choice cannot teach a reusable protocol capability.
+Explicit Responses-only routes return a conversion error when required controls
+cannot be preserved. Codex OAuth applies its separate runtime restrictions above
+this adapter and rejects Chat limits that its wire contract would remove.
+The synchronized commit and converter sources are unchanged by this adaptation.
+
+The local `common/anthropic_response.go` normalizer also accepts complete SSE
+transcripts for non-stream requests. It requires a single message start and stop,
+a nonempty stop reason, and no substantive events after the stop. Truncated SSE
+must not become a successful JSON completion. Heartbeats and an optional trailing
+`[DONE]` remain accepted; native JSON normalization is unchanged by this check.
+
 The synchronized tests keep their upstream behavior coverage, with only these
 documented adaptations:
 
@@ -70,8 +90,11 @@ documented adaptations:
   `prompt_tokens_details.cached_creation_tokens` in both streaming and
   non-streaming responses, and does not expose Codex encrypted reasoning
   carriers; readable reasoning summaries remain available as `reasoning_content`.
-- Codex-to-Gemini requests keep the caller's `stream` flag and do not force
-  `reasoning.summary`.
+- Gemini-to-Responses requests (`ConvertGeminiRequestToCodex`) keep the caller's
+  `stream` flag and explicitly request `reasoning.summary=auto`, because the
+  upstream runtime summary applier is excluded from this snapshot.
+- Responses-to-Gemini requests (`ConvertOpenAIResponsesRequestToGemini`) do not
+  inject Responses `stream`, `reasoning`, or `include` controls into Gemini JSON.
 - OpenAI Chat Completions-to-Responses streaming synthesizes a terminal choice
   when `[DONE]` arrives without `finish_reason`, so item-level done events are
   emitted before `response.completed`; upstream `fork/v8.61.0` emits only the
@@ -80,7 +103,9 @@ documented adaptations:
   `web_search` tool while preserving its search context and user location.
 - Claude-to-Codex keeps top-level system text in `instructions`, supports the
   broader PivotFlow URL/file/redacted-thinking input shapes, and omits an empty
-  `input` array for instructions-only requests.
+  `input` array for instructions-only requests. It preserves the caller's `stream`
+  argument so API-key Responses upstreams can return native non-stream JSON;
+  Codex OAuth's forced streaming remains a separate proxy transport contract.
 - Claude-to-Gemini preserves an absent adaptive effort and performs the
   excluded runtime `ApplyThinking` level normalization inline: exact target
   levels are retained, unsupported valid levels are clamped to the nearest
@@ -94,6 +119,18 @@ documented adaptations:
   upstream.
 - Gemini signature sanitization keeps upstream signature ownership and parallel
   function-call semantics without importing its runtime debug logger.
+- Gemini schema cleanup retains the fixed upstream name-map classification for
+  `properties`, `patternProperties`, `dependentSchemas`, `$defs`, and `definitions`.
+  A schema under an author-chosen property named `properties` must still be
+  cleaned, while keyword-shaped author parameter names remain present. Local
+  regression tests cover the public cleaners and all three request protocols
+  translated to Gemini; this restores behavior omitted from the local snapshot.
+
+- Responses-to-Gemini function outputs preserve structured array blocks. An
+  `input_image` with a base64 image data URL becomes a separate inline data
+  part immediately after its matching function response, in the same order as
+  Claude tool images. `TestResponsesGeminiToolOutputParts` covers the local
+  contract from the fixed Codex image-tool replay on 2026-12-15.
 
 ## Updating from CLIProxyAPI
 

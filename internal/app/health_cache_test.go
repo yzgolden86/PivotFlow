@@ -91,11 +91,11 @@ func TestHealthCache_UpdateAndLoop(t *testing.T) {
 	}
 }
 
-func TestHealthCache_StartSkipsWhenInvalidOrDisabled(t *testing.T) {
+func TestHealthCache_StartSkipsWhenInvalid(t *testing.T) {
 	_, store, cleanup := setupAdminTestServer(t)
 	defer cleanup()
 
-	t.Run("disabled", func(t *testing.T) {
+	t.Run("disabled invalid config", func(t *testing.T) {
 		var wg sync.WaitGroup
 		var isShuttingDown atomic.Bool
 		stopCh := make(chan struct{})

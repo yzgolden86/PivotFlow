@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"container/list"
+	"math"
 	"net/http"
 	"sync"
 	"time"
@@ -22,25 +23,33 @@ type requestCacheConfig struct {
 }
 
 type requestCacheStats struct {
-	Entries                int               `json:"entries"`
-	Bytes                  int               `json:"bytes"`
-	ExpiredEntries         int               `json:"expired_entries"`
-	Captures               int               `json:"captures"`
-	CaptureBytes           int               `json:"capture_bytes"`
-	Lookups                uint64            `json:"lookups"`
-	Hits                   uint64            `json:"hits"`
-	Misses                 uint64            `json:"misses"`
-	Refreshes              uint64            `json:"refreshes"`
-	Bypasses               uint64            `json:"bypasses"`
-	Stored                 uint64            `json:"stored"`
-	Expired                uint64            `json:"expired"`
-	Evicted                uint64            `json:"evicted"`
-	Rejected               uint64            `json:"rejected"`
-	Clears                 uint64            `json:"clears"`
-	Invalidations          map[string]uint64 `json:"invalidations"`
-	Reasons                map[string]uint64 `json:"reasons"`
-	LastInvalidationReason string            `json:"last_invalidation_reason"`
-	LastInvalidationAt     int64             `json:"last_invalidation_at"`
+	Entries                   int               `json:"entries"`
+	Bytes                     int               `json:"bytes"`
+	ExpiredEntries            int               `json:"expired_entries"`
+	Captures                  int               `json:"captures"`
+	CaptureBytes              int               `json:"capture_bytes"`
+	Requests                  uint64            `json:"requests"`
+	Eligible                  uint64            `json:"eligible"`
+	Lookups                   uint64            `json:"lookups"`
+	Hits                      uint64            `json:"hits"`
+	Misses                    uint64            `json:"misses"`
+	Refreshes                 uint64            `json:"refreshes"`
+	Bypasses                  uint64            `json:"bypasses"`
+	Stored                    uint64            `json:"stored"`
+	Expired                   uint64            `json:"expired"`
+	Evicted                   uint64            `json:"evicted"`
+	Rejected                  uint64            `json:"rejected"`
+	Clears                    uint64            `json:"clears"`
+	SavedLatencyMs            int64             `json:"saved_latency_ms"`
+	SavedCostMicroUSD         int64             `json:"saved_cost_micro_usd"`
+	SavingsLatencyHits        uint64            `json:"savings_latency_hits"`
+	SavingsLatencyUnknownHits uint64            `json:"savings_latency_unknown_hits"`
+	SavingsCostHits           uint64            `json:"savings_cost_hits"`
+	SavingsCostUnknownHits    uint64            `json:"savings_cost_unknown_hits"`
+	Invalidations             map[string]uint64 `json:"invalidations"`
+	Reasons                   map[string]uint64 `json:"reasons"`
+	LastInvalidationReason    string            `json:"last_invalidation_reason"`
+	LastInvalidationAt        int64             `json:"last_invalidation_at"`
 }
 
 type requestCacheSnapshot struct {
@@ -67,12 +76,23 @@ type requestCacheTicket struct {
 }
 
 type requestCacheEntry struct {
-	key         [32]byte
-	channelID   int64
-	fingerprint [32]byte
-	contentType string
-	body        []byte
-	expires     time.Time
+	key              [32]byte
+	channelID        int64
+	fingerprint      [32]byte
+	contentType      string
+	body             []byte
+	expires          time.Time
+	fillDuration     time.Duration
+	fillCostMicroUSD int64
+	fillCostKnown    bool
+}
+
+// requestCacheFillObservation is the measured evidence from the upstream fill
+// that produced a retained response. Savings are only credited on delivered
+// hits and only from this frozen evidence.
+type requestCacheFillObservation struct {
+	Duration time.Duration
+	Cost     *requestCostSnapshot
 }
 
 // All cache bodies and diagnostic maps stay private. Lookups clone body bytes;
@@ -193,7 +213,7 @@ func (c *requestCache) lookup(ticket *requestCacheTicket, candidates []*model.Co
 	return nil, reason
 }
 
-func (c *requestCache) put(ticket *requestCacheTicket, cfg *model.Config, contentType string, body []byte, now time.Time) bool {
+func (c *requestCache) put(ticket *requestCacheTicket, cfg *model.Config, contentType string, body []byte, now time.Time, observations ...requestCacheFillObservation) bool {
 	fingerprint, valid := requestCacheChannelFingerprint(cfg)
 	if cfg == nil || !valid {
 		c.reject("channel_changed")
@@ -230,8 +250,16 @@ func (c *requestCache) put(ticket *requestCacheTicket, cfg *model.Config, conten
 		c.removeLocked(c.order.Back())
 		c.metrics.Evicted++
 	}
+	var observation requestCacheFillObservation
+	if len(observations) > 0 {
+		observation = observations[0]
+	}
 	entry := &requestCacheEntry{key: ticket.key, channelID: cfg.ID, fingerprint: fingerprint, contentType: contentType,
-		body: bytes.Clone(body), expires: now.Add(time.Duration(c.config.TTLSeconds) * time.Second)}
+		body: bytes.Clone(body), expires: now.Add(time.Duration(c.config.TTLSeconds) * time.Second),
+		fillDuration: max(0, observation.Duration)}
+	if micro, ok := requestCacheCostMicroUSD(observation.Cost); ok {
+		entry.fillCostMicroUSD, entry.fillCostKnown = micro, true
+	}
 	c.entries[ticket.key] = c.order.PushFront(entry)
 	c.payloadBytes += len(body)
 	c.metrics.Stored++
@@ -305,11 +333,85 @@ func (c *requestCache) reject(reason string) {
 	c.reasonLocked(reason)
 }
 
-func (c *requestCache) deliveredHit() {
+func (c *requestCache) deliveredHit(entry *requestCacheEntry, hitDuration time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.metrics.Hits++
 	c.reasonLocked("reused")
+	if entry != nil && entry.fillDuration > 0 {
+		if saved := entry.fillDuration - hitDuration; saved > 0 {
+			if milliseconds := saved.Milliseconds(); milliseconds > 0 {
+				c.metrics.SavedLatencyMs = saturatingAddInt64(c.metrics.SavedLatencyMs, milliseconds)
+				c.metrics.SavingsLatencyHits++
+			} else {
+				c.metrics.SavingsLatencyUnknownHits++
+			}
+		} else {
+			c.metrics.SavingsLatencyUnknownHits++
+		}
+	} else {
+		c.metrics.SavingsLatencyUnknownHits++
+	}
+	if entry != nil && entry.fillCostKnown {
+		c.metrics.SavedCostMicroUSD = saturatingAddInt64(c.metrics.SavedCostMicroUSD, entry.fillCostMicroUSD)
+		c.metrics.SavingsCostHits++
+	} else {
+		c.metrics.SavingsCostUnknownHits++
+	}
+}
+
+func (c *requestCache) observeRequest() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.metrics.Requests++
+	c.mu.Unlock()
+}
+
+func (c *requestCache) markEligible() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.metrics.Eligible++
+	c.mu.Unlock()
+}
+
+func requestCacheCostMicroUSD(snapshot *requestCostSnapshot) (int64, bool) {
+	if snapshot == nil {
+		return 0, false
+	}
+	switch snapshot.status {
+	case model.CostStatusEstimated, model.CostStatusZeroPrice, model.CostStatusLocalFree:
+	default:
+		return 0, false
+	}
+	effective := effectiveCost(snapshot.cost, snapshot.multiplier, snapshot.source)
+	if !model.IsValidCostAmount(effective) {
+		return 0, false
+	}
+	if effective == 0 {
+		if snapshot.status == model.CostStatusZeroPrice || snapshot.status == model.CostStatusLocalFree {
+			return 0, true
+		}
+		return 0, false
+	}
+	micro := math.Round(effective * 1_000_000)
+	if math.IsNaN(micro) || math.IsInf(micro, 0) || micro <= 0 || micro > math.MaxInt64 {
+		return 0, false
+	}
+	return int64(micro), true
+}
+
+func saturatingAddInt64(current, delta int64) int64 {
+	if delta <= 0 {
+		return current
+	}
+	if current > math.MaxInt64-delta {
+		return math.MaxInt64
+	}
+	return current + delta
 }
 
 func (c *requestCache) stats(now time.Time) requestCacheStats {
@@ -354,7 +456,11 @@ func (s *Server) invalidateRequestCache(reason string) {
 // Only the explicitly chosen requests enter a cache lease. All bypasses retain
 // normal proxy semantics and never allocate response capture buffers.
 func (s *Server) beginRequestCache(req *http.Request, incoming incomingRequest, tokenHash string, tokenID int64, clientProtocol protocol.Protocol) (*requestCacheTicket, string) {
-	if s.requestCache == nil || !s.requestCache.config.Enabled {
+	if s.requestCache == nil {
+		return nil, "disabled"
+	}
+	s.requestCache.observeRequest()
+	if !s.requestCache.config.Enabled {
 		s.requestCache.bypass("disabled")
 		return nil, "disabled"
 	}

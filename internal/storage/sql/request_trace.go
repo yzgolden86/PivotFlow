@@ -23,20 +23,26 @@ const (
 	maxRequestTraceEndpointLength = 512
 	maxRequestTraceCodeLength     = 64
 	maxRequestTraceCounter        = 1_000_000
+	maxRequestQualitySamples      = 2000
+	maxRequestQualityGroups       = 12
 )
 
 const requestTraceInsertColumns = `INSERT INTO request_traces(
 	request_id, started_at, auth_token_id, model, client_protocol, transport,
 	is_streaming, final_status, outcome, duration, wait_duration, attempt_count,
 	upstream_attempt_count, upstream_success_count, truncated, cache_status,
-	cache_reason, actual_model, channel_id, channel_name, attempts_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	cache_reason, quality_version, first_upstream_outcome, upstream_401_count,
+	upstream_429_count, upstream_timeout_count, upstream_ttfb_seconds,
+	client_ttft_seconds, actual_model, channel_id, channel_name, attempts_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 const requestTraceSummaryColumns = `
 	request_id, started_at, auth_token_id, model, client_protocol, transport,
 	is_streaming, final_status, outcome, duration, wait_duration, attempt_count,
 	upstream_attempt_count, upstream_success_count, truncated, cache_status,
-	cache_reason, actual_model, channel_id, channel_name`
+	cache_reason, quality_version, first_upstream_outcome, upstream_401_count,
+	upstream_429_count, upstream_timeout_count, upstream_ttfb_seconds,
+	client_ttft_seconds, actual_model, channel_id, channel_name`
 
 var validRequestTraceRetryCodes = map[string]struct{}{
 	"none":          {},
@@ -138,6 +144,43 @@ func NormalizeRequestTraceForStorage(trace *model.RequestTrace) (*model.RequestT
 			return nil, err
 		}
 	}
+	if clone.QualityVersion < 0 || clone.QualityVersion > 1 {
+		return nil, fmt.Errorf("request trace quality_version %d is unsupported", clone.QualityVersion)
+	}
+	clone.FirstUpstreamOutcome = strings.TrimSpace(clone.FirstUpstreamOutcome)
+	switch clone.QualityVersion {
+	case 0:
+		if clone.FirstUpstreamOutcome != "" {
+			return nil, fmt.Errorf("legacy request trace quality must not claim a first upstream outcome")
+		}
+	case 1:
+		switch clone.FirstUpstreamOutcome {
+		case "none", "success", "error", "canceled", "capability":
+		default:
+			return nil, fmt.Errorf("request trace first_upstream_outcome %q is invalid", clone.FirstUpstreamOutcome)
+		}
+	}
+	for name, value := range map[string]int{
+		"upstream_401_count":     clone.Upstream401Count,
+		"upstream_429_count":     clone.Upstream429Count,
+		"upstream_timeout_count": clone.UpstreamTimeoutCount,
+	} {
+		if err := validateRequestTraceCount(value, name); err != nil {
+			return nil, err
+		}
+	}
+	if err := validateRequestTraceDuration(clone.UpstreamTTFBSeconds, "upstream_ttfb_seconds"); err != nil {
+		return nil, err
+	}
+	if err := validateRequestTraceDuration(clone.ClientTTFTSeconds, "client_ttft_seconds"); err != nil {
+		return nil, err
+	}
+	if clone.Upstream401Count+clone.Upstream429Count > clone.UpstreamAttemptCount {
+		return nil, fmt.Errorf("request trace auth/rate-limit counts exceed upstream attempts")
+	}
+	if clone.UpstreamTimeoutCount > clone.UpstreamAttemptCount {
+		return nil, fmt.Errorf("request trace timeout count exceeds upstream attempts")
+	}
 
 	storedAttempts := trace.Attempts
 	if len(storedAttempts) > maxStoredRequestAttempts {
@@ -160,6 +203,9 @@ func NormalizeRequestTraceForStorage(trace *model.RequestTrace) (*model.RequestT
 		}
 		if attempt.StartedAt < 0 {
 			return nil, fmt.Errorf("request trace attempt %d started_at must be non-negative", i)
+		}
+		if attempt.HTTPStatusCode != 0 && (attempt.HTTPStatusCode < 100 || attempt.HTTPStatusCode > 599) {
+			return nil, fmt.Errorf("request trace attempt %d HTTP status is invalid", i)
 		}
 		if err := validateRequestTraceDuration(attempt.Duration, fmt.Sprintf("attempts[%d].duration", i)); err != nil {
 			return nil, err
@@ -382,6 +428,13 @@ func requestTraceInsertArgs(trace *model.RequestTrace, attemptsJSON string) []an
 		boolAsInt(trace.Truncated),
 		trace.CacheStatus,
 		trace.CacheReason,
+		trace.QualityVersion,
+		trace.FirstUpstreamOutcome,
+		trace.Upstream401Count,
+		trace.Upstream429Count,
+		trace.UpstreamTimeoutCount,
+		trace.UpstreamTTFBSeconds,
+		trace.ClientTTFTSeconds,
 		trace.ActualModel,
 		trace.ChannelID,
 		trace.ChannelName,
@@ -456,6 +509,13 @@ func scanRequestTraceSummary(scanner interface {
 		&truncated,
 		&trace.CacheStatus,
 		&trace.CacheReason,
+		&trace.QualityVersion,
+		&trace.FirstUpstreamOutcome,
+		&trace.Upstream401Count,
+		&trace.Upstream429Count,
+		&trace.UpstreamTimeoutCount,
+		&trace.UpstreamTTFBSeconds,
+		&trace.ClientTTFTSeconds,
 		&trace.ActualModel,
 		&trace.ChannelID,
 		&trace.ChannelName,
@@ -507,6 +567,13 @@ func (s *SQLStore) GetRequestTrace(ctx context.Context, id string, authTokenID *
 		&truncated,
 		&trace.CacheStatus,
 		&trace.CacheReason,
+		&trace.QualityVersion,
+		&trace.FirstUpstreamOutcome,
+		&trace.Upstream401Count,
+		&trace.Upstream429Count,
+		&trace.UpstreamTimeoutCount,
+		&trace.UpstreamTTFBSeconds,
+		&trace.ClientTTFTSeconds,
 		&trace.ActualModel,
 		&trace.ChannelID,
 		&trace.ChannelName,
@@ -699,6 +766,271 @@ func (s *SQLStore) GetRequestTraceStats(
 		return nil, fmt.Errorf("aggregate request trace stats: %w", err)
 	}
 	return &stats, nil
+}
+
+const requestTraceQualityCounterColumns = `
+	COUNT(*),
+	COALESCE(SUM(CASE WHEN quality_version >= 1 THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN quality_version >= 1 AND first_upstream_outcome = 'success' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN quality_version >= 1 AND first_upstream_outcome IN ('error', 'capability') THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN quality_version >= 1 AND first_upstream_outcome = 'canceled' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN quality_version >= 1 AND first_upstream_outcome = 'none' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN quality_version >= 1 AND outcome = 'success'
+		AND first_upstream_outcome IN ('error', 'capability') THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN outcome = 'success' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN outcome = 'error' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN quality_version >= 1 THEN upstream_401_count ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN quality_version >= 1 THEN upstream_429_count ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN quality_version >= 1 THEN upstream_timeout_count ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN cache_status = 'hit' AND cache_reason = 'reused' AND outcome = 'success' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN upstream_attempt_count = 0 THEN 1 ELSE 0 END), 0)`
+
+type requestTraceQualityCounters struct {
+	requests               int64
+	knownRequests          int64
+	firstAttemptSuccesses  int64
+	firstAttemptFailures   int64
+	firstAttemptCanceled   int64
+	firstAttemptNoUpstream int64
+	recoveredRequests      int64
+	finalSuccesses         int64
+	finalErrors            int64
+	finalCanceled          int64
+	upstream401            int64
+	upstream429            int64
+	upstreamTimeouts       int64
+	cacheHits              int64
+	noUpstreamRequests     int64
+}
+
+func requestTraceQualityCounterTargets(counters *requestTraceQualityCounters) []any {
+	return []any{
+		&counters.requests,
+		&counters.knownRequests,
+		&counters.firstAttemptSuccesses,
+		&counters.firstAttemptFailures,
+		&counters.firstAttemptCanceled,
+		&counters.firstAttemptNoUpstream,
+		&counters.recoveredRequests,
+		&counters.finalSuccesses,
+		&counters.finalErrors,
+		&counters.finalCanceled,
+		&counters.upstream401,
+		&counters.upstream429,
+		&counters.upstreamTimeouts,
+		&counters.cacheHits,
+		&counters.noUpstreamRequests,
+	}
+}
+
+func (c requestTraceQualityCounters) applyToQuality(quality *model.RequestTraceQuality) {
+	quality.Requests = c.requests
+	quality.KnownRequests = c.knownRequests
+	quality.UnknownRequests = c.requests - c.knownRequests
+	quality.FirstAttemptSuccesses = c.firstAttemptSuccesses
+	quality.FirstAttemptFailures = c.firstAttemptFailures
+	quality.FirstAttemptCanceled = c.firstAttemptCanceled
+	quality.FirstAttemptNoUpstream = c.firstAttemptNoUpstream
+	quality.RecoveredRequests = c.recoveredRequests
+	quality.FinalSuccesses = c.finalSuccesses
+	quality.FinalErrors = c.finalErrors
+	quality.FinalCanceled = c.finalCanceled
+	quality.Upstream401 = c.upstream401
+	quality.Upstream429 = c.upstream429
+	quality.UpstreamTimeouts = c.upstreamTimeouts
+	quality.CacheHits = c.cacheHits
+	quality.NoUpstreamRequests = c.noUpstreamRequests
+}
+
+func (c requestTraceQualityCounters) applyToGroup(group *model.RequestTraceQualityGroup) {
+	group.Requests = c.requests
+	group.KnownRequests = c.knownRequests
+	group.FirstAttemptSuccesses = c.firstAttemptSuccesses
+	group.FirstAttemptFailures = c.firstAttemptFailures
+	group.FirstAttemptCanceled = c.firstAttemptCanceled
+	group.FirstAttemptNoUpstream = c.firstAttemptNoUpstream
+	group.RecoveredRequests = c.recoveredRequests
+	group.FinalSuccesses = c.finalSuccesses
+	group.FinalErrors = c.finalErrors
+	group.FinalCanceled = c.finalCanceled
+	group.Upstream401 = c.upstream401
+	group.Upstream429 = c.upstream429
+	group.UpstreamTimeouts = c.upstreamTimeouts
+	group.CacheHits = c.cacheHits
+	group.NoUpstreamRequests = c.noUpstreamRequests
+}
+
+// GetRequestTraceQuality aggregates only scalar evidence from persisted
+// summaries. The time range and filters bound the counters; latency samples
+// have an additional hard limit so this API never expands an unbounded timeline.
+func (s *SQLStore) GetRequestTraceQuality(
+	ctx context.Context,
+	since, until time.Time,
+	filter *model.RequestTraceFilter,
+) (*model.RequestTraceQuality, error) {
+	sinceMs, untilMs := requestTraceTimeBounds(since, until)
+	applyRange := func(qb *QueryBuilder) {
+		qb.Where("started_at >= ?", sinceMs)
+		qb.Where("started_at <= ?", untilMs)
+		s.applyRequestTraceFilter(qb, filter)
+	}
+
+	counterQB := NewQueryBuilder(`SELECT ` + requestTraceQualityCounterColumns + ` FROM request_traces`)
+	applyRange(counterQB)
+	counterQuery, counterArgs := counterQB.Build()
+	var counters requestTraceQualityCounters
+	if err := s.QueryRowContext(ctx, counterQuery, counterArgs...).
+		Scan(requestTraceQualityCounterTargets(&counters)...); err != nil {
+		return nil, fmt.Errorf("aggregate request trace quality: %w", err)
+	}
+	quality := &model.RequestTraceQuality{
+		Latency:    model.RequestTraceLatency{SampleLimit: maxRequestQualitySamples},
+		GroupLimit: maxRequestQualityGroups,
+		Groups:     make([]model.RequestTraceQualityGroup, 0, maxRequestQualityGroups),
+	}
+	counters.applyToQuality(quality)
+
+	latency, err := s.getRequestTraceQualityLatency(ctx, sinceMs, untilMs, filter, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	quality.Latency = latency
+
+	groupQB := NewQueryBuilder(`SELECT model, client_protocol, ` + requestTraceQualityCounterColumns + `
+		FROM request_traces`)
+	applyRange(groupQB)
+	groupQuery, groupArgs := groupQB.BuildWithSuffix(`
+		GROUP BY model, client_protocol
+		ORDER BY COUNT(*) DESC, model ASC, client_protocol ASC
+		LIMIT ?`)
+	groupArgs = append(groupArgs, maxRequestQualityGroups+1)
+	rows, err := s.QueryContext(ctx, groupQuery, groupArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("group request trace quality: %w", err)
+	}
+	for rows.Next() {
+		var group model.RequestTraceQualityGroup
+		var groupCounters requestTraceQualityCounters
+		targets := []any{&group.Model, &group.ClientProtocol}
+		targets = append(targets, requestTraceQualityCounterTargets(&groupCounters)...)
+		if err := rows.Scan(targets...); err != nil {
+			return nil, fmt.Errorf("scan request trace quality group: %w", err)
+		}
+		if len(quality.Groups) == maxRequestQualityGroups {
+			quality.GroupsTruncated = true
+			continue
+		}
+		groupCounters.applyToGroup(&group)
+		quality.Groups = append(quality.Groups, group)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("iterate request trace quality groups: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close request trace quality groups: %w", err)
+	}
+	for index := range quality.Groups {
+		group := &quality.Groups[index]
+		groupLatency, err := s.getRequestTraceQualityLatency(
+			ctx,
+			sinceMs,
+			untilMs,
+			filter,
+			stringPointer(group.Model),
+			stringPointer(group.ClientProtocol),
+		)
+		if err != nil {
+			return nil, err
+		}
+		group.Latency = groupLatency
+	}
+	return quality, nil
+}
+
+func (s *SQLStore) getRequestTraceQualityLatency(
+	ctx context.Context,
+	sinceMs, untilMs int64,
+	filter *model.RequestTraceFilter,
+	exactModel, exactProtocol *string,
+) (model.RequestTraceLatency, error) {
+	qb := NewQueryBuilder(`SELECT outcome, duration, upstream_ttfb_seconds, client_ttft_seconds
+		FROM request_traces`).
+		Where("started_at >= ?", sinceMs).
+		Where("started_at <= ?", untilMs).
+		Where("quality_version >= 1")
+	s.applyRequestTraceFilter(qb, filter)
+	if exactModel != nil {
+		qb.Where(exactTextEqual(s.driverName, "model"), *exactModel)
+	}
+	if exactProtocol != nil {
+		qb.Where(exactTextEqual(s.driverName, "client_protocol"), *exactProtocol)
+	}
+	query, args := qb.BuildWithSuffix("ORDER BY started_at DESC, request_id DESC LIMIT ?")
+	args = append(args, maxRequestQualitySamples+1)
+	rows, err := s.QueryContext(ctx, query, args...)
+	if err != nil {
+		return model.RequestTraceLatency{}, fmt.Errorf("query request trace quality latency: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	successDurations := make([]float64, 0, maxRequestQualitySamples)
+	upstreamTTFB := make([]float64, 0, maxRequestQualitySamples)
+	clientTTFT := make([]float64, 0, maxRequestQualitySamples)
+	rowCount := 0
+	for rows.Next() {
+		var outcome string
+		var duration, ttfb, ttft float64
+		if err := rows.Scan(&outcome, &duration, &ttfb, &ttft); err != nil {
+			return model.RequestTraceLatency{}, fmt.Errorf("scan request trace quality latency: %w", err)
+		}
+		rowCount++
+		if rowCount > maxRequestQualitySamples {
+			continue
+		}
+		if outcome == "success" {
+			successDurations = append(successDurations, duration)
+			if ttfb > 0 {
+				upstreamTTFB = append(upstreamTTFB, ttfb)
+			}
+			if ttft > 0 {
+				clientTTFT = append(clientTTFT, ttft)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return model.RequestTraceLatency{}, fmt.Errorf("iterate request trace quality latency: %w", err)
+	}
+	return model.RequestTraceLatency{
+		SampleLimit:     maxRequestQualitySamples,
+		Truncated:       rowCount > maxRequestQualitySamples,
+		SuccessDuration: requestTracePercentiles(successDurations),
+		UpstreamTTFB:    requestTracePercentiles(upstreamTTFB),
+		ClientTTFT:      requestTracePercentiles(clientTTFT),
+	}, nil
+}
+
+func requestTracePercentiles(values []float64) model.RequestTracePercentiles {
+	result := model.RequestTracePercentiles{Samples: int64(len(values))}
+	if len(values) == 0 {
+		return result
+	}
+	sort.Float64s(values)
+	pick := func(percentile float64) *float64 {
+		index := int(math.Ceil(percentile*float64(len(values)))) - 1
+		index = max(0, min(index, len(values)-1))
+		value := values[index]
+		return &value
+	}
+	result.P50 = pick(0.50)
+	result.P90 = pick(0.90)
+	result.P95 = pick(0.95)
+	return result
+}
+
+func stringPointer(value string) *string {
+	return &value
 }
 
 // CleanupRequestTracesBefore deletes summaries older than cutoff in bounded

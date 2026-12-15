@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -415,6 +416,9 @@ func newInMemoryServerWithSettings(t testing.TB, settings map[string]string) *Se
 	}
 
 	srv := NewServer(store)
+	if err := srv.EnableDurableSiteOutcomes(filepath.Join(t.TempDir(), "site-outcomes.db")); err != nil {
+		t.Fatal(err)
+	}
 	srv.client = newTestHTTPClient()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

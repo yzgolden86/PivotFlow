@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarCheck2, ExternalLink, History, Info, Play, RefreshCw, Users } from 'lucide-react'
-import { getCheckinAttemptsBatch, getSiteInventory, peekCheckinAttempts, peekSiteInventory } from '../api'
+import { CalendarCheck2, CheckCheck, ExternalLink, History, Info, Play, RefreshCw, Search, Users } from 'lucide-react'
+import { getCheckinAttemptsBatch, getSiteInventory, peekCheckinAttempts, peekSiteInventory, recoverCheckinAttempt } from '../api'
 import type { CheckinAttempt, Site, SiteAccount } from '../types'
 import { currencySymbol, EmptyState, formatMoneyIn, formatNumber, formatTime, moneyDigits, OperationNotice, PageHeader } from './shared'
-import { siteErrorMessage, StatusBadge } from './siteShared'
+import { Modal, siteErrorMessage, StatusBadge } from './siteShared'
 import { checkinActionAvailability, needsCredentialRecovery, siteCheckinMethodHint } from './siteCheckinMethod'
 import { browserTimezone, checkinScheduleDetail, checkinScheduleTitle } from './siteCheckinSchedule'
 import { executeSiteAccountTask, siteTaskRunner, siteTaskTarget } from '../siteTasks'
@@ -16,8 +16,11 @@ import OperationDetails from '../components/OperationDetails'
 import useReadSnapshot from '../components/useReadSnapshot'
 import ReadFeedback from '../components/ReadFeedback'
 import { createReadRefreshGate } from './checkinReadLifecycle'
+import { checkinDayForTimezone, checkinRecoveryFeedback, isIdentifiedUnknownCheckin } from '../checkinRecovery'
 
 type CheckinView = 'accounts' | 'history'
+type CheckinRecoveryAction = 'recheck' | 'confirm_checked'
+type CheckinRecoveryTarget = { attempt: CheckinAttempt; account: SiteAccount; site?: Site }
 
 // 浏览器时区只取一次：会话中不会变化，而列表里每一行都要拿它做比较。
 const LOCAL_TIMEZONE = browserTimezone()
@@ -43,10 +46,48 @@ export default function CheckinsPage() {
   const [noticeTone, setNoticeTone] = useState<NoticeTone>('success')
   const [busy, setBusy] = useState<Set<number>>(new Set())
   const [bulk, setBulk] = useState<{ done: number; total: number; success: number } | null>(null)
+  const [recoveryTarget, setRecoveryTarget] = useState<CheckinRecoveryTarget | null>(null)
+  const [recoveryConfirmed, setRecoveryConfirmed] = useState(false)
+  const [recoveryBusy, setRecoveryBusy] = useState<Set<number>>(new Set())
   const refreshing = inventoryRead.loading || attemptsRead.loading
   const readGate = useRef(createReadRefreshGate())
   useEffect(() => readGate.current.mount(), [])
   const refresh = useCallback(() => readGate.current.refresh(() => { inventoryRead.refresh(); attemptsRead.refresh() }), [inventoryRead.refresh, attemptsRead.refresh])
+  const applyCheckinRecovery = async (target: CheckinRecoveryTarget, action: CheckinRecoveryAction, confirmed: boolean) => {
+    if (recoveryBusy.has(target.attempt.id)) return
+    setRecoveryBusy((current) => new Set(current).add(target.attempt.id))
+    setError('')
+    setNotice('')
+    try {
+      const result = await recoverCheckinAttempt(target.account.id, {
+        attempt_id: target.attempt.id,
+        attempt_no: target.attempt.attempt_no,
+        action,
+        confirmed,
+      })
+      const feedback = checkinRecoveryFeedback(result)
+      setNotice(`${target.account.label}：${feedback.message}`)
+      setNoticeTone(feedback.tone)
+      setRecoveryTarget(null)
+      setRecoveryConfirmed(false)
+    } catch (reason) {
+      // The recovery endpoint never sends a check-in POST. A lost response may
+      // still have committed the local decision, so refresh before any retry.
+      setError(`${target.account.label}：${siteErrorMessage(reason)}`)
+    } finally {
+      setRecoveryBusy((current) => { const next = new Set(current); next.delete(target.attempt.id); return next })
+      refresh()
+    }
+  }
+  const requestCheckinRecovery = (attempt: CheckinAttempt, account: SiteAccount, action: CheckinRecoveryAction) => {
+    const target = { attempt, account, site: siteMap.get(account.site_id) }
+    if (action === 'confirm_checked') {
+      setRecoveryTarget(target)
+      setRecoveryConfirmed(false)
+      return
+    }
+    void applyCheckinRecovery(target, action, false)
+  }
   const maintenanceTasks = useSiteTasks()
   const taskCompletion = useSiteTaskCompletion()
   const maintenanceBusy = useMemo(() => new Set(accounts.filter((account) => {
@@ -57,6 +98,7 @@ export default function CheckinsPage() {
 
   useEffect(() => { if (!taskCompletion) return; const timer = setTimeout(refresh, 500); return () => clearTimeout(timer) }, [taskCompletion, refresh])
   const siteMap = useMemo(() => new Map(sites.map((site) => [site.id, site])), [sites]); const accountMap = useMemo(() => new Map(accounts.map((account) => [account.id, account])), [accounts])
+  const recoveryIsHistorical = Boolean(recoveryTarget && recoveryTarget.attempt.local_day !== checkinDayForTimezone(recoveryTarget.account.timezone || recoveryTarget.site?.timezone || 'Asia/Shanghai'))
   const visibleAccounts = useMemo(() => accounts.filter((account) => !siteFilter || account.site_id === siteFilter), [accounts, siteFilter])
   const visibleAttempts = useMemo(() => attempts.filter((attempt) => { const account = accountMap.get(attempt.site_account_id); return (!siteFilter || account?.site_id === siteFilter) && (status === 'all' || attempt.status === status) }), [accountMap, attempts, siteFilter, status])
   const eligible = useMemo(() => accounts.filter((account) => checkinActionAvailability(account, siteMap.get(account.site_id)).canRunServer && (!siteFilter || account.site_id === siteFilter)), [accounts, siteFilter, siteMap])
@@ -125,12 +167,22 @@ export default function CheckinsPage() {
     />
     <SiteTaskNotice kinds={['checkin']} siteId={siteFilter} />
     <section className="compact-summary"><span><strong>{inventory ? targets.length : '—'}</strong>可签到账号</span><span><strong>{histories ? successCount : '—'}</strong>成功记录</span><span><strong>{histories ? alreadyCount : '—'}</strong>已签到记录</span><span><strong>{inventory ? attentionCount : '—'}</strong>需要处理</span></section>
-    <div className="filter-bar checkin-toolbar"><div className="segmented-control" aria-label="签到视图"><button className={view === 'accounts' ? 'is-active' : ''} type="button" onClick={() => setView('accounts')}><Users size={14} />账号</button><button className={view === 'history' ? 'is-active' : ''} type="button" onClick={() => setView('history')}><History size={14} />记录</button></div><select value={siteFilter} disabled={!inventory} onChange={(event) => setSiteFilter(Number(event.target.value))} aria-label="签到站点"><option value={0}>全部站点</option>{sites.map((site) => <option value={site.id} key={site.id}>{site.name}</option>)}</select>{view === 'history' && <select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="签到状态"><option value="all">全部结果</option><option value="success">成功</option><option value="already_checked">已签到</option><option value="browser_required">需浏览器</option><option value="unsupported">不支持</option><option value="failed">失败</option></select>}<span className="filter-count"><CalendarCheck2 size={14} />{view === 'accounts' ? `${inventory ? visibleAccounts.length : '—'} 个账号` : `${histories && (!siteFilter || inventory) ? visibleAttempts.length : '—'} 条记录`}</span></div>
+    <div className="filter-bar checkin-toolbar"><div className="segmented-control" aria-label="签到视图"><button className={view === 'accounts' ? 'is-active' : ''} type="button" onClick={() => setView('accounts')}><Users size={14} />账号</button><button className={view === 'history' ? 'is-active' : ''} type="button" onClick={() => setView('history')}><History size={14} />记录</button></div><select value={siteFilter} disabled={!inventory} onChange={(event) => setSiteFilter(Number(event.target.value))} aria-label="签到站点"><option value={0}>全部站点</option>{sites.map((site) => <option value={site.id} key={site.id}>{site.name}</option>)}</select>{view === 'history' && <select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="签到状态"><option value="all">全部结果</option><option value="success">成功</option><option value="already_checked">已签到</option><option value="browser_required">需浏览器</option><option value="unsupported">不支持</option><option value="failed">失败</option><option value="unknown">待确认</option></select>}<span className="filter-count"><CalendarCheck2 size={14} />{view === 'accounts' ? `${inventory ? visibleAccounts.length : '—'} 个账号` : `${histories && (!siteFilter || inventory) ? visibleAttempts.length : '—'} 条记录`}</span></div>
     {notice && <OperationNotice tone={noticeTone} persistent={noticeTone !== 'success'} onDismiss={() => setNotice('')}>{notice}</OperationNotice>}{error && accounts.length > 0 && <OperationNotice tone="error">{error}</OperationNotice>}
     <ReadFeedback label="签到账号" read={{ ...inventoryRead, data: inventory }} retryLabel="重试签到账号" showLoading={view === 'accounts'} />
     <ReadFeedback label="签到记录" read={{ ...attemptsRead, data: histories }} retryLabel="重试签到记录" showLoading={view === 'history'} />
     {view === 'accounts' ? inventory ? !accounts.length ? <EmptyState label="请先添加站点账号" /> : <AccountCheckinList accounts={visibleAccounts} siteMap={siteMap} busy={new Set([...busy, ...maintenanceBusy])} unconfirmed={unconfirmed} tasks={maintenanceTasks} run={(account) => void runOne(account)} /> : null
-      : !histories || (siteFilter && !inventory) ? null : !visibleAttempts.length ? <EmptyState label="当前筛选条件下暂无签到记录" /> : <div className="records-panel checkin-records"><div className="record-head checkin-grid"><span>账号 / 站点</span><span>结果</span><span>日期 / 触发</span><span>状态说明</span><span>完成时间</span><span>操作</span></div>{visibleAttempts.map((attempt) => { const account = accountMap.get(attempt.site_account_id); const site = account ? siteMap.get(account.site_id) : undefined; return <CheckinRow key={attempt.id} tasks={maintenanceTasks} attempt={attempt} account={account} site={site} busy={Boolean(account && (busy.has(account.id) || maintenanceBusy.has(account.id)))} unconfirmed={Boolean(account && unconfirmed.has(account.id))} rerun={() => account && void runOne(account)} /> })}</div>}
+      : !histories || (siteFilter && !inventory) ? null : !visibleAttempts.length ? <EmptyState label="当前筛选条件下暂无签到记录" /> : <div className="records-panel checkin-records"><div className="record-head checkin-grid"><span>账号 / 站点</span><span>结果</span><span>日期 / 触发</span><span>状态说明</span><span>完成时间</span><span>操作</span></div>{visibleAttempts.map((attempt) => { const account = accountMap.get(attempt.site_account_id); const site = account ? siteMap.get(account.site_id) : undefined; return <CheckinRow key={attempt.id} tasks={maintenanceTasks} attempt={attempt} account={account} site={site} busy={Boolean(account && (busy.has(account.id) || maintenanceBusy.has(account.id)))} unconfirmed={Boolean(account && unconfirmed.has(account.id))} recoveryBusy={recoveryBusy.has(attempt.id)} recover={(action) => account && requestCheckinRecovery(attempt, account, action)} rerun={() => account && void runOne(account)} /> })}</div>}
+    {recoveryTarget && <Modal title={`${recoveryIsHistorical ? '确认历史签到结果' : '确认签到结果'} · ${recoveryTarget.account.label}`} close={() => { if (!recoveryBusy.has(recoveryTarget.attempt.id)) { setRecoveryTarget(null); setRecoveryConfirmed(false) } }}>
+      <form className="console-form checkin-recovery-form" onSubmit={(event) => { event.preventDefault(); if (recoveryConfirmed) void applyCheckinRecovery(recoveryTarget, 'confirm_checked', true) }}>
+        <div className="checkin-recovery-boundary"><strong>{recoveryIsHistorical ? '只结算历史记录' : '只结算本地记录'}</strong><p>{recoveryIsHistorical ? '此操作只解除这条历史未知记录，不会把该结果写成今天的签到。请根据当时的账单、奖励或上游记录核对。' : `此操作不会向站点发送签到请求，也不能撤销已经发生的签到。请先在浏览器中核对 ${recoveryTarget.site?.name || `站点 #${recoveryTarget.account.site_id}`} 的今日状态。`}</p></div>
+        <dl className="checkin-recovery-identity"><div><dt>账号</dt><dd>{recoveryTarget.account.label}</dd></div><div><dt>日期</dt><dd>{recoveryTarget.attempt.local_day}</dd></div><div><dt>尝试</dt><dd>第 {recoveryTarget.attempt.attempt_no} 次</dd></div></dl>
+        <p className="form-help">如果无法确认上游状态，请关闭此窗口并保持“待确认”；系统不会自动重试。确认未签到后的再次尝试尚未开放。</p>
+        <label className="checkbox-field"><input type="checkbox" checked={recoveryConfirmed} onChange={(event) => setRecoveryConfirmed(event.target.checked)} disabled={recoveryBusy.has(recoveryTarget.attempt.id)} /><span>{recoveryIsHistorical ? '我已核对记录，确认该账号在所示日期已经签到' : '我已核对上游，确认该账号今天已经签到'}</span></label>
+        <footer><button className="secondary-button" type="button" disabled={recoveryBusy.has(recoveryTarget.attempt.id)} onClick={() => { setRecoveryTarget(null); setRecoveryConfirmed(false) }}>返回核对</button><button className="primary-button" type="submit" disabled={!recoveryConfirmed || recoveryBusy.has(recoveryTarget.attempt.id)}>{recoveryBusy.has(recoveryTarget.attempt.id) ? <RefreshCw className="spin" size={14} /> : <CheckCheck size={14} />}{recoveryBusy.has(recoveryTarget.attempt.id) ? '正在记录' : '确认已签到'}</button></footer>
+      </form>
+    </Modal>}
+
 
   </div>
 }
@@ -156,16 +208,16 @@ function AccountCheckinList({ accounts, siteMap, busy, unconfirmed, tasks, run }
   </div>
 }
 
-function CheckinRow({ attempt, account, site, busy, unconfirmed, tasks, rerun }: { attempt: CheckinAttempt; account?: SiteAccount; site?: Site; busy: boolean; unconfirmed: boolean; tasks: TaskItem[]; rerun: () => void }) {
+function CheckinRow({ attempt, account, site, busy, unconfirmed, recoveryBusy, tasks, recover, rerun }: { attempt: CheckinAttempt; account?: SiteAccount; site?: Site; busy: boolean; unconfirmed: boolean; recoveryBusy: boolean; tasks: TaskItem[]; recover: (action: CheckinRecoveryAction) => void; rerun: () => void }) {
   const delta = attempt.balance_delta; const currency = attempt.balance_currency || account?.balance_currency; const digits = moneyDigits([delta, attempt.balance_before, attempt.balance_after])
   // 奖励是增量，永远为正，所以不走 formatMoneyIn 的「< ¥0.01」分支 —— 那会拼出
   // 「+< ¥0.0001」这种读不通的东西。余额那两个才用 formatMoneyIn。
   const reward = delta != null && delta > 0.000001 ? `+${currencySymbol(currency) || '$'}${formatNumber(delta, digits)}` : attempt.reward_text || attempt.message || attempt.error_code || '—'
   const balanceDetail = attempt.balance_before != null && attempt.balance_after != null ? `${formatMoneyIn(attempt.balance_before, currency, digits)} → ${formatMoneyIn(attempt.balance_after, currency, digits)}` : attempt.error_code || '无余额变化数据'
-  return <article className="record-row checkin-grid"><div><a className="entity-link" href={`#/accounts?focus_account_id=${attempt.site_account_id}`}><strong>{account?.label || `账号 #${attempt.site_account_id}`}</strong></a>{account ? <a className="entity-chip" href={`#/sites?focus_site_id=${account.site_id}`}>{site?.name || '未知站点'}</a> : <span>未知站点</span>}<span>{attempt.provider_id}</span></div><div><StatusBadge status={attempt.status} /><span>第 {attempt.attempt_no} 次尝试</span></div><div><strong>{attempt.local_day || '—'}</strong><span>{attempt.trigger_scope || 'manual'}</span></div><div><strong className={delta != null && delta > 0.000001 ? 'balance-delta' : ''} title={reward}>{reward}</strong><span>{balanceDetail}</span></div><div><strong>{attempt.finished_at ? formatTime(attempt.finished_at) : '进行中'}</strong><span>{attempt.started_at ? `开始 ${formatTime(attempt.started_at)}` : '—'}</span></div><CheckinActions account={account} site={site} attempt={attempt} busy={busy} unconfirmed={unconfirmed} tasks={tasks} run={rerun} /></article>
+  return <article className="record-row checkin-grid"><div><a className="entity-link" href={`#/accounts?focus_account_id=${attempt.site_account_id}`}><strong>{account?.label || `账号 #${attempt.site_account_id}`}</strong></a>{account ? <a className="entity-chip" href={`#/sites?focus_site_id=${account.site_id}`}>{site?.name || '未知站点'}</a> : <span>未知站点</span>}<span>{attempt.provider_id}</span></div><div><StatusBadge status={attempt.status} /><span>第 {attempt.attempt_no} 次尝试</span></div><div><strong>{attempt.local_day || '—'}</strong><span>{attempt.trigger_scope || 'manual'}</span></div><div><strong className={delta != null && delta > 0.000001 ? 'balance-delta' : ''} title={reward}>{reward}</strong><span>{balanceDetail}</span></div><div><strong>{attempt.finished_at ? formatTime(attempt.finished_at) : '进行中'}</strong><span>{attempt.started_at ? `开始 ${formatTime(attempt.started_at)}` : '—'}</span></div><CheckinActions account={account} site={site} attempt={attempt} busy={busy} unconfirmed={unconfirmed} recoveryBusy={recoveryBusy} tasks={tasks} recover={recover} run={rerun} /></article>
 }
 
-function CheckinActions({ account, site, attempt, busy, unconfirmed, tasks, run }: { account?: SiteAccount; site?: Site; attempt?: CheckinAttempt; busy: boolean; unconfirmed: boolean; tasks: TaskItem[]; run: () => void }) {
+function CheckinActions({ account, site, attempt, busy, unconfirmed, recoveryBusy = false, tasks, recover, run }: { account?: SiteAccount; site?: Site; attempt?: CheckinAttempt; busy: boolean; unconfirmed: boolean; recoveryBusy?: boolean; tasks: TaskItem[]; recover?: (action: CheckinRecoveryAction) => void; run: () => void }) {
   const availability = account ? checkinActionAvailability(attempt ? { ...account, last_checkin_status: attempt.status } : account, site) : null
   const blocker = account ? siteTaskBlocker(tasks, account.site_id, account.id) : undefined
   // An older history failure must not force a repaired account back into recovery.
@@ -180,6 +232,23 @@ function CheckinActions({ account, site, attempt, busy, unconfirmed, tasks, run 
   const reasonLabel = reason === '模型 API Key 不支持服务端签到' ? 'API Key 不支持签到' : reason === '该平台不支持服务端签到' ? '平台不支持签到' : reason
   const lockedReason = unconfirmed || blocker?.status === 'unknown' ? '原操作结果待确认，请先重新观察或核实上游结果' : busy || blocker ? '账号有维护操作进行中，请等待完成后重试' : ''
   const blockerRecovery = account ? checkinBlockerRecovery(tasks, account.site_id, account.id) : null
+  const currentDay = account ? checkinDayForTimezone(account.timezone || site?.timezone || 'Asia/Shanghai') : ''
+  const identifiedUnknown = Boolean(attempt && isIdentifiedUnknownCheckin(attempt))
+  const historicalUnknown = Boolean(attempt && isIdentifiedUnknownCheckin(attempt) && attempt.local_day !== currentDay)
+  if (attempt && account && recover && identifiedUnknown) {
+    return <div className="checkin-actions checkin-action-layout checkin-recovery-actions">
+      {!historicalUnknown && (availability?.manualURL
+        ? <a className="secondary-button checkin-action-open" href={availability.manualURL} target="_blank" rel="noreferrer" title="先打开上游核对今天是否已经签到">核对上游<ExternalLink size={12} /></a>
+        : <span className="checkin-action-open checkin-action-empty" aria-hidden="true" />)}
+      {!historicalUnknown && <button className="secondary-button" type="button" onClick={() => recover('recheck')} disabled={recoveryBusy} title="只读取上游今日签到状态，不会再次发送签到请求">
+        {recoveryBusy ? <RefreshCw className="spin" size={13} /> : <Search size={13} />}复核上游状态
+      </button>}
+      <button className="secondary-button" type="button" onClick={() => recover('confirm_checked')} disabled={recoveryBusy} title={historicalUnknown ? '只结算这条历史记录，不会改写今天的签到状态' : '只记录人工核对结论，不会发送签到请求'}>
+        <CheckCheck size={13} />人工确认已签到
+      </button>
+      <span className="checkin-action-help"><Info size={13} /><span>{historicalUnknown ? '历史记录仅本地结算，不改写今天状态' : '系统不会自动重复签到'}</span></span>
+    </div>
+  }
   return <div className="checkin-actions checkin-action-layout">
     {availability?.manualURL
       ? <a className="secondary-button checkin-action-open" href={availability.manualURL} target="_blank" rel="noreferrer" title="在上游站点手动完成签到或验证">打开签到页<ExternalLink size={12} /></a>

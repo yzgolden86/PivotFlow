@@ -130,6 +130,7 @@ export default function HealthPage() {
             {groups?.maintenance.includes('log_cleanup') && <CleanupCard snapshot={snapshot} id="log_cleanup" />}
             {groups?.maintenance.includes('debug_cleanup') && <CleanupCard snapshot={snapshot} id="debug_cleanup" />}
             {groups?.maintenance.includes('startup_recovery') && <StartupCard snapshot={snapshot} />}
+            {groups?.maintenance.includes('hybrid_replication') && <HybridReplicationCard snapshot={snapshot} />}
           </div>
         </HealthSection>
 
@@ -140,7 +141,7 @@ export default function HealthPage() {
       </HealthSection>}
       <details className="health-process-details">
         <summary>进程与计数口径</summary>
-        <div className="health-footer"><span>进程启动于 {formatRuntimeTime(snapshot.started_at)}</span><span>累计计数以本次进程为单位，重启后清零；持久结算积压会从待结算文件重新读取。</span></div>
+        <div className="health-footer"><span>进程启动于 {formatRuntimeTime(snapshot.started_at)}</span><span>操作累计计数重启后清零；持久结算积压与历史复制缺口会从本地存储重新读取。</span></div>
       </details>
     </>}
   </div>
@@ -286,7 +287,7 @@ function ReplicationCard({ snapshot, id, stats }: { snapshot: RuntimeMetrics; id
     <Metrics><Metric label={trace ? '等待与执行' : '共享队列等待'} value={stats.queued} unit="任务" /><Metric label="成功 / 失败" value={`${formatRuntimeNumber(stats.operation.succeeded)} / ${formatRuntimeNumber(stats.failed)}`} /><Metric label="累计丢弃" value={stats.dropped} unit="任务" alert={stats.dropped > 0} /><Metric label="正在执行" value={stats.operation.active} unit="任务" /></Metrics>
     <QueueMeter value={stats.queued} capacity={stats.capacity} label={trace ? '同步预算（包含执行中）' : '共享等待通道使用量'} />
     <p className="health-card-hint">{trace ? '计数单位是请求历史批次，单批最多 32 条请求。' : '共享队列包含日志与请求历史任务；失败、丢弃和正在执行的计数仅指日志任务。'}</p>
-    {(stats.failed > 0 || stats.dropped > 0) && <p className="health-loss-note">复制失败或丢弃的任务不会自动补发。后续成功只说明处理恢复，请核对主库历史是否完整。</p>}
+    {(stats.failed > 0 || stats.dropped > 0) && <p className="health-loss-note">本地已保存的历史由持久 outbox 自动重试；失败与队列丢弃计数仍保留，请结合历史复制缺口核对主库完整性。</p>}
     <p className="health-last-success">最近同步成功 <strong>{formatRuntimeTime(stats.operation.last_success_at)}</strong></p>
     <RuntimeOperationDetails stats={stats.operation} />
   </>}>
@@ -306,6 +307,24 @@ function CacheCard({ snapshot }: { snapshot: RuntimeMetrics }) {
   </>}>
     {snapshot.storage.mode === 'hybrid' && <>
       <Metrics compact><Metric label="正在同步" value={stats.active} unit="次" /><Metric label="副本核对" value={snapshot.storage.cache_may_be_stale ? '需要核对' : '未观测到差异'} alert={snapshot.storage.cache_may_be_stale} /></Metrics>
+    </>}
+  </HealthCard>
+}
+
+function HybridReplicationCard({ snapshot }: { snapshot: RuntimeMetrics }) {
+  const stats = snapshot.hybrid_replication
+  return <HealthCard component={runtimeComponent(snapshot, 'hybrid_replication')} caption="本地权威历史与主库副本之间的可恢复缺口。" wide details={stats.enabled && <>
+    <Metrics>
+      <Metric label="缺口" value={stats.gap_count} unit="条记录" alert={stats.gap_count > 0} />
+      <Metric label="outbox 待重放" value={stats.outbox_pending} unit="批次" alert={stats.outbox_pending > 0} />
+      <Metric label="最早未复制" value={formatRuntimeTime(stats.oldest_missing_at)} />
+    </Metrics>
+    <p className="health-card-hint">本地库是可读的权威历史；只有本地记录不等于远端备份完整。Token 结算走独立路径，不随这里的重放状态变化。</p>
+    {stats.gap_count > 0 && <p className="health-loss-note">缺口按持久游标与 outbox 核对；补齐后仍要按备份恢复流程验证主库副本。</p>}
+    {stats.state_unavailable && <p className="health-loss-note">本地恢复状态读取失败，当前计数仅供参考；保留期清理已暂停，恢复后会自动重新读取并重试。</p>}
+  </>}>
+    {stats.enabled && <>
+      <Metrics compact><Metric label="缺口" value={stats.gap_count} unit="条记录" alert={stats.gap_count > 0} /><Metric label="待重放" value={stats.outbox_pending} unit="批次" alert={stats.outbox_pending > 0} /></Metrics>
     </>}
   </HealthCard>
 }

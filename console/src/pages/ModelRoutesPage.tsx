@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Activity, ArrowRight, ChevronDown, ChevronUp, GitCompareArrows, Layers3, RefreshCw, Route, Search, Settings2 } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { getAuthTokens, getModelRouteDiagnostics, getModelRouteInventory } from '../api'
@@ -13,6 +13,7 @@ import {
 } from './modelRoutes'
 import type { ModelRouteScope } from './modelRoutes'
 import { channelDiagnosisURL, updateModelRouteURL } from './routeNavigation'
+import ModelRoutePolicyPanel from './ModelRoutePolicyPanel'
 import { EmptyState, ErrorState, formatMoney, LoadingState, PageHeader, Pagination } from './shared'
 import '../modelRoutes.css'
 import './channelRoutingPresentation.css'
@@ -55,6 +56,9 @@ export default function ModelRoutesPage() {
   const tokens = useReadSnapshot('routing-tokens', readTokens)
   const readDiagnostics = useCallback((signal: AbortSignal) => getModelRouteDiagnostics({ model: scope.model, client_protocol: scope.clientProtocol, token_id: scope.tokenId, limit: CHANNEL_SIZE, offset: (channelPage - 1) * CHANNEL_SIZE }, signal), [channelPage, scope.clientProtocol, scope.model, scope.tokenId])
   const diagnostics = useReadSnapshot(`${scopeKey}:${channelPage}`, readDiagnostics, Boolean(scope.model.trim()) && !scope.error)
+  const retainedPolicySnapshot = useRef<{ key: string; snapshot: ModelRouteDiagnosticResponse } | null>(null)
+  if (diagnostics.data) retainedPolicySnapshot.current = { key: scopeKey, snapshot: diagnostics.data }
+  const policySnapshot = retainedPolicySnapshot.current?.key === scopeKey ? retainedPolicySnapshot.current.snapshot : undefined
   const availableTokens = tokenOptions(tokens.data?.tokens || [], tokenSearch, scope.tokenId)
   const tokenMissing = Boolean(scope.tokenId && !availableTokens.some((token) => String(token.id) === scope.tokenId))
   const chooseScope = (patch: Partial<ModelRouteScope>) => {
@@ -156,6 +160,7 @@ export default function ModelRoutesPage() {
           <HelpTip label="目标渠道上下文" text="模型路由仍显示完整请求范围，目标渠道仅保留跨页面导航上下文。渠道可能位于其他分页或不在当前相关清单；查看渠道诊断可直接读取该渠道的资格与排除原因。" />
           <button className="text-button" type="button" onClick={() => chooseScope({ targetChannelId: undefined })}>清除渠道上下文</button>
         </div>}
+        {!scope.error && policySnapshot && <ModelRoutePolicyPanel key={scopeKey} snapshot={policySnapshot} onChanged={diagnostics.refresh} />}
         {!scope.error && (!scope.model.trim() ? <div className="model-route-welcome"><Route size={30} /><h2>从一个请求模型开始</h2><p>从左侧清单或上方输入框选择模型，查看候选渠道、排除原因与已保存的上游尝试。</p></div> : <>
           {diagnostics.loading && !diagnostics.data ? <LoadingState label="正在读取路由快照" /> : diagnostics.error && !diagnostics.data ? <ErrorState message={diagnostics.error} retry={diagnostics.refresh} /> : diagnostics.data && <>
             {diagnostics.stale && <p className="model-route-alert" role="alert">当前快照已过时：{diagnostics.error}<button className="text-button" type="button" onClick={diagnostics.refresh}>重试当前范围</button></p>}

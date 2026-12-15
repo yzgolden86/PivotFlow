@@ -86,7 +86,7 @@ VISUAL_PAGES = (
     ('dashboard', '/', '系统概览'), ('channels', '/channels', '渠道分发'),
     ('routing', '/routing?model=group-core', '模型路由'),
     ('logs', '/logs?view=requests', '请求日志'), ('stats', '/stats', '数据面板'),
-    ('health', '/health', '运行健康'), ('models', '/models', '模型测试'),
+    ('health', '/health', '运行健康'), ('models', '/models', '模型'),
     ('sites', '/sites', '站点管理'), ('accounts', '/accounts', '账号管理'),
     ('checkins', '/checkins', '签到中心'), ('announcements', '/announcements', '公告中心'),
     ('tokens', '/tokens', '令牌管理'), ('connect', '/connect', '接入配置'),
@@ -848,7 +848,7 @@ def model_pricing_audit(runner, page, data):
     pricing.begin_phase('complete')
     page.evaluate("window.__alignmentPricingPhase='complete'")
     page.evaluate("location.hash='/models'")
-    expect(page.get_by_role('heading', name='模型测试', exact=True)).to_be_visible()
+    expect(page.get_by_role('heading', name='模型', exact=True)).to_be_visible()
     pump_until(lambda: len(pricing.phases['complete']['completed']) == len(pricing.known_ids),
                'Model pricing finishes every known fixture owner', timeout=15)
     page.wait_for_timeout(30)
@@ -901,7 +901,7 @@ def model_catalogue_race(runner, page, data):
     expect(page.get_by_text('正在汇总站点与渠道模型', exact=True)).to_have_count(0)
     runner.photo(page, 'refreshed-catalogue')
 
-    page.get_by_role('tab', name='连通测试', exact=True).click()
+    page.get_by_role('navigation', name='模型工作区').get_by_role('link', name='连通测试', exact=True).click()
     channel = page.get_by_role('combobox', name='渠道', exact=True)
     channel.select_option(str(data.channels[1]['id']))
     model = page.get_by_role('combobox', name='模型', exact=True)
@@ -927,10 +927,10 @@ def model_catalogue_race(runner, page, data):
 
     data.settle_initial_catalogue(deliver_old=True)
     page.wait_for_timeout(100)
-    page.get_by_role('tab', name='模型清单', exact=True).click()
+    page.get_by_role('navigation', name='模型工作区').get_by_role('link', name='可用模型', exact=True).click()
     expect(marker).to_be_visible()
     expect(page.locator('.model-card strong').filter(has_text=re.compile('^' + RACE_OLD_MODEL + '$'))).to_have_count(0)
-    page.get_by_role('tab', name='连通测试', exact=True).click()
+    page.get_by_role('navigation', name='模型工作区').get_by_role('link', name='连通测试', exact=True).click()
     expect(account).to_have_value(str(data.accounts[1]['id']))
     expect(model).to_have_value(RACE_CHOSEN_MODEL)
     expect(page.get_by_role('button', name='开始测试', exact=True)).to_be_enabled()

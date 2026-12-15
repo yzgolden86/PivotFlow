@@ -6,8 +6,8 @@ import {
   KeyRound, ListPlus, Palette, PanelsTopLeft, Pencil, Play, Plus, Power, Settings, SlidersHorizontal, TimerReset, Trash2, Type, Wrench, X,
   Code, Image as ImageIcon, Maximize2, Layers, Shuffle,
 } from 'lucide-react'
-import { checkForUpdates, createSystemAccessToken, deleteSystemAccessToken, getModelAliasInventory, getSystemAccessTokens, getSystemSettings, resetSystemSetting, updateSystemAccessToken, updateSystemSettings } from '../api'
-import type { ModelAliasCandidate, ModelAliasInventory, ModelAliasSuggestion, SystemAccessToken, SystemSetting } from '../types'
+import { APIRequestError, checkForUpdates, createSystemAccessToken, deleteSystemAccessToken, getModelAliasInventory, getSystemAccessTokens, getSystemSettings, resetSystemSetting, updateSystemAccessToken, updateSystemSettings } from '../api'
+import type { ModelAliasCandidate, ModelAliasInventory, ModelAliasSuggestion, SystemAccessToken, SystemSetting, UpgradeReadinessView, VersionArtifactIdentity, VersionInfo, VersionReleaseClass } from '../types'
 import { EmptyState, ErrorState, LoadingState, OperationNotice, PageHeader } from './shared'
 import { WebhookSettingsPanel } from './SettingsPage'
 import { BackupSettingsPanel } from './BackupSettingsPanel'
@@ -25,6 +25,7 @@ import {
 } from '../settingsFields'
 import type { ByteSettingKey } from '../settingsFields'
 import { balanceSamplingSetting, editByteSetting, groupSettingsForWorkspace, settingGroup } from './settingsWorkspace'
+import { parseSettingRevisionConflict, type SettingRevisionConflict } from './configConflict'
 import {
   applyThemeCustomization, backgroundDimRange, glassPresetValues, readThemeCustomization, rerollWallpaper,
   resetThemeCustomization, surfaceBlurRange, surfaceOpacityRange, themeFontOptions,
@@ -88,13 +89,15 @@ export default function SystemSettingsPageV2() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [appearance, setAppearance] = useState<ThemeCustomization>(readThemeCustomization)
-  const [versionInfo, setVersionInfo] = useState<{ version: string; latest_version?: string; has_update?: boolean; release_url?: string; last_check?: string; message?: string; error?: string } | null>(null)
+  const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null)
   const [checkingVersion, setCheckingVersion] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [aliasRefreshTick, setAliasRefreshTick] = useState(0)
   const [aliasFocusTick, setAliasFocusTick] = useState(0)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [byteDrafts, setByteDrafts] = useState<Record<string, string>>({})
+  const [revisionConflict, setRevisionConflict] = useState<SettingRevisionConflict | null>(null)
+  const [resolvingRevisionConflict, setResolvingRevisionConflict] = useState(false)
   const [pendingFieldFocus, setPendingFieldFocus] = useState<string | null>(null)
   const editorScroll = useRef<HTMLDivElement>(null)
 
@@ -122,6 +125,7 @@ export default function SystemSettingsPageV2() {
       setDirty(new Set())
       setFieldErrors({})
       setByteDrafts({})
+      setRevisionConflict(null)
     } catch (reason) {
       if (!signal?.aborted) setError(reason instanceof Error ? reason.message : '系统设置加载失败')
     } finally {
@@ -229,6 +233,7 @@ export default function SystemSettingsPageV2() {
 
   const save = async () => {
     if (!dirty.size || saving || refreshing) return
+    if (revisionConflict) { setError('请先核对最新设置并选择保留草稿或采用最新值。'); return }
     const fieldErrorEntries = Object.entries(fieldErrors)
     if (fieldErrorEntries.length) {
       const [firstKey, firstError] = fieldErrorEntries[0]
@@ -256,28 +261,40 @@ export default function SystemSettingsPageV2() {
     setNotice('')
     try {
       const updates = Object.fromEntries(Array.from(dirty).map((key) => [key, values[key]]))
-      const result = await updateSystemSettings(updates)
-      setSettings((current) => current.map((setting) => Object.prototype.hasOwnProperty.call(updates, setting.key) ? { ...setting, value: updates[setting.key] } : setting))
+      const expectedRevisions = Object.fromEntries(Array.from(dirty).flatMap((key) => {
+        const revision = settings.find((setting) => setting.key === key)?.revision
+        return revision ? [[key, revision]] : []
+      }))
+      const result = await updateSystemSettings(updates, expectedRevisions)
+      setSettings((current) => current.map((setting) => Object.prototype.hasOwnProperty.call(updates, setting.key) ? { ...setting, value: updates[setting.key], revision: result.revisions?.[setting.key] || setting.revision } : setting))
       setNotice(result.message)
       setDirty(new Set())
       setFieldErrors({})
       setByteDrafts({})
+      setRevisionConflict(null)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '保存失败')
+      const conflict = reason instanceof APIRequestError && reason.status === 409 ? parseSettingRevisionConflict(reason.data) : null
+      if (conflict) {
+        setRevisionConflict(conflict)
+        setError('')
+      } else {
+        setError(reason instanceof Error ? reason.message : '保存失败')
+      }
     } finally {
       setSaving(false)
     }
   }
 
   const reset = async (setting: SystemSetting) => {
+    if (revisionConflict) { setError('请先核对最新设置并选择保留草稿或采用最新值。'); return }
     if (!window.confirm(`将“${settingLabel(setting)}”恢复为默认值？`)) return
     setSaving(true)
     setError('')
     setNotice('')
     try {
-      const result = await resetSystemSetting(setting.key)
+      const result = await resetSystemSetting(setting.key, setting.revision)
       setValues((current) => ({ ...current, [setting.key]: setting.default_value }))
-      setSettings((current) => current.map((item) => item.key === setting.key ? { ...item, value: setting.default_value } : item))
+      setSettings((current) => current.map((item) => item.key === setting.key ? { ...item, value: setting.default_value, revision: result.revision || item.revision } : item))
       setDirty((current) => {
         const next = new Set(current)
         next.delete(setting.key)
@@ -291,9 +308,51 @@ export default function SystemSettingsPageV2() {
       })
       setNotice(result.message)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '重置失败')
+      const conflict = reason instanceof APIRequestError && reason.status === 409 ? parseSettingRevisionConflict(reason.data) : null
+      if (conflict) {
+        setRevisionConflict(conflict)
+        setError('')
+      } else {
+        setError(reason instanceof Error ? reason.message : '重置失败')
+      }
     } finally {
       setSaving(false)
+    }
+  }
+
+  const resolveRevisionConflict = async (useLatest: boolean) => {
+    if (resolvingRevisionConflict) return
+    setResolvingRevisionConflict(true); setError('')
+    try {
+      const latest = await getSystemSettings()
+      setSettings(latest)
+      if (useLatest) {
+        const changed = new Set(revisionConflict?.changed_keys || [])
+        setValues((current) => {
+          const next = { ...current }
+          for (const setting of latest) {
+            if (current[setting.key] === undefined || changed.has(setting.key)) next[setting.key] = setting.value
+          }
+          return next
+        })
+        setDirty((current) => new Set([...current].filter((key) => !changed.has(key))))
+        setNotice(`已采用 ${changed.size} 项冲突设置的最新值；其他草稿仍保留。`)
+      } else {
+        setValues((current) => {
+          const next = { ...current }
+          for (const setting of latest) {
+            if (next[setting.key] === undefined) next[setting.key] = setting.value
+          }
+          return next
+        })
+        setNotice('已核对最新版本；你的草稿仍保留。再次保存代表确认覆盖草稿涉及的最新配置。')
+      }
+      setRevisionConflict(null)
+      setAliasRefreshTick((tick) => tick + 1)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '最新设置读取失败，草稿仍保留')
+    } finally {
+      setResolvingRevisionConflict(false)
     }
   }
 
@@ -356,6 +415,10 @@ export default function SystemSettingsPageV2() {
     <section className="system-settings-panel" id={`${sectionTabsId}-panel`} role="tabpanel" aria-labelledby={`${sectionTabsId}-tab-${section}`} tabIndex={0}>
       {notice && <OperationNotice onDismiss={() => setNotice('')}><CheckCircle2 size={16} />{notice}</OperationNotice>}
       {error && <OperationNotice tone="error">{error}</OperationNotice>}
+      {revisionConflict && <div className="settings-revision-conflict" role="alert">
+        <p>以下设置已在其他窗口更新：{revisionConflict.changed_keys.join('、')}。当前草稿均已保留，需先核对最新 revision。</p>
+        <div><button type="button" className="secondary-button" disabled={resolvingRevisionConflict} onClick={() => void resolveRevisionConflict(false)}>{resolvingRevisionConflict ? '核对中' : '保留草稿并核对最新版本'}</button><button type="button" className="secondary-button" disabled={resolvingRevisionConflict} onClick={() => void resolveRevisionConflict(true)}>使用最新值</button></div>
+      </div>}
     {section === 'notifications' ? <WebhookSettingsPanel /> : section === 'backup' ? <BackupSettingsPanel /> : section === 'system-access' ? <><AdminSessionsPanel /><SystemAccessTokensPanel /></> : <>
       <div className="settings-layout">
         <aside className="settings-groups" aria-label="设置分类">
@@ -429,7 +492,7 @@ export default function SystemSettingsPageV2() {
     </section>
     {dirty.size > 0 && <footer className="settings-savebar" aria-label="未保存的设置">
       <span role="status"><i aria-hidden="true" /><strong>{dirty.size} 项未保存</strong></span>
-      <div><button className="secondary-button" type="button" disabled={saving || refreshing} onClick={discard}><RotateCcw size={16} />放弃修改</button><button className="primary-button" type="button" disabled={saving || refreshing} onClick={() => void save()}><Save size={16} />{saving ? '保存中' : '保存更改'}</button></div>
+      <div><button className="secondary-button" type="button" disabled={saving || refreshing} onClick={discard}><RotateCcw size={16} />放弃修改</button><button className="primary-button" type="button" disabled={saving || refreshing || Boolean(revisionConflict)} onClick={() => void save()}><Save size={16} />{saving ? '保存中' : '保存更改'}</button></div>
     </footer>}
   </div>
 }
@@ -962,13 +1025,55 @@ function AppearancePanel({ customization, change, reset, clearNotice }: {
   </div>
 }
 
-function UpdatePanel({ info, checking, check }: { info: { version: string; latest_version?: string; has_update?: boolean; release_url?: string; last_check?: string; message?: string; error?: string } | null; checking: boolean; check: () => void }) {
+function releaseClassLabel(releaseClass: VersionReleaseClass | undefined): string {
+  if (!releaseClass) return '未分类'
+  if (releaseClass.stable && releaseClass.kind === 'stable') return '稳定版'
+  if (releaseClass.kind === 'pre_release') return '预发布版'
+  return '未分类'
+}
+
+function artifactLabel(artifact: VersionArtifactIdentity | undefined): string {
+  if (!artifact || !artifact.sha256) return '未获取制品身份'
+  if (!artifact.verified) return `校验未确认 · ${artifact.source_name || '来源未知'}`
+  return `校验方式 checksum · ${artifact.source_name || '来源未知'}`
+}
+
+function readinessLabel(readiness: UpgradeReadinessView | undefined): string {
+  if (!readiness) return '需核对'
+  return readiness.ready ? '可评估升级' : '升级前检查未通过'
+}
+
+function readinessCheckLabel(key: string, value: string): string {
+  const checks: Record<string, string> = {
+    release_class: '发布类别', artifact_identity: '制品身份', signature_identity: '签名身份',
+    schema_compatibility: '数据库兼容性', backup_generation: '备份代际', post_backup_changes: '备份后变更',
+    credential_rotation: '凭证轮换', automatic_application: '自动应用',
+  }
+  const statuses: Record<string, string> = {
+    accepted: '已接受', unverified: '未验证', unknown: '未知', disabled: '已禁用', blocked: '已阻断',
+  }
+  return `${Object.hasOwn(checks, key) ? checks[key] : `未知检查（${key}）`}：${Object.hasOwn(statuses, value) ? statuses[value] : `未知状态（${value}）`}`
+}
+
+function UpdatePanel({ info, checking, check }: { info: VersionInfo | null; checking: boolean; check: () => void }) {
   const officialReleaseURL = info?.latest_version ? `https://github.com/yzgolden86/PivotFlow/releases/tag/${encodeURIComponent(info.latest_version)}` : info?.release_url
+  const readiness = info?.upgrade_readiness
+  const lastSuccessfulCheck = info?.last_check ? Date.parse(info.last_check) : NaN
   return <div className="upstream-update-panel">
-    <div className="upstream-update-head"><div className="heading-with-hint"><strong>PivotFlow 上游版本</strong><HelpTip label="上游版本检查" text="仅检查官方发布信息，不会自动下载、替换或重启当前程序。" /></div><button className="secondary-button" type="button" onClick={check} disabled={checking}><RefreshCw className={checking ? 'spin' : ''} size={16} />{checking ? '检查中' : '立即检查'}</button></div>
-    <div className="upstream-update-grid"><div><small>当前运行</small><strong>{info?.version || '当前构建'}</strong></div><div><small>最新已知</small><strong>{info?.latest_version || '尚未检查'}</strong></div><div><small>状态</small><strong className={info?.has_update ? 'has-update' : ''}>{info?.has_update ? '发现新版本' : info?.error ? '检查失败' : '已是最新或尚未检查'}</strong></div></div>
-    {info?.error && <div className="upstream-update-error">{info.error}</div>}
-    <footer>{info?.last_check && <span>最近检查 {new Date(info.last_check).toLocaleString('zh-CN')}</span>}{officialReleaseURL && <a href={officialReleaseURL} target="_blank" rel="noreferrer">查看发布说明<ExternalLink size={14} /></a>}</footer>
+    <div className="upstream-update-head"><div className="heading-with-hint"><strong>PivotFlow 上游版本</strong><HelpTip label="上游版本检查" text="稳定版 / 预览版 / 未分类会明确区分；检查更新不会自动下载、替换或重启当前程序。" /></div><button className="secondary-button" type="button" onClick={check} disabled={checking}><RefreshCw className={checking ? 'spin' : ''} size={16} />{checking ? '检查中' : '立即检查'}</button></div>
+    <div className="upstream-update-grid"><div><small>当前运行</small><strong>{info?.version || '当前构建'}</strong></div><div><small>最新已知</small><strong>{info?.latest_version || '尚未检查'}</strong></div><div><small>状态</small><strong className={!info?.error && !info?.last_error && info?.has_update ? 'has-update' : ''}>{info?.error || info?.last_error ? '检查失败' : info?.has_update ? '发现新版本' : '已是最新或尚未检查'}</strong></div></div>
+    <div className="upstream-update-readiness">
+      <div><small>版本类别</small><strong>{releaseClassLabel(info?.release_class)}</strong></div>
+      <div><small>制品身份</small><strong>{artifactLabel(info?.artifact)}</strong></div>
+      <div><small>校验状态</small><strong>签名未验证{info?.artifact?.signer_identity ? ` · ${info.artifact.signer_identity}` : ''}</strong></div>
+      <div><small>升级前检查</small><strong>{readinessLabel(readiness)}</strong></div>
+      <p>稳定版 / 预览版 / 未分类按发布标签区分；检查更新不会自动下载、替换或重启当前程序。校验方式仅代表 checksum，不代表签名身份已验证。</p>
+      {readiness && <ul>{readiness.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
+      {readiness && <div className="upstream-update-checks">{Object.entries(readiness.checks).map(([key, value]) => <span key={key}>{readinessCheckLabel(key, value)}</span>)}</div>}
+    </div>
+    {readiness && !readiness.ready && <div className="upstream-update-error" aria-label="升级阻断原因">升级前检查未通过；错误制品、数据库不兼容或备份代际不清时不得覆盖旧备份。</div>}
+    {(info?.last_error || info?.error) && <div className="upstream-update-error">{info.last_error || info.error}</div>}
+    <footer>{Number.isFinite(lastSuccessfulCheck) && lastSuccessfulCheck > 0 && <span>最近成功检查 {new Date(lastSuccessfulCheck).toLocaleString('zh-CN')}</span>}{officialReleaseURL && <a href={officialReleaseURL} target="_blank" rel="noreferrer">查看发布说明<ExternalLink size={14} /></a>}</footer>
   </div>
 }
 
@@ -1071,7 +1176,7 @@ const helps: Record<string, string> = {
   channel_test_content: '自动巡检渠道时发送的最小测试内容。', channel_check_interval_hours: '设为 0 可关闭定时巡检，小数支持分钟级间隔。', enable_health_score: '根据近期成功率动态调整同优先级渠道的顺序。', enable_ttfb_score: '在健康度排序中考虑首字响应速度。',
   site_daily_checkin_time: '到达该时间后，为当天尚未执行过的账号触发签到；分别按账号或站点时区计算。',
   site_daily_announcement_time: '到达该时间后，每个站点每天刷新一次公告；按站点时区计算。',
-  debug_log_enabled: '会记录上游请求与响应原文，仅建议排障时短暂开启。', auto_refresh_interval_seconds: '日志页面按此间隔刷新历史请求和进行中请求；设为 0 关闭，隐藏浏览器标签页时会暂停。', model_catalog_sync_interval_hours: '从 models.dev 更新价格信息，不影响站点模型列表。', auto_update_interval_hours: '仅非容器部署生效，设为 0 关闭后台检查；融合版不会自动替换程序。',
+  debug_log_enabled: '会记录上游请求与响应原文，仅建议排障时短暂开启。', auto_refresh_interval_seconds: '日志页面按此间隔刷新历史请求和进行中请求；默认 5 秒，设为 0 关闭，隐藏浏览器标签页时会暂停。', model_catalog_sync_interval_hours: '从 models.dev 更新价格信息，不影响站点模型列表。', auto_update_interval_hours: '仅非容器部署生效，设为 0 关闭后台检查；融合版不会自动替换程序。',
   antigravity_sensitive_words: '使用零宽字符处理特定 systemInstruction 关键词。', global_cooldown_detection_rules: '没有渠道专属规则时使用的状态码与错误文本识别规则。',
 }
 

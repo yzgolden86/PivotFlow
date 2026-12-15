@@ -154,7 +154,7 @@ func TestRuntimeHealthMissingStorageMetricsStayUnknown(t *testing.T) {
 	// method would panic, so this also verifies unavailable metrics stay read-only.
 	s := &Server{store: &runtimeCleanupStore{}}
 	snapshot := s.collectRuntimeMetrics(time.Now())
-	for _, id := range []string{"log_replication", "trace_replication", "cache_sync", "startup_recovery"} {
+	for _, id := range []string{"log_replication", "trace_replication", "cache_sync", "startup_recovery", "hybrid_replication"} {
 		found := false
 		for _, component := range snapshot.Health.Components {
 			if component.ID == id {

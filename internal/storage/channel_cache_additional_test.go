@@ -208,7 +208,7 @@ func TestChannelCache_CooldownCacheAndInvalidation(t *testing.T) {
 
 	cache := storage.NewChannelCache(store, 10*time.Minute)
 
-	now := time.Now()
+	now := time.Now().Truncate(time.Second)
 	until1 := now.Add(1 * time.Minute)
 	until2 := now.Add(2 * time.Minute)
 

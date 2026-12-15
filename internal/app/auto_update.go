@@ -54,6 +54,9 @@ func (s *Server) StartUpdateManager() {
 }
 
 func (s *Server) configuredReleaseChannel() version.ReleaseChannel {
+	if s == nil || s.configService == nil {
+		return defaultAutoUpdateChannel
+	}
 	value := s.configService.GetString(autoUpdateChannelSettingKey, string(defaultAutoUpdateChannel))
 	channel, err := version.ParseReleaseChannel(value)
 	if err != nil {

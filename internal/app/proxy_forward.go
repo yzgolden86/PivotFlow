@@ -18,6 +18,7 @@ import (
 	"github.com/yzgolden86/PivotFlow/internal/cooldown"
 	"github.com/yzgolden86/PivotFlow/internal/model"
 	"github.com/yzgolden86/PivotFlow/internal/protocol"
+	"github.com/yzgolden86/PivotFlow/internal/protocol/builtin"
 	"github.com/yzgolden86/PivotFlow/internal/util"
 
 	"github.com/bytedance/sonic"
@@ -116,7 +117,7 @@ func (s *Server) buildProxyRequest(
 		return nil, err
 	}
 
-	upstreamURL := buildUpstreamURL(baseURL, requestPath, upstreamQueryForAttempt(reqCtx, rawQuery))
+	upstreamURL := buildUpstreamURL(baseURL, requestPath, upstreamQueryForAttempt(reqCtx, rawQuery, baseURL))
 	if cfg.UsesAntigravityOAuth() {
 		upstreamURL, err = antigravityUpstreamURL(baseURL, upstreamStreaming)
 		if err != nil {
@@ -283,7 +284,7 @@ func ensureCodexSessionHeader(headers http.Header, sessionID string) {
 	headers.Set("Session_id", sessionID)
 }
 
-func upstreamQueryForAttempt(reqCtx *requestContext, rawQuery string) string {
+func upstreamQueryForAttempt(reqCtx *requestContext, rawQuery, baseURL string) string {
 	if reqCtx == nil {
 		return rawQuery
 	}
@@ -297,6 +298,9 @@ func upstreamQueryForAttempt(reqCtx *requestContext, rawQuery string) string {
 		upstreamProtocol = reqCtx.upstreamProtocol
 	}
 	if clientProtocol != "" && upstreamProtocol != "" && clientProtocol != upstreamProtocol {
+		if upstreamProtocol == protocol.Gemini && reqCtx.transformPlan.Streaming && !model.HasExactUpstreamURLMarker(baseURL) {
+			return "alt=sse"
+		}
 		return ""
 	}
 	return rawQuery
@@ -961,6 +965,7 @@ func (s *Server) handleSuccessResponse(
 	}
 
 	// 构建结果
+	var streamComplete bool
 	result := &fwResult{
 		Status:            resp.StatusCode,
 		UpstreamStatus:    resp.StatusCode,
@@ -968,10 +973,10 @@ func (s *Server) handleSuccessResponse(
 		FirstByteTime:     readStats.firstByteSec,
 		BytesReceived:     readStats.totalBytes, // 记录已接收字节数，用于499诊断
 		ResponseCommitted: deferredWriter == nil || deferredWriter.Committed(),
+		StreamComplete:    streamComplete,
 	}
 
 	// 提取usage数据和错误事件
-	var streamComplete bool
 	if parser != nil {
 		result.InputTokens, result.OutputTokens, result.CacheReadInputTokens, result.CacheCreationInputTokens = parser.GetUsage()
 		result.ReasoningTokens = parser.GetReasoningTokens()
@@ -983,8 +988,10 @@ func (s *Server) handleSuccessResponse(
 			result.SSEErrorEvent = errorEvent
 		}
 		streamComplete = parser.IsStreamComplete()
+		result.ProtocolSuccess = parser.IsProtocolSuccess()
 		result.ResponsesTurnResult, result.HasResponsesTurnResult = parser.GetResponsesTurnResult()
 	}
+	result.StreamComplete = streamComplete
 
 	// 生成流诊断消息（仅流请求）
 	if reqCtx.isStreaming {
@@ -1096,6 +1103,8 @@ func (s *Server) handleTranslatedNonStreamSuccessResponse(
 		FirstByteTime:     readStats.firstByteSec,
 		BytesReceived:     readStats.totalBytes,
 		ResponseCommitted: true,
+		StreamComplete:    true,
+		ProtocolSuccess:   upstreamProtocol != string(protocol.Codex) || responsesJSONProtocolSuccess(responseBody),
 	}
 	result.InputTokens, result.OutputTokens, result.CacheReadInputTokens, result.CacheCreationInputTokens = parser.GetUsage()
 	result.ReasoningTokens = parser.GetReasoningTokens()
@@ -1119,7 +1128,7 @@ func (s *Server) handleTranslatedStreamSuccessResponse(
 ) (*fwResult, float64, error) {
 	disableResponseWriteTimeout(w, "流式")
 
-	deferredWriter := newDeferredResponseWriter(w)
+	deferredWriter := newAutoCommitDeferredResponseWriter(w)
 	filterAndWriteResponseHeaders(deferredWriter, resp.Header)
 	deferredWriter.WriteHeader(resp.StatusCode)
 
@@ -1147,9 +1156,6 @@ func (s *Server) handleTranslatedStreamSuccessResponse(
 			}
 			if !deferredWriter.Committed() && parser.GetLastError() != nil {
 				return errAbortStreamBeforeWrite
-			}
-			if !deferredWriter.Committed() && parser.HasStreamOutput() {
-				return deferredWriter.Commit()
 			}
 			return nil
 		},
@@ -1202,6 +1208,8 @@ func (s *Server) handleTranslatedStreamSuccessResponse(
 		}
 	}
 
+	streamComplete := parser.IsStreamComplete() || translatedComplete
+	protocolSuccess := parser.IsProtocolSuccess()
 	result := &fwResult{
 		Status:            resp.StatusCode,
 		UpstreamStatus:    resp.StatusCode,
@@ -1209,6 +1217,8 @@ func (s *Server) handleTranslatedStreamSuccessResponse(
 		FirstByteTime:     readStats.firstByteSec,
 		BytesReceived:     readStats.totalBytes,
 		ResponseCommitted: deferredWriter.Committed(),
+		StreamComplete:    streamComplete,
+		ProtocolSuccess:   protocolSuccess,
 	}
 	result.InputTokens, result.OutputTokens, result.CacheReadInputTokens, result.CacheCreationInputTokens = parser.GetUsage()
 	result.ReasoningTokens = parser.GetReasoningTokens()
@@ -1219,7 +1229,6 @@ func (s *Server) handleTranslatedStreamSuccessResponse(
 	result.ThinkingEffort = parser.GetThinkingEffort()
 	result.SSEErrorEvent = parser.GetLastError()
 	result.ResponsesTurnResult, result.HasResponsesTurnResult = parser.GetResponsesTurnResult()
-	streamComplete := parser.IsStreamComplete() || translatedComplete
 
 	if diagMsg := buildStreamDiagnostics(streamErr, readStats, streamComplete, upstreamProtocol, resp.Header.Get("Content-Type")); diagMsg != "" {
 		result.StreamDiagMsg = diagMsg
@@ -1575,6 +1584,7 @@ func (s *Server) handleResponse(
 	observer *ForwardObserver,
 ) (*fwResult, float64, error) {
 	hdrClone := resp.Header.Clone()
+	markTraceHTTPStatus(reqCtx.ctx, resp.StatusCode)
 	readStats := &streamReadStats{}
 
 	attachFirstByteDetector(reqCtx, resp, readStats, observer)
@@ -1646,6 +1656,13 @@ func (s *Server) forwardOnceAsyncWithNativeCodexWebsocket(
 	defer reqCtx.cleanup() // [INFO] 统一清理：定时器 + context（总是安全）
 
 	if s.protocolRegistry != nil && plan.NeedsTransform {
+		if cfg.UsesCodexOAuth() && plan.ClientProtocol == protocol.OpenAI && plan.UpstreamProtocol == protocol.Codex {
+			for _, name := range []string{"temperature", "top_p", "max_tokens", "max_completion_tokens", "service_tier", "store"} {
+				if gjson.GetBytes(plan.TranslatedBody, name).Exists() {
+					return nil, 0, &protocol.RequestTranslationError{From: plan.ClientProtocol, To: plan.UpstreamProtocol, Err: fmt.Errorf("cannot preserve Chat option %s with Codex OAuth", name)}
+				}
+			}
+		}
 		translatedBody, err := s.protocolRegistry.TranslateRequest(plan.ClientProtocol, plan.UpstreamProtocol, plan.RequestModel(), plan.TranslatedBody, plan.Streaming)
 		if err != nil {
 			return nil, 0, fmt.Errorf("translate request for channel %d: %w", cfg.ID, err)
@@ -1736,6 +1753,7 @@ func (s *Server) forwardOnceAsyncWithNativeCodexWebsocket(
 			// A concrete HTTP response here is a rejected WebSocket handshake. The
 			// selected channel may still support the ordinary Responses HTTP endpoint.
 			_ = resp.Body.Close()
+			markTraceHTTPStatus(ctx, resp.StatusCode)
 			retryTraceFromContext(ctx, resp.StatusCode, "capability", "websocket_handshake_fallback")
 			log.Printf("[INFO] 渠道 %d WebSocket 握手返回 %d，同 Key/URL 回退 HTTP", cfg.ID, resp.StatusCode)
 			sentBody = responsesBodyForHTTPTransport(cfg, plan, replayBody)
@@ -1749,6 +1767,7 @@ func (s *Server) forwardOnceAsyncWithNativeCodexWebsocket(
 		resp, err = s.doUpstreamRequest(cfg, req)
 	}
 	if autoStreamUsage && native == nil && err == nil && openAIStreamUsageOptionRejected(resp) {
+		markTraceHTTPStatus(ctx, resp.StatusCode)
 		retryTraceFromContext(ctx, resp.StatusCode, "capability", "stream_options_unsupported")
 		// Some legacy OpenAI-compatible endpoints reject stream_options outright.
 		// The response has not been exposed to the client yet, so retrying the same
@@ -2143,12 +2162,14 @@ func (s *Server) forwardAttempt(
 		if errors.As(err, &translationErr) {
 			if cfg.GetProtocolTransformMode() == model.ProtocolTransformModeAuto {
 				return &proxyResult{
-					status:                    http.StatusBadRequest,
-					body:                      []byte(err.Error()),
-					channelID:                 &cfg.ID,
-					succeeded:                 false,
-					nextAction:                cooldown.Decision{Retry: cooldown.RetryNextChannel, Effect: cooldown.EffectNone},
-					protocolCapabilityMissing: true,
+					status:                        http.StatusBadRequest,
+					body:                          []byte(err.Error()),
+					channelID:                     &cfg.ID,
+					succeeded:                     false,
+					nextAction:                    cooldown.Decision{Retry: cooldown.RetryNextChannel, Effect: cooldown.EffectNone},
+					protocolCapabilityMissing:     true,
+					protocolCapabilityUnlearnable: true,
+					requestTranslationUnsupported: true,
 				}, cooldown.Decision{Retry: cooldown.RetryNextChannel, Effect: cooldown.EffectNone}, nil
 			}
 			return &proxyResult{
@@ -2181,6 +2202,28 @@ func (s *Server) forwardAttempt(
 
 	// 处理成功响应（仅当err==nil且状态码2xx时）
 	if res.Status >= 200 && res.Status < 300 {
+		if cfg.GetProtocolTransformMode() == model.ProtocolTransformModeAuto && !res.ResponseCommitted && res.SSEErrorEvent != nil {
+			explicitEndpointFallback := upstreamProtocol == protocol.Codex && explicitProtocolFallbackHint(
+				res.SSEErrorEvent,
+				explicitProtocolFallbackPath(plan, upstreamProtocol),
+			)
+			modelUnsupported := upstreamProtocol == protocol.Codex && isResponsesModelUnsupportedError(res.SSEErrorEvent)
+			modelScopedRejection := upstreamProtocol == protocol.Codex && isResponsesModelScopedProtocolRejection(res.SSEErrorEvent)
+			endpointUnsupported := upstreamProtocol == protocol.Codex && isResponsesEndpointUnsupportedError(res.SSEErrorEvent)
+			if explicitEndpointFallback || modelUnsupported || modelScopedRejection || endpointUnsupported {
+				return &proxyResult{
+					status:                        util.StatusSSEError,
+					body:                          res.SSEErrorEvent,
+					header:                        res.Header,
+					channelID:                     &cfg.ID,
+					duration:                      duration,
+					succeeded:                     false,
+					nextAction:                    cooldown.Decision{Retry: cooldown.RetryNextChannel, Effect: cooldown.EffectNone},
+					protocolCapabilityMissing:     true,
+					protocolCapabilityUnlearnable: modelUnsupported || modelScopedRejection,
+				}, cooldown.Decision{Retry: cooldown.RetryNextChannel, Effect: cooldown.EffectNone}, nil
+			}
+		}
 		if result, action, handled := s.handleSuccessfulForwardAnomaly(
 			ctx, cfg, keyIndex, actualModel, selectedKey, res, duration, reqCtx, deferChannelCooldown,
 		); handled {
@@ -2191,17 +2234,36 @@ func (s *Server) forwardAttempt(
 		return result, action, nil
 	}
 
+	explicitHintFallback := upstreamProtocol == protocol.Codex &&
+		isSafeExplicitProtocolFallbackStatus(res.Status) &&
+		explicitProtocolFallbackHint(res.Body, explicitProtocolFallbackPath(plan, upstreamProtocol))
+	explicitModelFallback := upstreamProtocol == protocol.Codex &&
+		isSafeStructuredProtocolFallbackStatus(res.Status) &&
+		isResponsesModelScopedProtocolRejection(res.Body)
+	structuredModelFallback := upstreamProtocol == protocol.Codex &&
+		isSafeStructuredProtocolFallbackStatus(res.Status) &&
+		isResponsesModelUnsupportedError(res.Body)
+	structuredEndpointFallback := upstreamProtocol == protocol.Codex &&
+		isSafeStructuredProtocolFallbackStatus(res.Status) &&
+		isResponsesEndpointUnsupportedError(res.Body)
+	modernChatNegotiation := plan.ClientProtocol == protocol.OpenAI &&
+		protocol.DetectRequestFamily(reqCtx.requestPath) == protocol.RequestFamilyChatCompletions
 	if cfg.GetProtocolTransformMode() != model.ProtocolTransformModeUpstream &&
-		isProtocolEndpointMissing(res) {
+		(isProtocolEndpointMissingForCandidate(res, upstreamProtocol, modernChatNegotiation) ||
+			explicitHintFallback ||
+			explicitModelFallback ||
+			structuredModelFallback ||
+			structuredEndpointFallback) {
 		return &proxyResult{
-			status:                    res.Status,
-			header:                    res.Header,
-			body:                      res.Body,
-			channelID:                 &cfg.ID,
-			duration:                  duration,
-			succeeded:                 false,
-			nextAction:                cooldown.Decision{Retry: cooldown.RetryNextChannel, Effect: cooldown.EffectNone},
-			protocolCapabilityMissing: true,
+			status:                        res.Status,
+			header:                        res.Header,
+			body:                          res.Body,
+			channelID:                     &cfg.ID,
+			duration:                      duration,
+			succeeded:                     false,
+			nextAction:                    cooldown.Decision{Retry: cooldown.RetryNextChannel, Effect: cooldown.EffectNone},
+			protocolCapabilityMissing:     true,
+			protocolCapabilityUnlearnable: structuredModelFallback || explicitModelFallback,
 		}, cooldown.Decision{Retry: cooldown.RetryNextChannel, Effect: cooldown.EffectNone}, nil
 	}
 
@@ -2210,6 +2272,52 @@ func (s *Server) forwardAttempt(
 		ctx, cfg, keyIndex, actualModel, selectedKey, res, duration, reqCtx, deferChannelCooldown, forceReturnClient,
 	)
 	return result, action, nil
+}
+
+func isSafeExplicitProtocolFallbackStatus(status int) bool {
+	return status == http.StatusGone || status >= http.StatusInternalServerError && status < 600
+}
+
+func isSafeStructuredProtocolFallbackStatus(status int) bool {
+	return status == http.StatusBadRequest ||
+		status == http.StatusNotFound ||
+		isSafeExplicitProtocolFallbackStatus(status)
+}
+
+func isProtocolEndpointMissingForCandidate(res *fwResult, upstreamProtocol protocol.Protocol, modernChatNegotiation bool) bool {
+	if !isProtocolEndpointMissing(res) {
+		return false
+	}
+	// A generic 400 is malformed/invalid request evidence. During the modern
+	// Responses → Chat handshake, only structured protocol rejection evidence
+	// handled by the callers above may move to another protocol.
+	if modernChatNegotiation && res.Status == http.StatusBadRequest &&
+		(upstreamProtocol == protocol.Codex || upstreamProtocol == protocol.OpenAI) {
+		return false
+	}
+	// In the modern Chat handshake, Chat telling us to return to Responses is a
+	// terminal recommendation. Trying Anthropic or Gemini would discard the
+	// upstream's explicit protocol guidance and turn a compatibility failure
+	// into an unrelated cross-protocol transformation.
+	if modernChatNegotiation && upstreamProtocol == protocol.OpenAI &&
+		explicitProtocolFallbackHint(res.Body, buildOpenAIChatPath()) {
+		return false
+	}
+	return true
+}
+
+func explicitProtocolFallbackPath(plan protocol.TransformPlan, upstreamProtocol protocol.Protocol) string {
+	if !plan.NeedsTransform {
+		return plan.UpstreamPath
+	}
+	switch upstreamProtocol {
+	case protocol.Codex:
+		return buildCodexResponsesPath()
+	case protocol.OpenAI:
+		return buildOpenAIChatPath()
+	default:
+		return plan.UpstreamPath
+	}
 }
 
 func shouldRetryCodexInvalidEncryptedContent(upstreamProtocol protocol.Protocol, plan protocol.TransformPlan, res *fwResult) bool {
@@ -2764,6 +2872,15 @@ func (s *Server) attemptKeyAcrossURLs(
 			cfg.URLs[urlEntry.idx], transformMode, clientProtocol, requestFamily, localProtocolOrder,
 		)
 		learnCapability := transformMode == model.ProtocolTransformModeAuto && !declared
+		if transformMode == model.ProtocolTransformModeAuto && clientProtocol == protocol.OpenAI && requestFamily == protocol.RequestFamilyChatCompletions && builtin.ValidateOpenAIResponsesOptions(reqCtx.body) != nil {
+			learnCapability = false
+			for _, candidate := range protocolCandidates {
+				if candidate == protocol.OpenAI {
+					protocolCandidates = []protocol.Protocol{protocol.OpenAI}
+					break
+				}
+			}
+		}
 		if learnCapability {
 			if cachedProtocol, known := s.protocolCapabilities.get(capabilityKey); known {
 				if cachedProtocol == protocolUnsupported {
@@ -2788,7 +2905,12 @@ func (s *Server) attemptKeyAcrossURLs(
 
 		var result *proxyResult
 		var nextAction cooldown.Decision
+		learnObservedCapability := learnCapability
+		preserveNativeRequest := false
 		for protocolIdx, upstreamProtocol := range protocolCandidates {
+			if preserveNativeRequest && upstreamProtocol != clientProtocol {
+				continue
+			}
 			s.activeRequests.SetUpstreamProtocol(reqCtx.activeReqID, string(upstreamProtocol))
 			var attemptErr error
 			result, nextAction, attemptErr = s.forwardAttempt(
@@ -2797,17 +2919,23 @@ func (s *Server) attemptKeyAcrossURLs(
 				return nil, nil, attemptErr
 			}
 			if result == nil || !result.protocolCapabilityMissing {
-				if learnCapability {
+				if learnObservedCapability && result != nil && result.protocolCapabilityLearnable {
 					s.protocolCapabilities.set(capabilityKey, upstreamProtocol)
 				}
 				break
+			}
+			if result.protocolCapabilityUnlearnable {
+				learnObservedCapability = false
+			}
+			if result.requestTranslationUnsupported && clientProtocol == protocol.OpenAI && upstreamProtocol == protocol.Codex {
+				preserveNativeRequest = true
 			}
 			if protocolIdx < len(protocolCandidates)-1 {
 				reqCtx.trace.amendDecision("compatibility", nil)
 				s.activeRequests.Retry(reqCtx.activeReqID)
 				continue
 			}
-			if learnCapability {
+			if learnObservedCapability {
 				s.protocolCapabilities.set(capabilityKey, protocolUnsupported)
 			}
 		}

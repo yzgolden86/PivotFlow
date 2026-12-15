@@ -45,9 +45,6 @@ func NewHealthCache(store storage.Store, config model.HealthScoreConfig, shutdow
 
 // Start 启动后台更新协程
 func (h *HealthCache) Start() {
-	if !h.config.Enabled {
-		return
-	}
 	if h.config.UpdateIntervalSeconds <= 0 || h.config.WindowMinutes <= 0 {
 		log.Printf("[WARN] 健康度缓存未启动：无效配置 update_interval=%d window_minutes=%d", h.config.UpdateIntervalSeconds, h.config.WindowMinutes)
 		return

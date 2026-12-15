@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Channel, Site, SiteAccount, SiteAccountModel } from '../types.ts'
 import { buildConnectionGuide, type ConnectConfigurationInput } from './connectPresentation.ts'
+import { modelWorkspaceView } from './modelNavigation.ts'
 
 function site(overrides: Partial<Site> = {}): Site {
   return {
@@ -85,6 +86,17 @@ function configuration(overrides: Partial<ConnectConfigurationInput> = {}): Conn
     ...overrides,
   }
 }
+
+test('connection guide opens the probe view and keeps onboarding context', () => {
+  const guide = buildConnectionGuide({ configuration: configuration(), tokens: 0, configured: false, verified: false, loading: false })
+  const model = guide.prerequisites.find((step) => step.id === 'model')!
+  const [label, href] = model.links.find(([, url]) => url.startsWith('#/models'))!
+  const route = new URL(href.slice(1), 'https://console.example')
+  assert.equal(modelWorkspaceView(route.pathname, route.search), 'probe')
+  assert.equal(label, '连通测试')
+  assert.equal(route.searchParams.get('onboarding'), '1')
+  for (const step of guide.prerequisites) assert.doesNotMatch(step.detail, /模型事实/)
+})
 
 test('disabled sites, stale facts, and disabled channels do not count as usable configuration', () => {
   const guide = buildConnectionGuide({

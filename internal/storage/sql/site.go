@@ -344,7 +344,7 @@ func (s *SQLStore) UpdateSiteAccount(ctx context.Context, id int64, account *mod
 		if account.Enabled && account.Status != model.SiteAccountStatusExpired && account.Status != model.SiteAccountStatusDisabled {
 			return nil
 		}
-		if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0, updated_at=? WHERE id IN (SELECT channel_id FROM site_channel_bindings WHERE site_account_id=? AND channel_id IS NOT NULL)", now, id); err != nil {
+		if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0, updated_at=?, config_revision=config_revision+1 WHERE enabled=1 AND id IN (SELECT channel_id FROM site_channel_bindings WHERE site_account_id=? AND channel_id IS NOT NULL)", now, id); err != nil {
 			return err
 		}
 		// Account suspension is separate from upstream disappearance. Keep the
@@ -422,10 +422,17 @@ func (s *SQLStore) DeleteSiteAccount(ctx context.Context, id int64) error {
 
 func (s *SQLStore) deleteSiteAccountTx(ctx context.Context, tx *sql.Tx, id int64) ([]int64, int64, error) {
 	var siteID int64
-	if err := s.queryRowTx(ctx, tx, "SELECT site_id FROM site_accounts WHERE id=?", id).Scan(&siteID); err != nil {
+	query := "SELECT site_id FROM site_accounts WHERE id=?"
+	if !s.IsSQLite() {
+		query += " FOR UPDATE"
+	}
+	if err := s.queryRowTx(ctx, tx, query, id).Scan(&siteID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, 0, errors.New("not found")
 		}
+		return nil, 0, err
+	}
+	if err := s.recordSiteOutcomeTargetDeletion(ctx, tx, id, siteID); err != nil {
 		return nil, 0, err
 	}
 
@@ -812,7 +819,7 @@ func (s *SQLStore) GetCheckinRun(ctx context.Context, id int64) (*model.CheckinR
 	return r, err
 }
 func (s *SQLStore) ListCheckinAttempts(ctx context.Context, accountID int64, limit int) ([]*model.CheckinAttempt, error) {
-	q := "SELECT id,run_id,site_account_id,provider_id,local_day,trigger_scope,status,reward_text,balance_before,balance_after,balance_delta,balance_currency,message,error_code,retry_after_at,started_at,finished_at,attempt_no FROM checkin_attempts WHERE site_account_id=? ORDER BY id DESC"
+	q := "SELECT id,run_id,site_account_id,provider_id,local_day,trigger_scope,status,reward_text,balance_before,balance_after,balance_delta,balance_currency,message,error_code,retry_after_at,started_at,finished_at,attempt_no,task_id FROM checkin_attempts WHERE site_account_id=? ORDER BY id DESC"
 	args := []any{accountID}
 	if limit > 0 {
 		q += " LIMIT ?"
@@ -837,7 +844,7 @@ func (s *SQLStore) ListCheckinAttempts(ctx context.Context, accountID int64, lim
 func scanCheckinAttempt(scanner interface{ Scan(...any) error }) (*model.CheckinAttempt, error) {
 	a := new(model.CheckinAttempt)
 	var balanceBefore, balanceAfter, balanceDelta sql.NullFloat64
-	if err := scanner.Scan(&a.ID, &a.RunID, &a.SiteAccountID, &a.ProviderID, &a.LocalDay, &a.TriggerScope, &a.Status, &a.RewardText, &balanceBefore, &balanceAfter, &balanceDelta, &a.BalanceCurrency, &a.Message, &a.ErrorCode, &a.RetryAfterAt, &a.StartedAt, &a.FinishedAt, &a.AttemptNo); err != nil {
+	if err := scanner.Scan(&a.ID, &a.RunID, &a.SiteAccountID, &a.ProviderID, &a.LocalDay, &a.TriggerScope, &a.Status, &a.RewardText, &balanceBefore, &balanceAfter, &balanceDelta, &a.BalanceCurrency, &a.Message, &a.ErrorCode, &a.RetryAfterAt, &a.StartedAt, &a.FinishedAt, &a.AttemptNo, &a.TaskID); err != nil {
 		return nil, err
 	}
 	if balanceBefore.Valid {
@@ -857,7 +864,7 @@ func (s *SQLStore) ListCheckinAttemptsBatch(ctx context.Context, accountIDs []in
 		return []*model.CheckinAttempt{}, nil
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(accountIDs)), ",")
-	columns := "id,run_id,site_account_id,provider_id,local_day,trigger_scope,status,reward_text,balance_before,balance_after,balance_delta,balance_currency,message,error_code,retry_after_at,started_at,finished_at,attempt_no"
+	columns := "id,run_id,site_account_id,provider_id,local_day,trigger_scope,status,reward_text,balance_before,balance_after,balance_delta,balance_currency,message,error_code,retry_after_at,started_at,finished_at,attempt_no,task_id"
 	query := "SELECT " + columns + " FROM (SELECT " + columns + ", ROW_NUMBER() OVER (PARTITION BY site_account_id ORDER BY id DESC) AS row_num FROM checkin_attempts WHERE site_account_id IN (" + placeholders + ")) ranked WHERE row_num<=? ORDER BY id DESC"
 	args := make([]any, 0, len(accountIDs)+1)
 	for _, id := range accountIDs {
@@ -886,7 +893,7 @@ func (s *SQLStore) CreateCheckinAttempt(ctx context.Context, a *model.CheckinAtt
 	var id int64
 	err := s.WithTransaction(ctx, func(tx *sql.Tx) error {
 		var err error
-		id, err = s.insertID(ctx, tx, "checkin_attempts", "run_id,site_account_id,provider_id,local_day,trigger_scope,status,reward_text,balance_before,balance_after,balance_delta,balance_currency,message,error_code,retry_after_at,started_at,finished_at,attempt_no", []any{a.RunID, a.SiteAccountID, a.ProviderID, a.LocalDay, a.TriggerScope, a.Status, a.RewardText, a.BalanceBefore, a.BalanceAfter, a.BalanceDelta, a.BalanceCurrency, a.Message, a.ErrorCode, a.RetryAfterAt, a.StartedAt, a.FinishedAt, a.AttemptNo})
+		id, err = s.insertID(ctx, tx, "checkin_attempts", "run_id,site_account_id,provider_id,local_day,trigger_scope,status,reward_text,balance_before,balance_after,balance_delta,balance_currency,message,error_code,retry_after_at,started_at,finished_at,attempt_no,task_id", []any{a.RunID, a.SiteAccountID, a.ProviderID, a.LocalDay, a.TriggerScope, a.Status, a.RewardText, a.BalanceBefore, a.BalanceAfter, a.BalanceDelta, a.BalanceCurrency, a.Message, a.ErrorCode, a.RetryAfterAt, a.StartedAt, a.FinishedAt, a.AttemptNo, a.TaskID})
 		return err
 	})
 	if err != nil {
@@ -904,7 +911,7 @@ func (s *SQLStore) UpdateCheckinAttempt(ctx context.Context, a *model.CheckinAtt
 // account and local day. A nil row with a nil error means the day has no
 // scheduled attempt yet, which is a normal state rather than a failure.
 func (s *SQLStore) GetDailyCheckinAttempt(ctx context.Context, accountID int64, localDay string) (*model.CheckinAttempt, error) {
-	attempt, err := scanCheckinAttempt(s.QueryRowContext(ctx, "SELECT id,run_id,site_account_id,provider_id,local_day,trigger_scope,status,reward_text,balance_before,balance_after,balance_delta,balance_currency,message,error_code,retry_after_at,started_at,finished_at,attempt_no FROM checkin_attempts WHERE site_account_id=? AND local_day=? AND trigger_scope='daily'", accountID, localDay))
+	attempt, err := scanCheckinAttempt(s.QueryRowContext(ctx, "SELECT id,run_id,site_account_id,provider_id,local_day,trigger_scope,status,reward_text,balance_before,balance_after,balance_delta,balance_currency,message,error_code,retry_after_at,started_at,finished_at,attempt_no,task_id FROM checkin_attempts WHERE site_account_id=? AND local_day=? AND trigger_scope='daily'", accountID, localDay))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1405,7 +1412,7 @@ func (s *SQLStore) UpsertSiteProjection(ctx context.Context, input model.SitePro
 			if err := s.saveModelEntriesTx(ctx, tx, channel.ID, nil); err != nil {
 				return err
 			}
-			if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,suspended_by_site=0,updated_at=? WHERE id=?", now, channel.ID); err != nil {
+			if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,suspended_by_site=0,updated_at=?,config_revision=config_revision+1 WHERE id=?", now, channel.ID); err != nil {
 				return err
 			}
 			if _, err := s.execTx(ctx, tx, "UPDATE site_channel_bindings SET status='inactive',last_sync_status='success',last_sync_error=?,updated_at=? WHERE id=? AND ownership='projected'", marker, now, binding.ID); err != nil {
@@ -1429,7 +1436,7 @@ func (s *SQLStore) UpsertSiteProjection(ctx context.Context, input model.SitePro
 				if !accountEnabled || !siteEnabled {
 					// Supply returning while the account is blocked must neither
 					// enable routing nor consume the pending restoration marker.
-					if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,updated_at=? WHERE id=?", now, channel.ID); err != nil {
+					if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,updated_at=?,config_revision=config_revision+1 WHERE id=? AND enabled=1", now, channel.ID); err != nil {
 						return err
 					}
 					action = "preserved"
@@ -1479,11 +1486,11 @@ func (s *SQLStore) UpsertSiteProjection(ctx context.Context, input model.SitePro
 		if channel.ID > 0 {
 			if input.Force {
 				channel.Name = s.uniqueProjectionChannelNameTx(ctx, tx, channel.Name, input.SiteAccountID, input.ProjectionKey, channel.ID)
-				if _, err := s.execTx(ctx, tx, `UPDATE channels SET name=?,url=?,auth_type=?,enabled=?,protocol_transform_mode=?,updated_at=? WHERE id=?`, channel.Name, channel.URLs, channel.AuthType, channel.Enabled, channel.ProtocolTransformMode, now, channel.ID); err != nil {
+				if _, err := s.execTx(ctx, tx, `UPDATE channels SET name=?,url=?,auth_type=?,enabled=?,protocol_transform_mode=?,updated_at=?,config_revision=config_revision+1 WHERE id=?`, channel.Name, channel.URLs, channel.AuthType, channel.Enabled, channel.ProtocolTransformMode, now, channel.ID); err != nil {
 					return err
 				}
 			} else {
-				if _, err := s.execTx(ctx, tx, `UPDATE channels SET url=?,auth_type=?,enabled=?,protocol_transform_mode=?,updated_at=? WHERE id=?`, channel.URLs, channel.AuthType, channel.Enabled, channel.ProtocolTransformMode, now, channel.ID); err != nil {
+				if _, err := s.execTx(ctx, tx, `UPDATE channels SET url=?,auth_type=?,enabled=?,protocol_transform_mode=?,updated_at=?,config_revision=config_revision+1 WHERE id=?`, channel.URLs, channel.AuthType, channel.Enabled, channel.ProtocolTransformMode, now, channel.ID); err != nil {
 					return err
 				}
 			}
@@ -1645,7 +1652,7 @@ func (s *SQLStore) DeactivateSiteProjectionsExcept(ctx context.Context, siteAcco
 				if err := s.saveModelEntriesTx(ctx, tx, v.channelID, nil); err != nil {
 					return err
 				}
-				if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,suspended_by_site=0,updated_at=? WHERE id=?", now, v.channelID); err != nil {
+				if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,suspended_by_site=0,updated_at=?,config_revision=config_revision+1 WHERE id=?", now, v.channelID); err != nil {
 					return err
 				}
 				if _, err := s.execTx(ctx, tx, "UPDATE site_channel_bindings SET status='inactive',last_sync_status='success',last_sync_error=?,updated_at=? WHERE id=?", marker, now, v.id); err != nil {
@@ -1713,4 +1720,8 @@ func (s *SQLStore) PruneSiteProjectionsExcept(ctx context.Context, siteAccountID
 		}
 	}
 	return nil
+}
+
+func (s *SQLStore) GetCheckinAttempt(ctx context.Context, id int64) (*model.CheckinAttempt, error) {
+	return scanCheckinAttempt(s.QueryRowContext(ctx, `SELECT id,run_id,site_account_id,provider_id,local_day,trigger_scope,status,reward_text,balance_before,balance_after,balance_delta,balance_currency,message,error_code,retry_after_at,started_at,finished_at,attempt_no,task_id FROM checkin_attempts WHERE id=?`, id))
 }

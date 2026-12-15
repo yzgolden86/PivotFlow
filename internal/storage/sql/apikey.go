@@ -200,6 +200,10 @@ func (s *SQLStore) CreateAPIKeysBatch(ctx context.Context, keys []*model.APIKey)
 	}
 
 	nowUnix := timeToUnix(time.Now())
+	channelIDs := make([]int64, 0, len(checkedChannels))
+	for id := range checkedChannels {
+		channelIDs = append(channelIDs, id)
+	}
 
 	// 使用事务确保原子性；在配置事务视图中会加入调用方已有的事务。
 	return s.withTx(ctx, func(tx *sql.Tx) error {
@@ -255,6 +259,11 @@ func (s *SQLStore) CreateAPIKeysBatch(ctx context.Context, keys []*model.APIKey)
 				return fmt.Errorf("batch insert api keys: %w", err)
 			}
 		}
+		for _, channelID := range channelIDs {
+			if err := s.bumpChannelConfigRevisionTx(ctx, tx, channelID); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -270,17 +279,16 @@ func (s *SQLStore) UpdateAPIKeysStrategy(ctx context.Context, channelID int64, s
 
 	updatedAtUnix := timeToUnix(time.Now())
 
-	_, err := s.ExecContext(ctx, `
-		UPDATE api_keys
-		SET key_strategy = ?, updated_at = ?
-		WHERE channel_id = ?
-	`, strategy, updatedAtUnix, channelID)
-
-	if err != nil {
-		return fmt.Errorf("update api keys strategy: %w", err)
-	}
-
-	return nil
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, err := s.execTx(ctx, tx, `
+			UPDATE api_keys
+			SET key_strategy = ?, updated_at = ?
+			WHERE channel_id = ?
+		`, strategy, updatedAtUnix, channelID); err != nil {
+			return fmt.Errorf("update api keys strategy: %w", err)
+		}
+		return s.bumpChannelConfigRevisionTx(ctx, tx, channelID)
+	})
 }
 
 // UpdateAPIKeyNotes updates admin-only notes for existing API keys by key index.
@@ -309,7 +317,7 @@ func (s *SQLStore) UpdateAPIKeyNotes(ctx context.Context, channelID int64, notes
 				return fmt.Errorf("update api key note index %d: %w", keyIndex, err)
 			}
 		}
-		return nil
+		return s.bumpChannelConfigRevisionTx(ctx, tx, channelID)
 	})
 }
 
@@ -350,7 +358,7 @@ func (s *SQLStore) UpdateAPIKeyMetadata(ctx context.Context, channelID int64, me
 				return fmt.Errorf("update api key metadata index %d: %w", keyIndex, err)
 			}
 		}
-		return nil
+		return s.bumpChannelConfigRevisionTx(ctx, tx, channelID)
 	})
 }
 
@@ -359,16 +367,15 @@ func (s *SQLStore) DeleteAPIKey(ctx context.Context, channelID int64, keyIndex i
 	if err := s.ensureAPIKeyChannelMutable(ctx, channelID); err != nil {
 		return err
 	}
-	_, err := s.ExecContext(ctx, `
-		DELETE FROM api_keys
-		WHERE channel_id = ? AND key_index = ?
-	`, channelID, keyIndex)
-
-	if err != nil {
-		return fmt.Errorf("delete api key: %w", err)
-	}
-
-	return nil
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, err := s.execTx(ctx, tx, `
+			DELETE FROM api_keys
+			WHERE channel_id = ? AND key_index = ?
+		`, channelID, keyIndex); err != nil {
+			return fmt.Errorf("delete api key: %w", err)
+		}
+		return s.bumpChannelConfigRevisionTx(ctx, tx, channelID)
+	})
 }
 
 // CompactKeyIndices 将指定渠道中 key_index > removedIndex 的记录整体前移，保持索引连续
@@ -377,16 +384,16 @@ func (s *SQLStore) CompactKeyIndices(ctx context.Context, channelID int64, remov
 	if err := s.ensureAPIKeyChannelMutable(ctx, channelID); err != nil {
 		return err
 	}
-	_, err := s.ExecContext(ctx, `
-		UPDATE api_keys
-		SET key_index = key_index - 1
-		WHERE channel_id = ? AND key_index > ?
-	`, channelID, removedIndex)
-	if err != nil {
-		return fmt.Errorf("compact key indices: %w", err)
-	}
-
-	return nil
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, err := s.execTx(ctx, tx, `
+			UPDATE api_keys
+			SET key_index = key_index - 1
+			WHERE channel_id = ? AND key_index > ?
+		`, channelID, removedIndex); err != nil {
+			return fmt.Errorf("compact key indices: %w", err)
+		}
+		return s.bumpChannelConfigRevisionTx(ctx, tx, channelID)
+	})
 }
 
 // DeleteAllAPIKeys 删除渠道的所有 API Key（用于渠道删除时级联清理）
@@ -394,16 +401,15 @@ func (s *SQLStore) DeleteAllAPIKeys(ctx context.Context, channelID int64) error 
 	if err := s.ensureAPIKeyChannelMutable(ctx, channelID); err != nil {
 		return err
 	}
-	_, err := s.ExecContext(ctx, `
-		DELETE FROM api_keys
-		WHERE channel_id = ?
-	`, channelID)
-
-	if err != nil {
-		return fmt.Errorf("delete all api keys: %w", err)
-	}
-
-	return nil
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, err := s.execTx(ctx, tx, `
+			DELETE FROM api_keys
+			WHERE channel_id = ?
+		`, channelID); err != nil {
+			return fmt.Errorf("delete all api keys: %w", err)
+		}
+		return s.bumpChannelConfigRevisionTx(ctx, tx, channelID)
+	})
 }
 
 // ==================== 批量导入优化 (P3性能优化) ====================
@@ -483,7 +489,8 @@ func (s *SQLStore) ImportChannelBatch(ctx context.Context, channels []*model.Cha
 					available_time_start = excluded.available_time_start,
 					available_time_end = excluded.available_time_end,
 					retry_other_keys_on_failure = excluded.retry_other_keys_on_failure,
-					updated_at = excluded.updated_at`
+					updated_at = excluded.updated_at,
+					config_revision = channels.config_revision + 1`
 			channelUpsertByNameSQL = `
 				INSERT INTO channels(name, url, priority, rpm_limit, max_concurrency, auth_type, oauth_credential, protocol_transform_mode, enabled, scheduled_check_enabled, scheduled_check_model, cooldown_detection_rules, available_time_start, available_time_end, retry_other_keys_on_failure, created_at, updated_at)
 				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -501,7 +508,8 @@ func (s *SQLStore) ImportChannelBatch(ctx context.Context, channels []*model.Cha
 					available_time_start = excluded.available_time_start,
 					available_time_end = excluded.available_time_end,
 					retry_other_keys_on_failure = excluded.retry_other_keys_on_failure,
-					updated_at = excluded.updated_at`
+					updated_at = excluded.updated_at,
+					config_revision = channels.config_revision + 1`
 		} else {
 			channelUpsertWithIDSQL = `
 				INSERT INTO channels(id, name, url, priority, rpm_limit, max_concurrency, auth_type, oauth_credential, protocol_transform_mode, enabled, scheduled_check_enabled, scheduled_check_model, cooldown_detection_rules, available_time_start, available_time_end, retry_other_keys_on_failure, created_at, updated_at)
@@ -521,7 +529,8 @@ func (s *SQLStore) ImportChannelBatch(ctx context.Context, channels []*model.Cha
 					available_time_start = VALUES(available_time_start),
 					available_time_end = VALUES(available_time_end),
 					retry_other_keys_on_failure = VALUES(retry_other_keys_on_failure),
-					updated_at = VALUES(updated_at)`
+					updated_at = VALUES(updated_at),
+					config_revision = config_revision + 1`
 			channelUpsertByNameSQL = `
 				INSERT INTO channels(name, url, priority, rpm_limit, max_concurrency, auth_type, oauth_credential, protocol_transform_mode, enabled, scheduled_check_enabled, scheduled_check_model, cooldown_detection_rules, available_time_start, available_time_end, retry_other_keys_on_failure, created_at, updated_at)
 				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -539,7 +548,8 @@ func (s *SQLStore) ImportChannelBatch(ctx context.Context, channels []*model.Cha
 					available_time_start = VALUES(available_time_start),
 					available_time_end = VALUES(available_time_end),
 					retry_other_keys_on_failure = VALUES(retry_other_keys_on_failure),
-					updated_at = VALUES(updated_at)`
+					updated_at = VALUES(updated_at),
+					config_revision = config_revision + 1`
 		}
 
 		channelStmtWithID, err := s.prepareTx(ctx, tx, channelUpsertWithIDSQL)
@@ -643,6 +653,9 @@ func (s *SQLStore) ImportChannelBatch(ctx context.Context, channels []*model.Cha
 
 			config.ID = channelID
 			importedIDs = append(importedIDs, channelID)
+			if err := s.restoreChannelIdentityTx(ctx, tx, channelID); err != nil {
+				return err
+			}
 			var persistedAuthType string
 			if err := s.queryRowTx(ctx, tx, `SELECT auth_type FROM channels WHERE id = ?`, channelID).Scan(&persistedAuthType); err != nil {
 				return fmt.Errorf("read imported channel auth_type for %d: %w", channelID, err)
@@ -725,6 +738,14 @@ func (s *SQLStore) ImportChannelBatch(ctx context.Context, channels []*model.Cha
 // [INFO] 消除N+1问题：一次查询获取所有渠道的Keys，避免逐个查询
 // 返回: map[channelID][]*APIKey
 func (s *SQLStore) GetAllAPIKeys(ctx context.Context) (map[int64][]*model.APIKey, error) {
+	return s.getAllAPIKeys(ctx, true)
+}
+
+func (s *SQLStore) GetAllAPIKeyMetadata(ctx context.Context) (map[int64][]*model.APIKey, error) {
+	return s.getAllAPIKeys(ctx, false)
+}
+
+func (s *SQLStore) getAllAPIKeys(ctx context.Context, includeSecrets bool) (map[int64][]*model.APIKey, error) {
 	query := `
 		SELECT id, channel_id, key_index, api_key, key_strategy,
 		       note, cooldown_until, cooldown_duration_ms, disabled, created_at, updated_at,
@@ -733,6 +754,9 @@ func (s *SQLStore) GetAllAPIKeys(ctx context.Context) (map[int64][]*model.APIKey
 		FROM api_keys
 		ORDER BY channel_id ASC, key_index ASC
 	`
+	if !includeSecrets {
+		query = strings.Replace(query, "key_index, api_key,", "key_index, '',", 1)
+	}
 	rows, err := s.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("query all api keys: %w", err)
@@ -773,11 +797,13 @@ func (s *SQLStore) GetAllAPIKeys(ctx context.Context) (map[int64][]*model.APIKey
 		if err := decodeAPIKeyFields(key, allowedModelsRaw, modelScopeEmpty, costMultiplier); err != nil {
 			return nil, fmt.Errorf("decode api key %d fields: %w", key.ID, err)
 		}
-		plaintext, err := s.openSecret(key.APIKey)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt API key %d: %w", key.ID, err)
+		if includeSecrets {
+			plaintext, err := s.openSecret(key.APIKey)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt API key %d: %w", key.ID, err)
+			}
+			key.APIKey = plaintext
 		}
-		key.APIKey = plaintext
 
 		result[key.ChannelID] = append(result[key.ChannelID], key)
 	}
@@ -795,12 +821,24 @@ func (s *SQLStore) SetAPIKeyDisabled(ctx context.Context, channelID int64, keyIn
 		return err
 	}
 	updatedAtUnix := timeToUnix(time.Now())
-	_, err := s.ExecContext(ctx, `
-		UPDATE api_keys SET disabled = ?, updated_at = ?
-		WHERE channel_id = ? AND key_index = ?
-	`, disabled, updatedAtUnix, channelID, keyIndex)
-	if err != nil {
-		return fmt.Errorf("set api key disabled: %w", err)
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, err := s.execTx(ctx, tx, `
+			UPDATE api_keys SET disabled = ?, updated_at = ?
+			WHERE channel_id = ? AND key_index = ?
+		`, disabled, updatedAtUnix, channelID, keyIndex); err != nil {
+			return fmt.Errorf("set api key disabled: %w", err)
+		}
+		return s.bumpChannelConfigRevisionTx(ctx, tx, channelID)
+	})
+}
+
+func (s *SQLStore) bumpChannelConfigRevisionTx(ctx context.Context, tx *sql.Tx, channelID int64) error {
+	if _, err := s.execTx(ctx, tx, `
+		UPDATE channels
+		SET config_revision = config_revision + 1
+		WHERE id = ?
+	`, channelID); err != nil {
+		return fmt.Errorf("bump channel config revision: %w", err)
 	}
 	return nil
 }

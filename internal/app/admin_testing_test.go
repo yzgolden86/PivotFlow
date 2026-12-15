@@ -2201,7 +2201,7 @@ func TestHandleChannelTest_AutoTriesClientThenFallbackProtocols(t *testing.T) {
 		"/v1/messages",
 		"/v1/responses",
 	}) {
-		t.Fatalf("paths=%v, want client Gemini then OpenAI, Anthropic, Codex", gotPaths)
+		t.Fatalf("paths=%v, want client Gemini then fallback protocols until Responses succeeds", gotPaths)
 	}
 	if !gjson.GetBytes(gotBodies[0], "contents").IsArray() {
 		t.Fatalf("native Gemini request must contain contents: %s", gotBodies[0])
@@ -2238,16 +2238,19 @@ func TestHandleChannelTest_AutoFallsBackOnConvertRequestNotImplemented(t *testin
 		gotBodies = append(gotBodies, body)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/v1/responses":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"error":{"message":"not implemented (request id: req_test)","type":"new_api_error","param":"","code":"convert_request_failed"}}`)
+			return
 		case "/v1/chat/completions":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":{"message":"endpoint not found"}}`)
 			return
 		case "/v1/messages":
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = io.WriteString(w, `{"error":{"message":"not implemented (request id: req_test)","type":"new_api_error","param":"","code":"convert_request_failed"}}`)
+			_, _ = io.WriteString(w, `{"id":"msg_ok","type":"message","role":"assistant","model":"claude-4.5-haiku","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"id":"resp_test","object":"response","status":"completed","model":"claude-4.5-haiku","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`)
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer upstream.Close()
 
@@ -2286,23 +2289,23 @@ func TestHandleChannelTest_AutoFallsBackOnConvertRequestNotImplemented(t *testin
 	if success, _ := resp.Data["success"].(bool); !success {
 		t.Fatalf("expected data.success=true, data=%+v", resp.Data)
 	}
-	if !reflect.DeepEqual(gotPaths, []string{"/v1/chat/completions", "/v1/messages", "/v1/responses"}) {
-		t.Fatalf("paths=%v, want client OpenAI then Anthropic and Codex", gotPaths)
+	if !reflect.DeepEqual(gotPaths, []string{"/v1/responses", "/v1/chat/completions", "/v1/messages"}) {
+		t.Fatalf("paths=%v, want Responses conversion failure then Chat and Anthropic fallbacks", gotPaths)
 	}
 	if len(gotBodies) != 3 {
 		t.Fatalf("request count=%d, want 3", len(gotBodies))
 	}
-	if !gjson.GetBytes(gotBodies[0], "messages").IsArray() {
-		t.Fatalf("client OpenAI request must use messages: %s", gotBodies[0])
+	if !gjson.GetBytes(gotBodies[0], "input").IsArray() {
+		t.Fatalf("Responses request must use input: %s", gotBodies[0])
 	}
 	if !gjson.GetBytes(gotBodies[1], "messages").IsArray() {
-		t.Fatalf("Anthropic request must use messages: %s", gotBodies[1])
+		t.Fatalf("client OpenAI request must use messages: %s", gotBodies[1])
 	}
-	if !gjson.GetBytes(gotBodies[2], "input").IsArray() {
-		t.Fatalf("Codex fallback request must use input: %s", gotBodies[2])
+	if !gjson.GetBytes(gotBodies[2], "messages").IsArray() {
+		t.Fatalf("Anthropic fallback request must use messages: %s", gotBodies[2])
 	}
-	if got, _ := resp.Data["upstream_protocol"].(string); got != "codex" {
-		t.Fatalf("upstream_protocol=%q, want codex, data=%+v", got, resp.Data)
+	if got, _ := resp.Data["upstream_protocol"].(string); got != "anthropic" {
+		t.Fatalf("upstream_protocol=%q, want anthropic, data=%+v", got, resp.Data)
 	}
 }
 

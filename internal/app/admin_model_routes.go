@@ -53,6 +53,7 @@ type ModelRoutePolicy struct {
 	ActualKnown         bool                   `json:"actual_known"`
 	ActualTotalRequests int64                  `json:"actual_total_requests"`
 	Sticky              *RouteDiagnosticSticky `json:"sticky,omitempty"`
+	ModelGroupPolicy    RoutePolicyExperiment  `json:"model_group_policy"`
 }
 
 type ModelRouteDiagnosticResponse struct {

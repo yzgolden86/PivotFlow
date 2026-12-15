@@ -9,6 +9,23 @@ import (
 // SiteStore is the durable control-plane contract. It is embedded by Store so
 // handlers and services cannot bypass the storage transaction boundary.
 type SiteStore interface {
+	GetCheckinAttempt(ctx context.Context, id int64) (*model.CheckinAttempt, error)
+	// BeginSiteCheckin commits the run and its prepared ownership together.
+	BeginSiteCheckin(ctx context.Context, run *model.CheckinRun, attempt *model.CheckinAttempt, taskID string) (*model.CheckinRun, *model.CheckinAttempt, error)
+	ClaimSiteCheckin(ctx context.Context, attempt *model.CheckinAttempt, taskID string) (*model.CheckinAttempt, error)
+	MarkSiteCheckinSent(ctx context.Context, attemptID int64, attemptNo int, taskID string, now int64) (bool, error)
+	RecoverSiteCheckins(ctx context.Context, now int64) error
+	// A reconciliation claim fixes its source and event time before the journal
+	// append, so concurrent or repeated requests replay one stable event.
+	ClaimSiteCheckinRecovery(ctx context.Context, attemptID int64, attemptNo int, siteAccountID int64, localDay, source string, now int64) (*model.SiteCheckinRecoveryClaim, error)
+	// ListUnreplayedSiteCheckinDecisions finds durable decisions without a
+	// matching outcome receipt. Startup replays these before unknown recovery.
+	ListUnreplayedSiteCheckinDecisions(ctx context.Context) ([]model.SiteCheckinRecoveryReplay, error)
+	// Known observations and their task projection commit with one receipt.
+	ApplySiteOutcome(ctx context.Context, outcome model.SiteOutcome) error
+	// Ambiguous commits are verified on the authoritative primary.
+	GetSiteOutcomeReceipt(ctx context.Context, id string) (*model.SiteOutcomeReceipt, error)
+	GetSiteAccountNativeQuota(ctx context.Context, accountID int64) (*model.SiteAccountNativeQuota, error)
 	ListSites(ctx context.Context, filter model.SiteListFilter) ([]*model.Site, error)
 	GetSite(ctx context.Context, id int64) (*model.Site, error)
 	CreateSite(ctx context.Context, site *model.Site) (*model.Site, error)
