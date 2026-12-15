@@ -135,6 +135,13 @@ func TestO06HybridReplicationReplayAfterRestartIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestO06HybridRetentionRejectsNilStore(t *testing.T) {
+	var store *HybridStore
+	if err := store.CleanupLogsBefore(context.Background(), time.Now()); err != errHybridReplicationUnavailable {
+		t.Fatalf("expected unavailable replication, got %v", err)
+	}
+}
+
 func TestO06HybridRetentionCannotPruneUnreplicatedRecords(t *testing.T) {
 	local := createTestSQLiteStore(t)
 	primary := createTestSQLiteStore(t)

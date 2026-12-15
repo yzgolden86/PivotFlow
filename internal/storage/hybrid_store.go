@@ -1063,11 +1063,14 @@ func (h *HybridStore) GetTodayChannelURLStats(ctx context.Context, dayStart time
 }
 
 func (h *HybridStore) CleanupLogsBefore(ctx context.Context, cutoff time.Time) error {
+	if h == nil {
+		return errHybridReplicationUnavailable
+	}
 	h.historyReplayMu.Lock()
 	defer h.historyReplayMu.Unlock()
 	h.historyReplicationMu.Lock()
 	h.replicationOutbox.refresh(h.sqlite)
-	if h != nil && historyHasUnreplicatedRecords(h.HybridReplicationGap()) {
+	if historyHasUnreplicatedRecords(h.HybridReplicationGap()) {
 		h.historyReplicationMu.Unlock()
 		return fmt.Errorf("retention blocked: %w", errHybridReplicationUnreplicated)
 	}

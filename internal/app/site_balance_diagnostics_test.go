@@ -111,6 +111,14 @@ func TestBalanceDiagnosticsCoverageDigestChangesWithAccountSet(t *testing.T) {
 	}
 }
 
+func TestBalanceDiagnosticsNilServerReturnsUnavailable(t *testing.T) {
+	var server *Server
+	result, status := server.buildBalanceDiagnostics(context.Background(), time.Now())
+	if status != "unavailable" || result.HistoryStatus != status || result.History == nil || len(result.History) != 0 {
+		t.Fatalf("unexpected unavailable diagnostics: %+v, status %q", result, status)
+	}
+}
+
 func TestBalanceDiagnosticsReadFailureDoesNotInventHistory(t *testing.T) {
 	end := time.Date(2026, 11, 28, 23, 0, 0, 0, dailyBalanceLocation())
 	server := &Server{store: &intervalHistoryStore{sampleErr: errors.New("secret upstream detail")}}

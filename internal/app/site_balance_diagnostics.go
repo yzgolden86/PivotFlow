@@ -63,6 +63,10 @@ func (s *Server) buildBalanceDiagnostics(ctx context.Context, now time.Time) (mo
 			"daily_delta":       "measured net change only; no income or spend split is inferred",
 		},
 	}
+	if s == nil {
+		result.HistoryStatus = "unavailable"
+		return result, result.HistoryStatus
+	}
 	enabled, scheduleTime, _ := s.siteControl.dailyBalanceSettings()
 	result.Schedule = model.BalanceDiagnosticSchedule{
 		Enabled:        enabled,
@@ -70,7 +74,7 @@ func (s *Server) buildBalanceDiagnostics(ctx context.Context, now time.Time) (mo
 		Timezone:       "Asia/Shanghai",
 		IntervalMinute: s.siteControl.balanceSampleInterval(),
 	}
-	if s == nil || s.store == nil {
+	if s.store == nil {
 		result.HistoryStatus = "unavailable"
 		return result, result.HistoryStatus
 	}
