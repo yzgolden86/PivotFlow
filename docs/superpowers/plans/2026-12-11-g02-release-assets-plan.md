@@ -10,6 +10,42 @@
 
 **Spec:** [资源一致性设计](../specs/2026-12-11-g02-release-assets-design.md)。
 
+## v0.7.0 发布验收
+
+2026-12-15 18:06（北京时间），GitHub 发布稳定版 `v0.7.0`。G02 已验收，个人体验发布范围完成 39/39。下文的本地实施限制和历次待验记录按各自执行时间保留。[正式发布](https://github.com/yzgolden86/PivotFlow/releases/tag/v0.7.0) · [任务总账](2026-12-07-product-polish-master-plan.md)
+
+### 版本与构建
+
+- 远端标签 `v0.7.0` 解析到 `84ed8c11b8d5550a40fcfd9881be4be0e47c69ff`。发布工作流从 `main` 的 `a26448e2ecfd08faab0779628bb12c66be4a7301` 手动触发，构建源码锁定到标签提交。两个提交之间的差异限于换行规则、发布工作流和两份测试脚本。
+- Windows 默认导出时，`LICENSE-Inter.txt` 多出 92 个 CR，`releaseassets verify` 拒绝该输入。用 `git -c core.autocrlf=false -c core.eol=lf archive` 从标签导出 `console/`，配合该次运行的 `release-web.zip` 解出的 `web/`，`verify` 通过。早期 Windows 本地快照中的 `brand-mark.svg`、`brand-wordmark.svg` 和 `favicon.svg` 也仅有换行差异。
+- 托管构建固定 Windows 检出为 LF，统一 amd64 镜像构建、发布和加载环境为 `ubuntu-24.04`，arm64 使用 `ubuntu-24.04-arm`。主分支的 Go、控制台、lint、PostgreSQL 集成和浏览器测试 5/5 通过。发布任务 11/11 通过，包含五个平台原生程序自检和两种架构的镜像检查。[主分支测试](https://github.com/yzgolden86/PivotFlow/actions/runs/49511492767) · [发布运行](https://github.com/yzgolden86/PivotFlow/actions/runs/49511515511)
+
+### 发布后复核
+
+从 GitHub Release 下载全部 12 个附件，逐一核对 GitHub 提供的 SHA-256。`checksums.txt` 内的 11 项与本地文件全部匹配。`release-assets.json` 和托管网页快照内的清单字节一致，文件 SHA-256 为 `482414ff35c0d3b4ff35d5d440e882cb6013bb971d623fa79480fab25641c585`。五个平台报告均绑定同一份清单，含 281 个控制台输入与 81 个网页文件，规范化摘要为 `a8ceb66b7b52a7f70879ffbc1fa19a935a57bf73381284ce004dbe89a93d595a`。
+
+| 程序 | 文件字节数 | SHA-256 |
+| --- | ---: | --- |
+| `pivotflow-darwin-amd64` | 47,388,080 | `1b7d64118121d5e6fd0f3dcb19d2768f9e361ec75fae19a19179d535d88b9826` |
+| `pivotflow-darwin-arm64` | 41,533,314 | `1f9080c9f2c00ded2f3c050a35a63a34b5a359e1d174ecbfde16c40d6e081edf` |
+| `pivotflow-linux-amd64` | 46,428,322 | `9c51e7032eb843d65e5b87e558765d8757e8aaeecb457df9518ce7354dbef034` |
+| `pivotflow-linux-arm64` | 40,370,338 | `870be97b0664a12753928a5ff594b5fbd5fff04dbcb20967b387849e995a0529` |
+| `pivotflow-windows-amd64.exe` | 47,154,688 | `d4a5e3fb4d966490e99d64cb5489e8fe1290efccab46acebaa8e6994824b1072` |
+
+本地将五个程序和对应的 `.assets.json` 放入 `verified-dist/`，用托管构建的清单执行 `go run ./scripts/releaseassets verify-dist`，返回 `{"verified_binaries":5}`。在 Windows 原生运行下载的程序 `--verify-release-assets`，用 `attest` 重建的 67,989 字节证明与发布附件逐字节一致。`go test -tags sonic ./internal/releaseassets ./scripts/releaseassets . -run '^TestG02' -count=1 -timeout=5m` 三包通过。
+
+### 容器
+
+两个托管 runner 分别执行了禁网只读资源自检、`/health/live` 探测、容器内程序与 Linux 发布文件的字节比对及 `attest`。发布任务核对镜像归档、证明、平台和镜像 ID，跨 runner 加载已验证镜像。发布日志和 GHCR 回读的摘要一致。两份镜像配置均指向 `v0.7.0` 和标签提交，运行用户为 `pivotflow`。[镜像发布日志](https://github.com/yzgolden86/PivotFlow/actions/runs/49511515511/job/152438729355)
+
+| `ghcr.io/yzgolden86/pivotflow` | GHCR 摘要 |
+| --- | --- |
+| `v0.7.0` 与 `latest`（发布时） | `sha256:de8b6cbf9eea2bed8d43e0b7019f62c09135af29e431992d7866ed70ce63322d` |
+| `linux/amd64` | `sha256:fa349a6f31327ee11f6759759fc53834c15dee9b4672d74863a9635b964f82b3` |
+| `linux/arm64` | `sha256:e82f48de6d68900d718f6f7a29d9aa79efcd9b71063801600a0fe8e3e599a027` |
+
+本轮容器运行证据来自 GitHub Actions，发布后通过 `docker buildx imagetools inspect` 读取 GHCR。VPS 上的实际部署及日常运行观察另行跟踪。
+
 ## Global Constraints
 
 - 沿用独立源码副本/分支，不提交、不推送、不发布、不操作生产数据。
