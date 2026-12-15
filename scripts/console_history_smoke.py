@@ -214,9 +214,10 @@ def history_cases(runner):
         expect(row).to_contain_text(ACTUAL)
         expect(row.locator('.request-channel-name')).to_have_text(CHANNEL)
         expect(row).not_to_contain_text(data.request_traces[0]['request_id'])
-        runner.check(not any(call['path'].startswith('/admin/request-traces/') and call['path'] != '/admin/request-traces/stats' for call in data.calls), 'Channel labels requested per-row details')
+        summaries = {'/admin/request-traces/stats', '/admin/request-traces/quality'}
+        runner.check(not any(call['path'].startswith('/admin/request-traces/') and call['path'] not in summaries for call in data.calls), 'Channel labels requested per-row details')
         reads_before = sum(call['path'] == '/admin/request-traces' for call in data.calls)
-        stats_before = sum(call['path'] == '/admin/request-traces/stats' for call in data.calls)
+        stats_before = sum(call['path'] in summaries for call in data.calls)
         row.click()
         expect(page.locator('.request-detail-facts > span').filter(has_text='实际渠道')).to_contain_text(CHANNEL)
         expect(page.locator('.request-detail-hero')).to_contain_text(data.request_traces[0]['request_id'])
@@ -225,7 +226,7 @@ def history_cases(runner):
         runner.check(actual.evaluate('(element) => element.scrollWidth <= element.clientWidth + 1'), 'Detail clips the actual upstream model')
         expect(page.locator('.request-timeline')).to_contain_text('vendor/failed-variant')
         runner.check(sum(call['path'] == '/admin/request-traces' for call in data.calls) == reads_before, 'Opening detail fetched the request list again')
-        runner.check(sum(call['path'] == '/admin/request-traces/stats' for call in data.calls) == stats_before, 'Opening detail aggregated the range again')
+        runner.check(sum(call['path'] in summaries for call in data.calls) == stats_before, 'Opening detail aggregated the range again')
     runner.case('history-models-detail', models_and_details, path='/logs?view=requests')
     runner.case('history-models-mobile', models_and_details, path='/logs?view=requests', width=390, height=844, theme='dark', touch=True)
 
