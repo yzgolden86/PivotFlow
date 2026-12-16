@@ -16,6 +16,15 @@ export interface ResourceListPosition<V extends ResourceListView = ResourceListV
   consumedIntents?: string[]
 }
 
+export function resourceViewForNewEntry<V extends ResourceListView>(
+  resource: 'sites' | 'accounts' | 'channels',
+  previous: V,
+  defaults: V,
+  queryPatch: Partial<V> = {},
+): V {
+  return { ...(resource === 'channels' ? defaults : previous), ...queryPatch }
+}
+
 type Resource = 'sites' | 'accounts' | 'channels'
 type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 const storageKey = 'pivotflow.resource-list-navigation.v1'

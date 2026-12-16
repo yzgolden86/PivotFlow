@@ -45,9 +45,10 @@ export function OperationNotice({ children, persistent = false, onDismiss, tone 
   useEffect(() => {
     setVisible(true)
     if (persistent) return
-    const timer = window.setTimeout(dismiss, 4500)
+    const duration = tone === 'error' ? 7000 : tone === 'warning' ? 6000 : 4500
+    const timer = window.setTimeout(dismiss, duration)
     return () => window.clearTimeout(timer)
-  }, [dismiss, persistent])
+  }, [dismiss, persistent, tone])
 
   if (!visible) return null
 

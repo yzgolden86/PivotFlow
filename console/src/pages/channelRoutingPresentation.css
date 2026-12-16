@@ -19,7 +19,7 @@
 .channels-routing-page .channel-identity > .row-selector { flex: 0 0 auto; }
 /* Optional restore / details / test / diagnosis / power / copy / edit / delete.
    Restore comes first in DOM order; an aria-hidden slot reserves automatic rows. */
-.channels-routing-page .channel-row > .row-actions { display: grid; grid-template-columns: 32px 36px repeat(6, 32px); align-items: center; gap: 4px; }
+.channels-routing-page .channel-row > .row-actions { display: grid; grid-template-columns: repeat(8, 32px); align-items: center; gap: 4px; }
 .channels-routing-page .channel-row > .row-actions > .icon-button { width: 32px; height: 32px; }
 
 .channels-routing-page .channel-priority-control { display: inline-grid; min-width: 0; justify-items: start; }
@@ -58,7 +58,7 @@
   color: var(--danger-text, #b91c1c);
   white-space: normal;
 }
-.channels-routing-page .row-actions > .channel-details-action { width: 36px; min-width: 36px; min-height: 32px; align-self: center; justify-content: center; margin: 0; padding: 4px 5px; }
+.channels-routing-page .row-actions > .channel-details-action { width: 32px; min-width: 32px; min-height: 32px; align-self: center; justify-content: center; margin: 0; padding: 0; }
 .channels-routing-page .channel-diagnosis-link[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 
 .channel-diagnostic-workspace .channel-diagnostic-model-form { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; }

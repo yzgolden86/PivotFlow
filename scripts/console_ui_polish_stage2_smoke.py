@@ -29,7 +29,7 @@ NEW_FONTS = ['simhei', 'fangsong', 'aptos']
 OLD_FONTS = ['system', 'yahei', 'pingfang', 'dengxian', 'harmony', 'notoserif',
              'songti', 'kaiti', 'segoe', 'consolas', 'cascadia', 'sarasa']
 NAV_LABELS = ['系统概览', '站点管理', '账号管理', '签到中心', '公告中心', '渠道分发',
-              '模型路由', '接入配置', '令牌管理', '请求日志', '数据面板', '运行健康', '模型', '系统设置']
+              '模型路由', '接入配置', '令牌管理', '请求日志', '数据面板', '运行健康', '模型列表', '系统设置']
 CORE_CASES = ('stage2-shared-plot', 'stage2-navigation-copy', 'stage2-settings-natural')
 GROUPS = {'core': CORE_CASES,
           'routing': ('stage2-routing-roundtrip',),

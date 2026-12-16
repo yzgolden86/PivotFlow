@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getSiteInventory, getChannels, invalidateSiteInventory, invalidateChannels, peekSiteInventory, peekChannels } from '../api.ts'
-import { readConnectChannels, readConnectInventory } from './connectConfigurationReads.ts'
 
 type Pending = { signal?: AbortSignal; url: string; reply: (response: Response) => void }
 const filters = { status: 'enabled', limit: 1000, offset: 0 }
+const readConnectInventory = (signal: AbortSignal) => getSiteInventory(signal, { isolated: true })
+const readConnectChannels = (signal: AbortSignal) => getChannels(filters, signal, { isolated: true })
 const inventory = (id: number) => new Response(JSON.stringify({ success: true, data: { sites: [{ id }], accounts: [] } }))
 const channels = (id: number) => new Response(JSON.stringify({ success: true, data: [{ id, models: null }], count: 1, enabled_count: 1 }))
 

@@ -42,7 +42,7 @@
 .tokens-page .token-identity > strong { line-height: 20px; }
 .tokens-page .token-row > .row-actions { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 4px; }
 .tokens-page .row-actions > .icon-button { width: 32px; height: 32px; flex: 0 0 32px; }
-.tokens-page .row-actions > .token-details-action { width: 36px; min-width: 36px; min-height: 32px; align-self: center; justify-content: center; margin: 0; padding: 4px 2px; }
+.tokens-page .row-actions > .token-details-action { width: 32px; min-width: 32px; min-height: 32px; align-self: center; justify-content: center; margin: 0; padding: 0; }
 
 @media (max-width: 1180px) {
   .tokens-page .token-table-wrap {

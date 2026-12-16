@@ -1,6 +1,6 @@
 import { useResourceListNavigation } from './useResourceListNavigation'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Check, ClipboardPaste, Copy, FileUp, FlaskConical, GitCompareArrows, GitFork, Layers3, Pencil, Plus, Power, RefreshCw, Route, Search, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { Check, ClipboardPaste, Copy, FileSearch, FileUp, FlaskConical, GitCompareArrows, GitFork, Layers3, Pencil, Plus, Power, RefreshCw, Route, Search, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import { APIRequestError, createChannel, deleteChannel, deleteChannels, fetchChannelModelsPreview, fetchOAuthUsage, getAuthTokens, getChannelEditor, getChannelRouteDiagnostics, getChannels, importOAuthCredentials, peekChannels, restoreChannelSiteSync, setChannelsEnabled, updateChannel, updateChannelPriority } from '../api'
 import type { AuthToken, Channel, ChannelBodyRuleAction, ChannelEditorSnapshot, ChannelHeaderRuleAction, ChannelModel, ChannelMutation, ChannelRequestRules, ChannelRouteDiagnostic, ChannelURL, OAuthUsageSummary } from '../types'
 import { EmptyState, ErrorState, LoadingState, OperationNotice, PageHeader, Pagination } from './shared'
@@ -531,7 +531,7 @@ function ChannelRow({ channel, routeScope, selected, busy, select, toggle, copy,
       <div className="channel-limits"><span>RPM {channel.rpm_limit || '不限'}</span><span>并发 {channel.max_concurrency || '不限'}</span>{channel.auth_type === 'api_key' && <span title="有效 Key 会排除禁用或处于冷却中的 Key">Key {channel.effective_key_count ?? channel.key_count}/{channel.key_count}</span>}{cooling && <small className="text-warning" title={cooldownSummary(channel)}>存在冷却</small>}</div>
       <div className="row-actions">
         {channel.site_sync_ownership === 'manual' ? <button className="icon-button icon-button--surface" type="button" onClick={restoreSync} disabled={busy} aria-label={`恢复 ${channel.name} 自动同步`} title="恢复自动同步"><RefreshCw size={16} /></button> : <span aria-hidden="true" />}
-        <button className="resource-details-trigger channel-details-action" type="button" onClick={details} aria-label={`查看 ${channel.name} 详情`}>详情</button>
+        <button className="icon-button icon-button--surface resource-details-trigger channel-details-action" type="button" onClick={details} aria-label={`查看 ${channel.name} 详情`} title="查看详情"><FileSearch size={16} aria-hidden="true" /></button>
         <a className="icon-button icon-button--surface" href={`#/models?channel=${channel.id}&model=${encodeURIComponent(activeModels[0]?.model || '')}&view=probe`} aria-label={`测试 ${channel.name}`} title="模型测试"><FlaskConical size={16} /></a>
         <a className="icon-button icon-button--surface channel-diagnosis-link" href={diagnosisHref ? `#${diagnosisHref}` : undefined} aria-disabled={!diagnosisHref || undefined} aria-label={`渠道诊断 ${channel.name}`} title="渠道诊断：查看该渠道的候选资格与排除原因"><GitCompareArrows size={16} /></a>
         <button className={`icon-button icon-button--surface resource-power-button ${channel.enabled ? 'is-on' : ''}`} type="button" onClick={toggle} disabled={busy} aria-label={channel.enabled ? `停用 ${channel.name}` : `启用 ${channel.name}`} aria-pressed={channel.enabled} title={channel.enabled ? '已启用 · 点击停用渠道' : '已停用 · 点击启用渠道'}><Power className={busy ? 'spin' : ''} size={16} /></button>

@@ -261,6 +261,17 @@
   }
 }
 
+@media (min-width: 901px) and (max-height: 760px) {
+  .system-settings-page--v2 .settings-groups {
+    gap: 2px;
+    padding: 4px;
+  }
+
+  .system-settings-page--v2 .settings-groups button {
+    min-height: 38px;
+  }
+}
+
 @media (min-width: 1280px) {
   /* Continuous columns avoid reserving a tall neighbour's empty grid row.
      Column flow keeps the existing DOM, keyboard and field order together. */

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readResourceTarget, resolveResourceTarget } from './routeNavigation.ts'
-import { ResourceListNavigationStore, resourceHistoryEntry } from './resourceListNavigation.ts'
+import { ResourceListNavigationStore, resourceHistoryEntry, resourceViewForNewEntry } from './resourceListNavigation.ts'
 
 const sites = { search: '', sort: 'newest', page: 1, pageSize: 50 }
 const accounts = { ...sites, siteFilter: 0, status: 'all', sortDirection: 'desc' as const }
@@ -107,4 +107,18 @@ test('dismissed nonsecret opening intents persist per history entry without stor
   assert.deepEqual(reloaded.read('accounts', 'one', accounts), { view: accounts, scrollY: 430, handledTarget: 'account:2000', consumedIntents: ['account-credential:2000', 'account-create:0'] })
   assert.equal(JSON.stringify([...storage.values.values()]).includes('private-test-value'), false)
   assert.equal(reloaded.read('accounts', 'two', accounts), undefined)
+})
+
+test('new channel navigation starts at priority sort while preserving explicit URL filters', () => {
+  const previous = { ...sites, sort: 'name', search: 'old search', status: 'disabled' }
+  const defaults = { ...sites, sort: 'priority', search: '', status: 'all' }
+  assert.deepEqual(resourceViewForNewEntry('channels', previous, defaults, { search: 'requested' }), {
+    ...defaults,
+    search: 'requested',
+  })
+  assert.deepEqual(resourceViewForNewEntry('channels', previous, defaults), defaults)
+  assert.deepEqual(resourceViewForNewEntry('sites', previous, defaults, { search: 'requested' }), {
+    ...previous,
+    search: 'requested',
+  })
 })

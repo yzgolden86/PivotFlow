@@ -1590,7 +1590,9 @@ def integration_cases(runner):
         link = notice.get_by_role('link', name='浏览器修复凭证', exact=True)
         expect(link).to_have_count(1)
         expect(link).to_have_attribute('href', '#/browser-import?account_id=102&site_id=1')
-        expect(notice.get_by_role('button', name='重新观察原任务', exact=True)).to_be_visible()
+        notice.get_by_role('button', name='查看逐项操作结果', exact=True).click()
+        expect(page.get_by_role('dialog').get_by_role('button', name='重新检查结果', exact=True)).to_be_visible()
+        page.keyboard.press('Escape')
         unknown_row = page.locator('.record-row.account-grid').filter(
             has=page.locator('a[href*="focus_account_id=102"]'))
         expect(unknown_row.get_by_role('button', name='余额', exact=True)).to_be_disabled()

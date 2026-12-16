@@ -142,7 +142,7 @@ const navigation: NavGroup[] = [
   {
     label: '工具',
     entries: [
-      { label: '模型', href: '/models', icon: FlaskConical },
+      { label: '模型列表', href: '/models', icon: FlaskConical },
 	  { label: '系统设置', href: '/system', icon: Settings },
     ],
   },

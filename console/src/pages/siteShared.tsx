@@ -100,6 +100,7 @@ export function formatAccountBalance(account: SiteAccount): string {
 
 export function siteErrorMessage(reason: unknown): string {
   const raw = reason instanceof Error ? reason.message : String(reason || '请求失败')
+	if (/^(?:TypeError:\s*)?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i.test(raw.trim())) return '网络请求失败，请检查网络连接后重试'
 	const separator = raw.indexOf(': ')
 	const code = separator > 0 ? raw.slice(0, separator) : raw
 	const detail = separator > 0 ? raw.slice(separator + 2).trim() : ''
@@ -107,7 +108,9 @@ export function siteErrorMessage(reason: unknown): string {
 	credential_locked: '凭证加密密钥不可用，请检查数据目录是否可写或主密钥配置是否正确', browser_required: '上游站点返回了浏览器验证页（WAF 人机校验），本次请求未完成；通常是短时触发，等几分钟重试即可',
     provider_timeout: '站点请求超时', provider_rate_limited: '站点触发限流，请稍后再试', api_key_required: '投影需要 API Key',
     site_task_queue_full: '维护任务队列已满，请稍后重试', server_shutting_down: '服务正在停止，请恢复连接后重试', cancelled: '任务已取消',
-    observation_interrupted: '无法确认任务执行结果，请核实原任务或上游状态，避免重复操作', site_task_lease_lost: '任务失去执行租约，请确认其他实例的运行状态',
+    observation_interrupted: '操作结果尚未确认，请先核实上游状态，避免重复操作', site_task_lease_lost: '任务失去执行租约，请确认其他实例的运行状态',
+    checkin_outcome_unknown: '无法确认本次签到是否成功，请先核实上游签到记录', site_outcome_pending: '操作结果仍在上游确认中，请稍后重新检查', site_outcome_unavailable: '暂时无法读取操作结果，请稍后重新检查',
+    checkin_balance_pending: '签到已完成，但余额刷新尚未确认', task_incomplete: '任务执行未完成，请重新检查后再操作',
 		models_required: '请先同步账号模型', routing_api_key_unavailable: '没有读取到可用的模型 API Key，请先在上游站点创建一个 Key 后再次同步', unsupported: '当前站点不支持此操作', conflict: '已有任务运行或投影存在冲突', expired: '系统访问令牌或登录会话已失效，请在账号管理中更新凭证',
 		user_id_required: '无法识别或验证上游用户 ID，请核对用户个人中心显示的数字 ID', credential_required: '请填写新的登录凭证', site_name_exists: '已有同名站点，请修改名称或检查未删除的数据',
 	request_failed: '上游请求失败', invalid_response: '上游返回了无法识别的数据', webdav_html_response: 'WebDAV 返回了网页而不是备份文件，请确认填写的是 WebDAV 服务地址，而不是网页登录地址',

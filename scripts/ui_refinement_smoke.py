@@ -313,16 +313,17 @@ def regression_cases(runner):
                     'cost-complete': ('complete', '完整估算 4/4'),
                     'cost-empty': ('empty', '暂无成功请求'),
                     'cost-missing': ('missing', '无法判断完整估算覆盖')}[data.case]
-        expect(panel).to_contain_text(expected[1])
         expect(panel).to_have_class(f'stats-cost-kpi stats-cost-kpi--{expected[0]}')
         expect(page.locator('.cost-summary-panel')).to_have_count(0)
-        disclosure = panel.locator('.stats-cost-evidence')
-        runner.check(not disclosure.evaluate('(element) => element.open'), 'Cost evidence should start folded')
-        disclosure.locator(':scope > summary').click()
-        expect(panel).to_contain_text('未对账')
+        panel.get_by_role('button', name='已记录费用 的说明', exact=True).click()
+        tooltip = page.get_by_role('tooltip')
+        expect(tooltip).to_be_visible()
+        expect(tooltip).to_contain_text(expected[1])
+        expect(tooltip).to_contain_text('尚未与上游账单对账')
         if data.case == 'cost-incomplete':
-            expect(panel).to_contain_text('1113 条待核对')
-            runner.check('当时无可用模型价格' not in panel.inner_text(), 'Historical unknown coverage must not imply missing current prices')
+            expect(tooltip).to_contain_text('1113 条待核对')
+            runner.check('当时无可用模型价格' not in tooltip.inner_text(), 'Historical unknown coverage must not imply missing current prices')
+        page.keyboard.press('Escape')
     for case in ('cost-incomplete', 'cost-complete', 'cost-empty', 'cost-missing'):
         runner.case(case, cost_state, path='/stats')
 
@@ -415,27 +416,21 @@ def regression_cases(runner):
 
     def connect_mobile(page, data):
         expect(page.get_by_role('heading', name='接入配置', exact=True)).to_be_visible()
-        guide = page.locator('.connect-guide')
-        runner.check(not guide.evaluate('(element) => element.open'), 'Connection guide must start collapsed')
+        runner.check(page.locator('.connect-guide').count() == 0, 'Redundant configuration guide must be removed')
+        runner.check(page.get_by_role('button', name='刷新接入状态', exact=True).count() == 0,
+                     'Redundant connect header refresh action must be removed')
         button = page.get_by_role('button', name='读取现有令牌', exact=True)
         expect(button).to_be_enabled()
         runner.check(button.bounding_box()['y'] + button.bounding_box()['height'] < 844, 'Primary token action must be in first mobile viewport')
         runner.check(not any(call['path'].endswith('/reveal') for call in data.calls), 'Existing token must not be revealed automatically')
-        runner.check('3 / 5' not in guide.inner_text(), 'Configuration readiness must not be reported as completed tests')
         page.screenshot(path=str(runner.output / 'connect-mobile-default.jpg'), type='jpeg', quality=82, full_page=False)
-        guide.locator(':scope > summary').click()
-        expect(guide.locator('ol')).to_be_visible()
     runner.case('connect-mobile', connect_mobile, path='/connect', width=390, height=844, touch=True)
 
     def connect_invalid_config(page, data):
-        guide = page.locator('.connect-guide')
-        summary = guide.locator(':scope > summary')
-        summary.click()  # R04 reads optional configuration only after explicit expansion.
-        expect(summary).to_contain_text('0 个可用账号')
-        expect(summary).to_contain_text('0 个可用渠道')
-        expect(summary).to_contain_text('0 个已知模型')
-        expect(guide.locator('ol > li.is-ready')).to_have_count(0)
-        runner.check(not any(call['method'] != 'GET' for call in data.calls), 'Inspecting readiness performed an action')
+        runner.check(page.locator('.connect-guide').count() == 0, 'Connect page must not render configuration conditions')
+        runner.check(not any(call['path'] in ('/admin/channels', '/admin/site-models') for call in data.calls),
+                     'Connect page must not fetch unrelated channel or model configuration reads')
+        runner.check(not any(call['method'] != 'GET' for call in data.calls), 'Connect page loaded with an unexpected write')
     runner.case('connect-invalid-config', connect_invalid_config, path='/connect')
 
     def model_test_shared_facts(page, data):
@@ -500,7 +495,7 @@ def regression_cases(runner):
         expect(page.get_by_role('region', name='令牌摘要')).to_contain_text('累计额度用量')
         expect(page.locator('.token-instance-costs')).to_have_count(0)
         runner.check(not any(call['path'] == '/dashboard/summary' for call in data.calls), 'Tokens fetched removed instance-wide cost data')
-        expect(page.locator('.token-table-head')).to_contain_text('今日日志费用')
+        expect(page.locator('.token-table-head')).to_contain_text('今日费用')
         runner.check(page.locator('.token-row').first.inner_text().count('创建时间') == 0, 'Row repeats the visible date header')
         trigger = page.get_by_role('button', name='令牌用量 的说明', exact=True)
         trigger.focus()
@@ -595,9 +590,10 @@ def regression_cases(runner):
         expect(page.locator('#runtime-attention')).to_have_count(0)
         runner.check(page.locator('.health-card-explanation:visible').count() == 0, 'Normal cards repeat static explanations')
         runner.check(page.locator('#runtime-billing .health-metrics > div:visible').count() <= 2, 'Normal billing card is not compact')
-        for title in ('维护与恢复', '其他组件'):
+        for title, expected_open in (('维护与恢复', True), ('其他组件', False)):
             section = page.locator('details.health-section').filter(has_text=title)
-            runner.check(not section.evaluate('(element) => element.open'), f'{title} should start collapsed')
+            runner.check(section.evaluate('(element) => element.open') is expected_open,
+                         f'{title} should start {"expanded" if expected_open else "collapsed"}')
     runner.case('health-normal', health_normal, path='/health')
     runner.case('health-mobile-dark', health_normal, path='/health', width=390, height=844, theme='dark')
 
@@ -668,8 +664,7 @@ def regression_cases(runner):
             expect(page.locator('html')).to_have_attribute('data-wallpaper', 'on')
             expect(page.locator('html')).to_have_attribute('data-glass', 'on')
             if data.case.startswith('connect-'):
-                guide = page.locator('.connect-guide')
-                runner.check(not guide.evaluate('(element) => element.open'), 'Mobile guide obscures primary controls')
+                runner.check(page.locator('.connect-guide').count() == 0, 'Removed configuration guide must not obscure primary controls')
                 button = page.get_by_role('button', name='读取现有令牌', exact=True)
                 expect(button).to_be_enabled()
                 runner.check(button.bounding_box()['y'] + button.bounding_box()['height'] < page.viewport_size['height'], 'Primary connection action is below the mobile viewport')

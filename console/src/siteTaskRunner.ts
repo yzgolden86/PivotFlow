@@ -122,7 +122,7 @@ export class SiteTaskRunner {
         const result = await this.api.cancel(job.item.taskId!)
         if (result.cancelled) job.item.status = 'cancelled'
         else if (terminal(result.status)) job.item.status = result.status
-        else job.item.cancelError = '取消尚未确认，请重新观察或再次取消'
+        else job.item.cancelError = '取消尚未确认，请重新检查结果或再次取消'
       } catch (reason) { job.item.cancelError = message(reason) }
       finally { job.item.cancelling = false; job.item.cancelRequested = false; job.cancellation = undefined; this.emit() }
     })()
@@ -155,7 +155,7 @@ export class SiteTaskRunner {
       if (job.item.cancelRequested) await this.cancel(job.item.target.key)
       const deadline = Date.now() + 13 * 60_000
       while (!terminal(job.item.status)) {
-        if (Date.now() >= deadline) throw new Error('任务观察已超时，请重新观察原任务')
+        if (Date.now() >= deadline) throw new Error('任务检查已超时，请重新检查结果')
         const snapshot = await this.api.read(job.item.taskId!, AbortSignal.timeout(8_000))
         // A completed cancel response is authoritative even if an older GET
         // response arrived later. A cancellation refusal keeps the real result.

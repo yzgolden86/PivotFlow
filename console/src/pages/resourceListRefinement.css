@@ -40,9 +40,9 @@
 .sites-resource-page .site-address { min-width: 0; max-width: 100%; }
 /* Details / optional check-in / probe / power / account / copy / edit / delete.
    The empty aria-hidden check-in slot keeps every row on the same eight tracks. */
-.sites-resource-page .site-row > .row-actions { display: grid; grid-template-columns: 36px repeat(7, 32px); grid-template-rows: 32px; align-items: center; gap: 4px; justify-content: end; align-content: center; }
+.sites-resource-page .site-row > .row-actions { display: grid; grid-template-columns: repeat(8, 32px); grid-template-rows: 32px; align-items: center; gap: 4px; justify-content: end; align-content: center; }
 .sites-resource-page .site-row > .row-actions > .icon-button { width: 32px; height: 32px; }
-.sites-resource-page .row-actions > .site-details-action { width: 36px; min-width: 36px; min-height: 32px; align-self: center; justify-content: center; margin: 0; padding: 4px 5px; }
+.sites-resource-page .row-actions > .site-details-action { width: 32px; min-width: 32px; min-height: 32px; align-self: center; justify-content: center; margin: 0; padding: 0; }
 .sites-resource-page .site-row > :is(.site-account-summary, .site-probe, .row-actions) { min-height: 48px; align-self: center; }
 .sites-resource-page .site-row > .site-account-summary { display: flex; justify-content: center; }
 .sites-resource-page .site-row > .site-probe { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 22px 24px; align-items: start; gap: 2px; }

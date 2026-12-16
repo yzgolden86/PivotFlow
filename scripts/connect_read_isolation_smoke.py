@@ -133,14 +133,6 @@ def normal(page,data):
     assert data.secret_reads==[7001] and data.model_reads==[{'token_id':7001,'protocol':'codex'}]
 
 
-def hung_facts(page,data):
-    page.locator('.connect-guide > summary').click()
-    wait_pending(page,data,'facts')
-    expect(page.get_by_role('button',name='读取现有令牌',exact=True)).to_be_enabled()
-    assert data.pending,'The configuration read must actually be held'
-    normal(page,data)
-
-
 def token_failure(page,data):
     expect(page.get_by_role('alert')).to_be_visible()
     selector=page.get_by_role('combobox',name='下游访问令牌',exact=True)
@@ -151,10 +143,9 @@ def token_failure(page,data):
 
 def lazy(page,data):
     expect(page.get_by_role('button',name='读取现有令牌',exact=True)).to_be_enabled()
-    assert not [c for c in data.calls if c['path'] in ('/admin/site-inventory','/admin/channels','/admin/site-models')], 'Collapsed configuration guide performed unrelated catalogue reads'
-    page.locator('.connect-guide > summary').click()
-    expect(page.locator('.connect-guide ol')).to_be_visible()
-    page.wait_for_function("document.querySelector('.connect-guide ol')?.textContent.includes('渠道配置')")
+    expect(page.locator('.connect-guide')).to_have_count(0)
+    expect(page.get_by_role('button',name='刷新接入状态',exact=True)).to_have_count(0)
+    assert not [c for c in data.calls if c['path'] in ('/admin/channels','/admin/site-models')], 'Connect page performed unrelated catalogue reads'
 
 
 def metadata_only(page,data):
@@ -225,8 +216,9 @@ def protocol_late(page,data):
 
 def metadata_refresh(page,data):
     normal(page,data)
+    expect(page.get_by_role('button',name='刷新接入状态',exact=True)).to_have_count(0)
     data.fail_tokens=True
-    page.get_by_role('button',name='刷新接入状态',exact=True).click()
+    page.reload(wait_until='domcontentloaded')
     expect(page.get_by_role('alert')).to_contain_text('synthetic_r04_tokens_unavailable')
     expect(page.locator('#connect-model')).to_contain_text('令牌状态未确认')
     expect(page.get_by_role('button',name='刷新可用模型',exact=True)).to_be_disabled()
@@ -235,6 +227,9 @@ def metadata_refresh(page,data):
     expect(page.get_by_label('配置预览',exact=True)).to_have_count(0)
     data.fail_tokens=False;data.model_revision='-new-permission'
     page.get_by_role('button',name='重试令牌列表',exact=True).click()
+    expect(page.get_by_role('combobox',name='下游访问令牌',exact=True)).to_have_value('7001')
+    expect(page.get_by_role('button',name='读取现有令牌',exact=True)).to_be_enabled()
+    page.get_by_role('button',name='读取现有令牌',exact=True).click()
     expect(page.locator('#connect-model')).to_have_value('r04-7001-codex-new-permission')
     assert len(data.model_reads)==2,'Fresh token status must re-read permission models'
 
@@ -248,30 +243,6 @@ def model_failure(page,data):
     data.fail_model=False
     page.get_by_role('button',name='刷新可用模型',exact=True).click()
     expect(page.locator('#connect-model')).to_have_value('r04-7001-codex')
-
-
-def configuration_retry(page,data):
-    expect(page.get_by_role('button',name='读取现有令牌',exact=True)).to_be_enabled()
-    page.locator('.connect-guide > summary').click()
-    expect(page.get_by_role('button',name='重试站点模型条件',exact=True)).to_be_enabled()
-    before={path:len([call for call in data.calls if call['path']==path]) for path in ('/admin/site-inventory','/admin/channels','/admin/site-models')}
-    data.hold_facts=False
-    page.get_by_role('button',name='重试站点模型条件',exact=True).click()
-    expect(page.get_by_role('button',name='重试站点模型条件',exact=True)).to_have_count(0)
-    data.release_pending('facts',fail=True)
-    expect(page.get_by_role('alert')).to_have_count(0)
-    for path in ('/admin/site-inventory','/admin/channels'):
-        assert len([call for call in data.calls if call['path']==path])==before[path],f'Local retry re-read {path}'
-
-
-def collapse_late(page,data):
-    expect(page.get_by_role('button',name='读取现有令牌',exact=True)).to_be_enabled()
-    summary=page.locator('.connect-guide > summary');summary.click();wait_pending(page,data,'facts');summary.click()
-    data.release_pending('facts',fail=True);data.hold_facts=False
-    expect(page.get_by_role('alert')).to_have_count(0)
-    summary.click()
-    expect(page.locator('.connect-guide ol')).to_be_visible()
-    expect(page.get_by_role('alert')).to_have_count(0)
 
 
 def preferences_reload(page,data):
@@ -295,30 +266,6 @@ def preferences_reload(page,data):
     assert before==(len(data.secret_reads),len(data.model_reads)),'Restoration automatically read secret/models'
     page.get_by_role('button',name='读取现有令牌',exact=True).click()
     expect(page.locator('#connect-model')).to_have_value('r04-7002-anthropic-second')
-
-
-def config_failure_recovery(page,data):
-    button=page.get_by_role('button',name='读取现有令牌',exact=True)
-    expect(button).to_be_enabled()
-    # App starts an independent inventory/checkin prefetch after 600ms.
-    # Observe that request before measuring the guide-local retry so it
-    # cannot enter this assertion window and impersonate a duplicate read.
-    deadline=time.monotonic()+6
-    while not any(call['path']=='/admin/checkin-attempts' for call in data.calls) and time.monotonic()<deadline:
-        page.evaluate('() => new Promise(resolve => requestAnimationFrame(resolve))')
-    assert any(call['path']=='/admin/checkin-attempts' for call in data.calls),'App shell prefetch was not observed'
-    page.locator('.connect-guide > summary').click()
-    retry_name={'inventory':'重试站点与账号条件','channels':'重试渠道条件','facts':'重试站点模型条件'}[data.config_source]
-    retry=page.get_by_role('button',name=retry_name,exact=True)
-    expect(retry).to_be_enabled()
-    before={path:len([call for call in data.calls if call['path']==path]) for path in ('/admin/site-inventory','/admin/channels','/admin/site-models')}
-    data.fail_config=False;data.hold_config=False
-    retry.click();expect(retry).to_have_count(0)
-    data.release_pending('configuration',fail=True)
-    expect(page.locator('.connect-guide').get_by_role('alert')).to_have_count(0)
-    expect(button).to_be_enabled()
-    own={'inventory':'/admin/site-inventory','channels':'/admin/channels','facts':'/admin/site-models'}[data.config_source]
-    assert all(len([c for c in data.calls if c['path']==path])==count for path,count in before.items() if path!=own),'Local source retry fetched unrelated scopes'
 
 
 def token_empty(page,data):
@@ -383,19 +330,12 @@ def storage_denied(page,data):
 
 
 def missing_preference(page,data):
-    expect(page.get_by_role('button',name='刷新接入状态',exact=True)).to_be_enabled()
+    expect(page.get_by_role('heading',name='接入配置',exact=True)).to_be_visible()
+    expect(page.get_by_role('button',name='刷新接入状态',exact=True)).to_have_count(0)
     expect(page.get_by_role('combobox',name='下游访问令牌',exact=True)).to_have_value('0')
     expect(page.get_by_role('alert')).to_contain_text('不存在或已被删除')
     expect(page.get_by_role('button',name='读取现有令牌',exact=True)).to_be_disabled()
     assert not data.secret_reads
-
-
-def keyboard_guide(page,data):
-    expect(page.get_by_role('button',name='读取现有令牌',exact=True)).to_be_enabled()
-    summary=page.locator('.connect-guide > summary');summary.focus();page.keyboard.press('Enter')
-    expect(page.locator('.connect-guide ol')).to_be_visible()
-    page.keyboard.press('Space')
-    expect(page.locator('.connect-guide ol')).to_have_count(0)
 
 
 def clipboard_failure(page,data):
@@ -467,21 +407,16 @@ def main():
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--case',action='append')
     args=parser.parse_args();root=args.root.resolve()
-    specs=[('normal',normal,1440),('token-ready-with-hung-facts',hung_facts,1440),
-           ('token-failure-not-empty',token_failure,1440),('configuration-lazy',lazy,1440),
+    specs=[('normal',normal,1440),('token-failure-not-empty',token_failure,1440),('configuration-lazy',lazy,1440),
            ('token-metadata-only',metadata_only,1440),('token-timeout-retry-late',token_timeout,1440),
            ('token-malformed',token_failure,1440),('reveal-timeout-retry-late',reveal_timeout,1440),
            ('reveal-token-change-late',reveal_change,1440),('reveal-wrong-id',wrong_reveal,1440),
            ('model-protocol-late',protocol_late,1440),('metadata-refresh-permission',metadata_refresh,1440),
-           ('model-failure-not-empty',model_failure,1440),('configuration-timeout-retry',configuration_retry,1440),
-           ('configuration-collapse-late',collapse_late,1440),('preferences-reload',preferences_reload,1440),
-           ('config-inventory-failure-retry',config_failure_recovery,1440),('config-channels-failure-retry',config_failure_recovery,1440),
-           ('config-facts-failure-retry',config_failure_recovery,1440),('config-inventory-timeout-retry',config_failure_recovery,1440),
-           ('config-channels-timeout-retry',config_failure_recovery,1440),('config-facts-timeout-retry',config_failure_recovery,1440),
+           ('model-failure-not-empty',model_failure,1440),('preferences-reload',preferences_reload,1440),
            ('token-empty',token_empty,1440),('token-inactive',unavailable_token,1440),('token-budget-used',unavailable_token,1440),
            ('token-expired',unavailable_token,1440),('model-empty',model_empty,1440),('model-timeout-retry-late',model_timeout,1440),
            ('model-unmount-late',model_unmount,1440),('preferences-storage-denied',storage_denied,1440),
-           ('preferences-missing',missing_preference,1440),('preferences-corrupted',normal,1440),('guide-keyboard',keyboard_guide,1440),
+           ('preferences-missing',missing_preference,1440),('preferences-corrupted',normal,1440),
            ('clipboard-failure',clipboard_failure,1440),('export-config',export_artifact,1440),('probe-explicit-once',explicit_probe,1440),
            ('probe-cancel-late',explicit_probe,1440),('normal-390',normal,390),('normal-1024',normal,1024),('normal-1280',normal,1280),
            ('normal-dark',normal,1440),('normal-long-390',normal,390),('create-success',create_token,1440),('create-write-failure',create_token,1440),('create-metadata-retry',create_token,1440)]
@@ -495,7 +430,7 @@ def main():
             'environment':{'source_commit':command_output(root,['git','-c','safe.directory='+str(root),'rev-parse','HEAD']),
                            'assets':asset_identity(root),'database':'none; synthetic intercepted APIs',
                            'timeout_test_clock_ms':{'timeout_cases':800,'other_cases':12000},'network_simulated_latency_ms':200,'gateway_deadline_test_clock_ms':{'model_timeout_case':800,'other_cases':60000},
-                           'product_sources':{name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in ('console/src/api.ts','console/src/pages/ConnectPage.tsx','console/src/pages/ConnectConfigurationGuide.tsx','console/src/pages/connectConfigurationReads.ts','console/src/pages/connectPresentation.ts','console/src/pages/connectPreferences.ts')},
+                           'product_sources':{name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in ('console/src/api.ts','console/src/pages/ConnectPage.tsx','console/src/connectPresentation.css','console/src/pages/connectPreferences.ts')},
                            'test_source_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}}
     try:
         with sync_playwright() as pw:

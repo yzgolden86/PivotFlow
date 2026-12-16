@@ -3,7 +3,7 @@ import AnchoredPopover from './AnchoredPopover'
 
 /** A compact result label with hover preview and a pinned click/touch panel. */
 export default function OperationDetails({ label, ariaLabel, title, className = '', popoverClassName = 'operation-details-popover', children }: {
-  label: string
+  label: ReactNode
   ariaLabel: string
   title?: string
   className?: string
@@ -21,7 +21,7 @@ export default function OperationDetails({ label, ariaLabel, title, className = 
   }
   useEffect(() => () => clearTimeout(timer.current), [])
   return <>
-    <button ref={anchor} className={`text-button operation-details-trigger${className ? ` ${className}` : ''}`} type="button" title={title}
+    <button ref={anchor} className={`text-button operation-details-trigger${className ? ` ${className}` : ''}`} type="button" title={title ?? ariaLabel}
       aria-label={ariaLabel} aria-haspopup="dialog" aria-expanded={mode !== 'closed'} aria-controls={mode !== 'closed' ? id : undefined}
       onPointerEnter={(event) => { if (event.pointerType === 'mouse') { clearTimer(); setMode((current) => current === 'closed' ? 'preview' : current) } }}
       onPointerLeave={leave}

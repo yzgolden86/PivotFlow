@@ -121,7 +121,7 @@ def price_geometry(runner, page, data):
     else:
         items, prices = cards, strip
     expect(prices).to_have_attribute('aria-busy', 'true')
-    page.get_by_role('heading', name='模型', exact=True).scroll_into_view_if_needed()
+    page.get_by_role('heading', name='模型列表', exact=True).scroll_into_view_if_needed()
     before = items.evaluate_all('(nodes) => nodes.map(node => {const r=node.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]})')
     runner.photo(page, 'pending')
     data.release_prices()
@@ -288,25 +288,29 @@ def entity_details(runner, page, data):
     opener.click()
     dialog = page.get_by_role('dialog')
     expect(dialog).to_be_visible()
-    facts = dialog.locator('.resource-detail-fact')
-    expect(facts.first).to_be_visible()
+    rows = dialog.locator('.resource-details-table tbody tr')
+    expect(rows.first).to_be_visible()
     labels = {
         'sites': ['名称', '站点 ID', '站点地址', '平台', '状态', '时区', '代理方式', '账号', '最近探测', '探测说明', '签到方式', '签到方式检查时间', '辅助签到地址', '创建时间', '更新时间'],
         'tokens': ['名称', '令牌 ID', '令牌提示', '状态', '允许的模型', '允许的协议', '渠道限制模式', '渠道范围', '最大并发', '费用软限额', '今日费用', '限额使用金额', '请求统计', 'Token 统计', '创建时间', '最后使用', '到期时间'],
         'channels': ['名称', '渠道 ID', '状态', '来源', '同步归属', '关联账号', '认证类型', '协议转换', '地址与声明协议', '模型与映射', '基础优先级', '有效优先级', '窗口成功率', '成本倍率', 'RPM 限制', '最大并发', '每日费用软限额', 'Key 数量', '冷却范围', '渠道冷却结束', '可用时段', '代理方式', '自动健康检测'],
     }
-    runner.check(facts.locator('dt').all_text_contents() == labels[entity], 'Exact entity facts remain present without replacement or duplication')
+    runner.check(rows.locator('th[scope="row"]').all_text_contents() == labels[entity], 'Exact entity facts remain present without replacement or duplication')
     name = opener.get_attribute('aria-label').removeprefix('查看 ').removesuffix(' 详情')
     fixture_names = [item['description' if entity == 'tokens' else 'name']
                      for item in {'sites': data.sites, 'channels': data.channels, 'tokens': data.tokens}[entity]]
     runner.check(name in fixture_names, 'The opened detail belongs to an actual fixture entity')
-    expect(facts.first.locator('dd')).to_have_text(name)
-    columns = dialog.locator('.resource-details-grid').first.evaluate('node => getComputedStyle(node).gridTemplateColumns.split(" ").length')
-    runner.check(columns == (2 if page.viewport_size['width'] > 700 else 1),
-                 'Entity facts use two desktop columns and one mobile column')
-    overflow = facts.evaluate_all('(nodes) => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.innerText)')
+    expect(rows.first.locator('td')).to_have_text(name)
+    layout = rows.first.evaluate('''tr => {
+      const cells = Array.from(tr.children).map(cell => cell.getBoundingClientRect());
+      return {count: cells.length, stacked: cells.length === 2 && cells[1].top >= cells[0].bottom - 1};
+    }''')
+    runner.check(layout['count'] == 2, 'Entity facts are rendered as label/value table rows')
+    runner.check(layout['stacked'] == (page.viewport_size['width'] <= 440),
+                 'Entity fact rows use table columns on desktop and stack label/value on narrow mobile')
+    overflow = rows.locator('td').evaluate_all('(nodes) => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.innerText)')
     runner.check(not overflow, f'Long entity values remain inside their fact cells: {overflow}')
-    clipped = facts.locator('dd, a, code').evaluate_all('''nodes => nodes.filter(node => {
+    clipped = rows.locator('td, td a, td code').evaluate_all('''nodes => nodes.filter(node => {
       const style = getComputedStyle(node);
       return ['hidden', 'clip'].includes(style.overflowX) && node.scrollWidth > node.clientWidth + 1;
     }).map(node => node.textContent)''')
@@ -315,7 +319,7 @@ def entity_details(runner, page, data):
         address = dialog.get_by_role('link', name=data.channels[0]['urls'][0]['url'], exact=True)
         expect(address).to_have_attribute('href', data.channels[0]['urls'][0]['url'])
         address.scroll_into_view_if_needed()
-        runner.check(address.evaluate('''node => {const box=node.closest('dd').getBoundingClientRect();
+        runner.check(address.evaluate('''node => {const box=node.closest('td').getBoundingClientRect();
           return Array.from(node.getClientRects()).every(r=>r.x>=box.x-1&&r.right<=box.right+1)}'''),
                      'Every wrapped address fragment remains within its value column')
         runner.photo(page, 'full-address')
@@ -337,7 +341,7 @@ def entity_details(runner, page, data):
     page.keyboard.press('Escape')
     expect(dialog).to_have_count(0)
     expect(opener).to_be_focused()
-    runner.record(fact_labels=labels[entity], columns=columns, entity=entity)
+    runner.record(fact_labels=labels[entity], row_count=len(labels[entity]), stacked=layout['stacked'], entity=entity)
 
 
 def channel_diagnostics(runner, page, data):

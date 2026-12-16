@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Check, Copy, KeyRound, Pencil, Play, PlugZap, Plus, Power, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { ArrowRight, Check, Copy, FileSearch, KeyRound, Pencil, Play, PlugZap, Plus, Power, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { createAuthToken, deleteAuthToken, getAuthTokens, getChannels, getModelRouteInventory, revealAuthToken, updateAuthToken } from '../api'
 import useReadSnapshot from '../components/useReadSnapshot'
@@ -178,7 +178,7 @@ export default function TokensPage() {
         <div><strong>{formatDate(createdTimestamp(token))}</strong></div>
         <div><strong>{token.last_used_at ? formatDate(token.last_used_at) : '未使用'}</strong>{token.expires_at != null && token.expires_at > 0 && <span>到期 {formatDate(token.expires_at)}</span>}</div>
         <div className="row-actions">
-          <button className="resource-details-trigger token-details-action" type="button" onClick={() => setDetails(token)} aria-label={`查看 ${token.description} 详情`}>详情</button>
+          <button className="icon-button icon-button--surface resource-details-trigger token-details-action" type="button" onClick={() => setDetails(token)} aria-label={`查看 ${token.description} 详情`} title="查看详情"><FileSearch size={16} aria-hidden="true" /></button>
           <a className="icon-button icon-button--surface" href={`#/connect?token=${token.id}`} aria-label={`配置客户端 ${token.description}`} title="配置客户端"><PlugZap size={16} /></a>
           <button className={`icon-button icon-button--surface resource-power-button${token.is_active ? ' is-on' : ''}`} type="button" onClick={() => void toggle(token)} disabled={busyId === token.id} aria-label={token.is_active ? `停用 ${token.description}` : `启用 ${token.description}`} aria-pressed={token.is_active} title={token.is_active ? '停用' : '启用'}>{token.is_active ? <Power size={16} /> : <Play size={16} />}</button>
           <button className="icon-button icon-button--surface" type="button" onClick={() => setEditing(token)} aria-label={`编辑 ${token.description}`} title="编辑"><Pencil size={16} /></button>

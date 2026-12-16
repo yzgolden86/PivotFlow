@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bug, Check, Copy, History, ListTree, RefreshCw, RotateCcw, ScrollText, Search, Waves } from 'lucide-react'
+import { ArrowDown, ArrowUp, Bug, Check, Copy, FileSearch, History, ListTree, RefreshCw, RotateCcw, ScrollText, Search, Waves } from 'lucide-react'
 import { getActiveRequestDebug, getActiveRequests, getLogs, getLogsBootstrap, getSystemSettings } from '../api'
 import type { ActiveRequest, AuthToken, CostBasis, CostSource, CostStatus, DashboardRange, LogEntry, LogsBootstrap } from '../types'
 import { EmptyState, formatNumber, formatTime, LoadingState, PageHeader, Pagination } from './shared'
@@ -143,7 +143,7 @@ function ActiveRequestsView({ autoRefreshSeconds }: { autoRefreshSeconds: number
   return <>
     <ReadFeedback label="活动请求" read={active} retryLabel="重试活动请求" />
     {!active.data ? null : !requests.length ? <EmptyState label="当前没有进行中的请求" /> : <div className="records-panel"><div className="record-head active-request-grid"><span>开始时间</span><span>渠道 / 模型</span><span>上游</span><span>传输状态</span><span>调试</span></div>{requests.map((request) => <article className="record-row active-request-grid" key={request.id}>
-      <div><strong>{formatTime(request.start_time)}</strong><span>#{request.id} · {request.is_streaming ? '流式' : '非流式'}</span>{request.request_id && <a className="request-cross-link" href={requestDetailHref(request.request_id)} title={request.request_id}><ListTree size={12} />请求详情</a>}</div>
+      <div><strong>{formatTime(request.start_time)}</strong><span className="active-request-meta">#{request.id} · {request.is_streaming ? '流式' : '非流式'}{request.request_id && <a className="request-cross-link request-cross-link--icon" href={requestDetailHref(request.request_id)} title={`查看请求详情 · ${request.request_id}`} aria-label={`查看请求 ${request.request_id} 详情`}><FileSearch size={14} aria-hidden="true" /></a>}</span></div>
       <div><strong title={request.channel_name || undefined}>{request.channel_name || ((request.channel_id || 0) > 0 ? `渠道 #${request.channel_id}` : '尚未选定渠道')}</strong><span>{request.model}</span></div>
       <div><strong title={request.base_url}>{request.upstream_protocol || '自动'}</strong><span>{request.api_key_used || '—'}</span></div>
       <div><strong>{statusLabel(request.upstream_status)}</strong><span>{formatNumber(request.bytes_received)} bytes{request.client_first_byte_time ? ` · 首字 ${request.client_first_byte_time.toFixed(2)}s` : ''}</span></div>
@@ -190,13 +190,18 @@ function LogRow({ entry }: { entry: LogEntry }) {
   }
   return (
     <article className="record-row log-grid">
-      <div><strong>{formatTime(entry.time)}</strong><span>{sourceLabel(entry.log_source)}</span>{requestHref && <a className="request-cross-link" href={requestHref} title={entry.request_id} aria-label={`查看请求 ${entry.request_id} 详情`}><ListTree size={12} />请求详情{entry.attempt_number ? ` · 尝试 #${entry.attempt_number}` : ''}</a>}</div>
-      <div className="log-channel-cell"><strong title={entry.channel_name || undefined}>{channelName}</strong><span>{hasChannel ? `#${entry.channel_id}` : '未命中可用渠道'}</span></div>
+      <div><strong>{formatTime(entry.time)}</strong><span className="log-source-meta">{sourceLabel(entry.log_source)}{requestHref && <a className="request-cross-link request-cross-link--icon" href={requestHref} title={entry.attempt_number ? `查看请求详情 · 尝试 #${entry.attempt_number}` : '查看请求详情'} aria-label={`查看请求 ${entry.request_id} 详情`}><FileSearch size={14} aria-hidden="true" /></a>}</span></div>
+      <div className="log-channel-cell"><strong title={entry.channel_name || undefined}>{channelName}</strong><span>{hasChannel ? `#${entry.channel_id}` : '未命中渠道'}</span></div>
       <div className="log-status"><div className="log-status-line"><span className={`status-badge status-badge--${success ? 'success' : 'danger'}`}>{statusText}</span>{entry.message && <button className="log-copy-button" type="button" onClick={() => void copyStatus()} aria-label="复制状态错误" title="复制状态和错误详情">{copied ? <Check size={13} /> : <Copy size={13} />}</button>}</div>{entry.message && <span className="record-message" title={entry.message}>{entry.message}</span>}</div>
       <div className="log-model-cell"><strong title={entry.model}>{entry.model || '未记录模型'}</strong>{mappedModel && <span className="log-actual-model" title={mappedModel.title}><small>{mappedModel.label}</small><code>{mappedModel.model}</code></span>}<span>{entry.client_protocol || '—'} → {entry.upstream_protocol || '—'}</span></div>
       <div><strong>{entry.duration ? `${entry.duration.toFixed(2)}s` : '—'}</strong><span>首字 {entry.first_byte_time ? `${entry.first_byte_time.toFixed(2)}s` : '—'}</span></div>
-      <div><strong title={usedTokenLabel.title}>{usedTokenLabel.label}</strong><span>{entry.auth_token_id ? `#${entry.auth_token_id}` : '系统任务 / 手动测试'}</span></div>
-      <div><strong>{formatNumber(entry.input_tokens)} / {formatNumber(entry.output_tokens)}</strong><span>输入 / 输出 token</span></div>
+      <div title={usedTokenLabel.title}><strong>{usedTokenLabel.label}</strong>{entry.auth_token_id && <span>#{entry.auth_token_id}</span>}</div>
+      <div className="log-token-cell" title={`输入 ${formatNumber(entry.input_tokens)} token，输出 ${formatNumber(entry.output_tokens)} token`}>
+        <strong className="log-token-usage" aria-label={`输入 ${formatNumber(entry.input_tokens)} token，输出 ${formatNumber(entry.output_tokens)} token`}>
+          <span title="输入 token"><ArrowDown size={12} aria-hidden="true" />{formatNumber(entry.input_tokens)}</span>
+          <span title="输出 token"><ArrowUp size={12} aria-hidden="true" />{formatNumber(entry.output_tokens)}</span>
+        </strong>
+      </div>
       <div><strong title={cost.title}>{cost.amountText}</strong><span className={`cost-entry-status ${cost.statusClass}`} title={cost.title}>{cost.semanticLabel}</span></div>
     </article>
   )
@@ -208,7 +213,7 @@ function authTokenOptionLabel(token: AuthToken): string {
 }
 
 function logAuthTokenLabel(entry: LogEntry): { label: string; title: string } {
-  if (!entry.auth_token_id) return { label: '系统 / 无令牌', title: '手动测试或系统任务未使用下游访问令牌' }
+  if (!entry.auth_token_id) return { label: '无令牌', title: '系统任务或手动测试未使用下游访问令牌' }
   const name = entry.auth_token_description?.trim() || `令牌 #${entry.auth_token_id}`
   return { label: name, title: `访问令牌 #${entry.auth_token_id}` }
 }

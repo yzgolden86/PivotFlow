@@ -7,8 +7,11 @@ const useFocusLayer = readFileSync(new URL('useFocusLayer.ts', import.meta.url),
 const modal = readFileSync(new URL('../pages/siteShared.tsx', import.meta.url), 'utf8')
 
 test('U03 focus layers preserve the requesting control as the default return target', () => {
-  assert.match(useFocusLayer, /const returnTo = useRef<HTMLElement \| null>/)
+  assert.match(useFocusLayer, /const wasOpen = useRef\(false\)/)
+  assert.match(useFocusLayer, /if \(open && !wasOpen\.current\)/)
+  assert.match(useFocusLayer, /const returnTo = useRef<HTMLElement \| null>\(null\)/)
   assert.match(useFocusLayer, /document\.activeElement instanceof HTMLElement \? document\.activeElement : null/)
+  assert.match(useFocusLayer, /wasOpen\.current = open/)
   assert.match(useFocusLayer, /returnFocus: \(\) => latest\.current\.returnFocus\?\.\(\) \?\? returnTo\.current/)
   assert.match(focusLayers, /const target = options\.returnFocus\?\.\(\) \?\? layer\.opener/)
 })

@@ -29,7 +29,14 @@ export function catalogTime(value?: string): string {
 }
 
 export function catalogSourceLabel(source: string): string {
-  return ({ 'models.dev': 'models.dev 厂商参考', channel_configuration: '渠道配置', cliproxy_static: '静态协议转换目录', manual_override: '人工元数据覆盖' } as Record<string, string>)[source] || source
+  return ({
+    builtin: '内置价格目录',
+    cache: 'models.dev 本地缓存',
+    'models.dev': 'models.dev 厂商参考',
+    channel_configuration: '渠道配置',
+    cliproxy_static: '静态协议转换目录',
+    manual_override: '人工元数据覆盖',
+  } as Record<string, string>)[source] || source
 }
 
 export function catalogQuery(filters: ModelCatalogFilters): string {
@@ -45,7 +52,7 @@ export function catalogQuery(filters: ModelCatalogFilters): string {
   for (const [key, allowed] of [
     ['pricing_status', ['known', 'stale', 'unknown', 'conflict']],
     ['capability', ['tools', 'structured_output', 'reasoning', 'image', 'context']],
-    ['source', ['models.dev', 'channel_configuration', 'cliproxy_static', 'manual_override']],
+    ['source', ['builtin', 'models.dev', 'channel_configuration', 'cliproxy_static', 'manual_override']],
   ] as const) {
     const value = filters[key]
     if (value && !(allowed as readonly string[]).includes(value)) throw new Error('目录筛选无效')

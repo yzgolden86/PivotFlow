@@ -294,7 +294,8 @@ def history_cases(runner):
     def channel_empty(page, data):
         labels = page.locator('.request-channel-name')
         expect(labels).to_have_text(['缓存命中 · 未请求上游', '未请求上游', '渠道未记录'])
-        runner.check(not any(call['path'].startswith('/admin/request-traces/') and call['path'] != '/admin/request-traces/stats' for call in data.calls), 'Unknown channels requested per-row details')
+        summaries = {'/admin/request-traces/stats', '/admin/request-traces/quality'}
+        runner.check(not any(call['path'].startswith('/admin/request-traces/') and call['path'] not in summaries for call in data.calls), 'Unknown channels requested per-row details')
     runner.case('history-channel-empty', channel_empty, path='/logs?view=requests')
 
     def mobile_filters(page, data):

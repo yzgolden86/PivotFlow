@@ -42,3 +42,13 @@ test('U10 focused task panel cannot be resurrected by old completion notices', (
   assert.match(layoutSmoke, /A fresh runtime snapshot does not restore a focused old notice/)
   assert.match(layoutSmoke, /Old failure notices do not cross pages/)
 })
+
+test('U10 unresolved tasks use one clear recheck action and can be collapsed without unlocking', () => {
+  assert.doesNotMatch(taskNotice, /重新读取活动任务|重新观察原任务/)
+  assert.match(taskNotice, /重新检查结果/)
+  assert.match(taskNotice, /待确认操作/)
+  assert.match(taskNotice, /setDismissed\(null\)/)
+  assert.match(taskNotice, /siteTaskRunner\.resume/)
+  assert.match(taskNotice, /discovery\.refresh\(\)/)
+  assert.match(taskNotice, /待确认状态仍保留/)
+})

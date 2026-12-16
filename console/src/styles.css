@@ -2808,18 +2808,16 @@ a:focus-visible {
 .checkbox-field input { width: 15px; height: 15px; accent-color: var(--green); }
 .filter-checkbox { padding: 0 8px; }
 
-.account-grid { grid-template-columns: minmax(240px, 1.1fr) minmax(120px, .65fr) minmax(130px, .7fr) minmax(140px, .75fr) minmax(140px, .75fr) 340px; }
+.account-grid { grid-template-columns: minmax(240px, 1.1fr) minmax(120px, .65fr) minmax(130px, .7fr) minmax(140px, .75fr) minmax(140px, .75fr) 258px; }
 .account-identity { display: flex !important; flex-direction: row !important; align-items: center; gap: 10px; }
 .account-identity > div { display: flex; min-width: 0; flex-direction: column; }
 .record-head.account-grid > span:last-child { text-align: right; }
 .account-actions { display: flex !important; flex-direction: row !important; align-items: center; justify-content: flex-end; gap: 4px; white-space: nowrap; }
 .account-actions > button { flex: 0 0 auto; }
 .account-actions > button:not(.icon-button) { display: inline-flex; min-height: 30px; align-items: center; gap: 5px; padding: 5px 8px; color: var(--text-secondary); background: var(--surface-muted); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; font-size: 10px; }
-.account-actions > button:hover { color: var(--text); border-color: var(--border-strong); }
-.account-actions > button:disabled { cursor: wait; opacity: .5; }
+.account-actions > button:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
+.account-actions > button:disabled { color: var(--text-muted); cursor: not-allowed; opacity: .5; }
 .account-actions .icon-button { width: 30px; height: 30px; flex-basis: 30px; }
-.account-task-button { min-width: 54px; justify-content: center; }
-.account-task-button--route { min-width: 82px; }
 
 .selection-toggle {
   display: inline-flex;
@@ -2902,7 +2900,7 @@ a:focus-visible {
   font-weight: 600;
 }
 .batch-toolbar button:hover { color: var(--text); border-color: var(--border-strong); }
-.batch-toolbar button:disabled { cursor: wait; opacity: .55; }
+.batch-toolbar button:disabled { cursor: not-allowed; opacity: .55; }
 .batch-toolbar button.danger-button { color: var(--coral-text); }
 
 .account-route-sync {
@@ -3126,22 +3124,31 @@ input[type="password"]::-ms-clear { display: none; width: 0; height: 0; }
 .advanced-rule-row .icon-button { width: 30px; height: 30px; }
 .advanced-rule-empty { padding: 8px 2px; color: var(--text-muted); font-size: 10px; }
 
-.credential-update { display: grid; }
-.credential-alert { display: flex; align-items: flex-start; gap: 10px; margin: 14px 16px 0; padding: 11px 12px; color: var(--amber-text); background: var(--amber-soft); border: 1px solid color-mix(in srgb, var(--amber) 24%, var(--border)); border-radius: 8px; }
-.credential-alert > svg { flex: 0 0 auto; margin-top: 2px; }
-.credential-alert > div { display: grid; min-width: 0; gap: 2px; }
-.credential-alert strong { color: var(--text); font-size: 12px; }
-.credential-alert span { color: var(--text-secondary); font-size: 10px; }
-.credential-alert small { margin-top: 3px; color: var(--coral-text); font-size: 10px; line-height: 16px; }
-.credential-update-form { padding-top: 12px; }
-.credential-verification { display: grid; gap: 10px; padding: 12px; color: var(--green-text); background: var(--green-soft); border: 1px solid color-mix(in srgb, var(--green) 30%, var(--border)); border-radius: 8px; }
+.console-modal:has(.credential-update) { width: min(100%, 640px); }
+.credential-update { display: grid; gap: 12px; padding: 14px 16px 16px; }
+.credential-alert { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; color: var(--text-secondary); background: var(--surface-muted); border: 1px solid var(--border); border-radius: 9px; }
+.credential-alert.has-error { background: var(--coral-soft); border-color: color-mix(in srgb, var(--coral) 24%, var(--border)); }
+.credential-alert > svg { flex: 0 0 auto; margin-top: 2px; color: var(--blue-text); }
+.credential-alert.has-error > svg { color: var(--coral-text); }
+.credential-alert > div { display: grid; min-width: 0; gap: 4px; }
+.credential-alert-context { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; }
+.credential-alert strong { color: var(--text); font-size: var(--fs-body); }
+.credential-alert span { color: var(--text-secondary); font-size: var(--fs-small); }
+.credential-alert-note { margin: 0; color: var(--text-muted); font-size: var(--fs-small); line-height: 1.45; }
+.credential-alert-error { display: flex; align-items: flex-start; gap: 5px; margin: 0; color: var(--coral-text); font-size: var(--fs-small); line-height: 1.45; }
+.credential-alert-error svg { flex: 0 0 auto; margin-top: 2px; }
+.credential-update-form { padding: 0; }
+.credential-verification { display: grid; gap: 8px; padding: 10px 12px; color: var(--green-text); background: var(--green-soft); border: 1px solid color-mix(in srgb, var(--green) 30%, var(--border)); border-radius: 8px; }
 .credential-verification-title { display: flex; align-items: center; gap: 7px; }
-.credential-verification-title strong { font-size: 11px; }
-.credential-verification dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 0; }
-.credential-verification dl > div { display: grid; min-width: 0; gap: 2px; padding: 8px; background: var(--surface); border-radius: 6px; }
-.credential-verification dt { color: var(--text-muted); font-size: 9px; }
-.credential-verification dd { overflow: hidden; margin: 0; color: var(--text); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.credential-update-actions { justify-content: space-between !important; }
+.credential-verification-title strong { font-size: var(--fs-small); }
+.credential-verification dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.credential-verification dl > div { display: grid; min-width: 0; gap: 2px; padding: 7px 8px; background: var(--surface); border-radius: 6px; }
+.credential-verification dt { color: var(--text-muted); font-size: 11px; }
+.credential-verification dd { overflow: hidden; margin: 0; color: var(--text); font-size: var(--fs-small); text-overflow: ellipsis; white-space: nowrap; }
+.credential-update-actions { justify-content: flex-end !important; gap: 8px; padding-top: 0 !important; }
+@media (max-width: 560px) {
+  .credential-verification dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* 账号表格列间距比通用表格宽：账号状态列里的「更新凭证」链接和最近签到的状态徽章
    原本贴在一起，两列读起来像一列。列距单独放大，不再靠整体 gap 兼顾。 */
@@ -4406,7 +4413,7 @@ input[type="password"]::-ms-clear { display: none; width: 0; height: 0; }
   .stats-grid > :nth-child(6) { display: none; }
   .site-row { grid-template-columns: minmax(190px, 1fr) minmax(230px, 1.25fr) 105px 145px 272px; }
   .site-row .row-actions .icon-button { width: 29px; height: 29px; flex-basis: 29px; }
-  .account-grid { grid-template-columns: minmax(190px, 1fr) 110px 115px 115px 340px; }
+  .account-grid { grid-template-columns: minmax(190px, 1fr) 110px 115px 115px 258px; }
   .account-grid > :nth-child(5) { display: none; }
   .checkin-grid { grid-template-columns: minmax(190px, 1fr) 110px 115px minmax(200px, 1fr) 180px; }
   .checkin-grid > :nth-child(5) { display: none; }
@@ -5726,7 +5733,7 @@ body { font-size: 14px; line-height: 1.5; }
 
   .account-records > .account-grid {
     min-width: 1140px;
-    grid-template-columns: minmax(240px, 1.1fr) minmax(120px, .65fr) minmax(130px, .7fr) minmax(140px, .75fr) minmax(140px, .75fr) 340px;
+    grid-template-columns: minmax(240px, 1.1fr) minmax(120px, .65fr) minmax(130px, .7fr) minmax(140px, .75fr) minmax(140px, .75fr) 258px;
   }
   .account-grid > :nth-child(5) { display: flex; }
   .checkin-account-records > .checkin-account-grid { min-width: 1010px; }
@@ -6887,10 +6894,18 @@ body {
   :root[data-sidebar-width="wide"] .app-shell:not(.app-shell--collapsed) { --sidebar-width: 248px; }
 }
 
-/* 内容最大宽度。原本是 `min(100%, 1920px)`；`narrow` 收到 1600 让超宽屏更好读，
-   `full` 直接不设上限。 */
-:root[data-content-width="narrow"] .workspace-page { width: min(100%, 1600px); }
-:root[data-content-width="full"] .workspace-page { width: 100%; }
+/* 内容最大宽度。三档必须在常见缩放后的桌面宽度上也看得出区别，所以“标准”
+   不是 `100%` 的近义词：收窄保留 80px 侧边留白，标准保留 32px，铺满贴到主内容区。
+   超宽屏再分别由 1280px / 1680px 上限收口。所有页面壳共用同一组规则。 */
+@media (min-width: 961px) {
+  :root[data-content-width="narrow"] :is(.dashboard-page, .workspace-page, .health-page) {
+    width: min(calc(100% - 160px), 1280px);
+  }
+  :root[data-content-width="default"] :is(.dashboard-page, .workspace-page, .health-page) {
+    width: min(calc(100% - 64px), 1680px);
+  }
+}
+:root[data-content-width="full"] :is(.dashboard-page, .workspace-page, .health-page) { width: 100%; }
 
 /* 「减少动效」开关：与系统 `prefers-reduced-motion` 用同一组声明，
    只是触发条件从系统偏好换成用户选择 —— 两者可以各自独立生效。 */
@@ -7403,7 +7418,7 @@ body {
 .runtime-summary-counts b { margin-left: 4px; color: var(--text-secondary); font-family: var(--font-numeric); font-size: 13px; font-weight: 600; }
 .runtime-summary-tail { display: flex; align-items: center; gap: 12px; color: var(--text-muted); }
 
-.health-page { width: min(100%, 1600px); margin: 0 auto; padding: 24px 28px 28px; }
+.health-page { width: min(100%, 1920px); margin: 0 auto; padding: 24px 28px 28px; }
 .health-controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 .health-auto-refresh { display: flex; align-items: center; gap: 7px; margin-right: 6px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
 .health-auto-refresh input { width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
@@ -7553,21 +7568,9 @@ body {
 
 /* Client connection: the existing asset workflow beside a concrete request. */
 .connect-layout { display: grid; grid-template-columns: 246px minmax(0, 1fr); align-items: start; gap: 18px; }
-.connect-guide, .connect-panel { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
-.connect-guide { position: sticky; top: 16px; }
-.connect-guide > header { display: flex; flex-direction: column; gap: 6px; padding: 18px; border-bottom: 1px solid var(--border); }
-.connect-guide > header > strong { font-size: 15px; font-weight: 650; }
-.connect-guide ol { list-style: none; padding: 8px 16px; margin: 0; }
-.connect-guide li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 11px; padding: 14px 0; }
-.connect-guide li + li { border-top: 1px solid var(--border); }
-.connect-step-number { width: 24px; height: 24px; border: 1px solid var(--border-strong); background: var(--surface-muted); color: var(--text-muted); border-radius: 50%; display: flex; align-items: center; justify-content: center; font: 12px var(--font-numeric); }
-.connect-guide li.is-ready .connect-step-number { border-color: transparent; background: var(--green-soft); color: var(--green-text); }
-.connect-guide h3 { margin: 3px 0 7px; font-size: 13px; font-weight: 650; }
-.connect-guide li p, .connect-guide-note { margin: 0; font-size: 12px; line-height: 1.65; color: var(--text-muted); overflow-wrap: anywhere; }
-.connect-guide-note { margin: 0 16px 16px; padding: 12px; background: var(--surface-muted); border-radius: var(--radius-control); }
-.connect-step-links { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; }
-.connect-step-links a, .connect-permissions a, .connect-warning a, .connect-result-meta a, .connect-source, .connect-return a { display: inline-flex; align-items: center; gap: 4px; color: var(--blue-text); font-size: 12px; line-height: 1.7; text-decoration: none; }
-.connect-step-links a:hover, .connect-permissions a:hover, .connect-result-meta a:hover, .connect-source:hover, .connect-return a:hover { text-decoration: underline; }
+.connect-panel { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+.connect-permissions a, .connect-warning a, .connect-result-meta a, .connect-source, .connect-return a { display: inline-flex; align-items: center; gap: 4px; color: var(--blue-text); font-size: 12px; line-height: 1.7; text-decoration: none; }
+.connect-permissions a:hover, .connect-result-meta a:hover, .connect-source:hover, .connect-return a:hover { text-decoration: underline; }
 .connect-workspace { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .connect-panel { padding: 20px; }
 .connect-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; color: var(--text-muted); }
@@ -7580,7 +7583,7 @@ body {
 .connect-permissions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0; color: var(--text-muted); font-size: 11px; }
 .connect-permissions > span { overflow-wrap: anywhere; }
 .connect-permissions a { margin-left: auto; }
-.connect-client-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 18px 0; }
+.connect-client-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 18px 0; }
 .connect-client { display: flex; flex-direction: column; gap: 6px; align-items: start; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); cursor: pointer; text-align: left; }
 .connect-client strong { color: var(--text-secondary); font-size: 12px; font-weight: 650; }
 .connect-client span { color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
@@ -7621,13 +7624,8 @@ body {
 .connect-return a { margin-left: auto; }
 @media (max-width: 1100px) {
   .connect-layout { grid-template-columns: minmax(0, 1fr); }
-  .connect-guide { position: static; }
-  .connect-guide ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; }
-  .connect-guide li + li { border-top: 0; }
-  .connect-guide-note { margin-top: 4px; }
 }
 @media (max-width: 600px) {
-  .connect-guide ol { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
   .connect-panel { padding: 15px; }
   .connect-token-controls { flex-wrap: wrap; }
   .connect-token-controls > label { flex-basis: 100%; }
@@ -7638,7 +7636,6 @@ body {
   .connect-artifact-tabs { width: 100%; }
   .connect-artifact-tabs button { flex: 1; padding: 7px 4px; }
   .connect-source { flex-shrink: 0; }
-  .connect-guide li { gap: 7px; }
   .connect-probe-actions > a { margin-left: 0; }
 }
 

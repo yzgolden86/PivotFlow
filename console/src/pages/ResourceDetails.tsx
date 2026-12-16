@@ -24,11 +24,16 @@ export default function ResourceDetails({ title, facts, groups = [], close }: {
     <div className="resource-details resource-details--compact">
       {[{ title: '基本信息', facts }, ...groups].map((group, index) => <section className="resource-details-group" key={index} aria-labelledby={`${headingId}-${index}`}>
         <h3 id={`${headingId}-${index}`}>{group.title}</h3>
-        <dl className="resource-details-grid">
-          {group.facts.map(({ label, value, wide }) => <div className={`resource-detail-fact${wide ? ' resource-detail-fact--wide' : ''}`} key={label}>
-            <dt>{label}</dt><dd>{value ?? '未知'}</dd>
-          </div>)}
-        </dl>
+        <div className="resource-details-table-wrap">
+          <table className="resource-details-table" aria-labelledby={`${headingId}-${index}`}>
+            <tbody>
+              {group.facts.map(({ label, value }) => <tr key={label}>
+                <th scope="row">{label}</th>
+                <td>{value ?? '未知'}</td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
       </section>)}
     </div>
   </Modal>

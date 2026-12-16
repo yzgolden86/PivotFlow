@@ -22,12 +22,30 @@ test('U04 marks recovered-failure rows without calling them final failures', () 
 })
 
 test('U04 mobile toolbar keeps primary controls above advanced filters', () => {
-  const mobile = presentation.slice(presentation.indexOf('@media (max-width: 620px)'))
-  assert.match(mobile, /\.request-filter-bar > select\[data-primary-filter="true"\]/)
-  assert.match(mobile, /\.request-filter-bar \[data-advanced-filter="true"\]/)
+  const primaryRow = view.slice(
+    view.indexOf('request-filter-row request-filter-row--primary'),
+    view.indexOf('request-filter-row request-filter-row--exact'),
+  )
+  assert.match(primaryRow, /aria-label="完整请求时间范围" data-primary-filter="true"/)
   assert.match(view, /aria-label="最终结果" data-primary-filter="true"/)
   assert.match(view, /aria-label="上游尝试状态" data-primary-filter="true"/)
-  assert.match(mobile, /\.request-filter-bar \.request-search/)
-  assert.match(mobile, /\.request-filter-bar \.request-filter-count/)
+  assert.ok(primaryRow.indexOf('data-primary-filter="true"') < primaryRow.indexOf('data-advanced-filter="true"'))
+  assert.match(primaryRow, /aria-label="搜索完整请求"/)
+  assert.match(primaryRow, /request-filter-count/)
+  assert.match(presentation, /\.request-filter-row\s*\{[^}]*flex-wrap:\s*wrap/)
   assert.match(logs, /filter-bar filter-bar--wide/)
+})
+
+test('U11 exact-model controls and actions share a dedicated second toolbar row', () => {
+  const exactRow = view.slice(
+    view.indexOf('request-filter-row request-filter-row--exact'),
+    view.indexOf('{exportNotice'),
+  )
+  assert.match(exactRow, /aria-label="精确请求模型"/)
+  assert.match(exactRow, /request-filter-actions/)
+  assert.match(exactRow, /aria-label="刷新完整请求"/)
+  assert.match(presentation, /\.request-filter-row--exact\s*\{[^}]*border-top:/)
+  assert.match(presentation, /\.request-filter-row--exact \.request-model-controls\s*\{[^}]*min-width:\s*0/)
+  assert.match(presentation, /\.request-filter-row--exact \.request-model-filter\s*\{[^}]*max-width:\s*none/)
+  assert.match(presentation, /\.request-filter-actions\s*\{[^}]*margin-left:\s*auto/)
 })

@@ -27,5 +27,5 @@ export function siteTaskTarget(kind: TaskKind, siteId: number, accountId: number
 
 export async function executeSiteAccountTask(account: { id: number; site_id: number; label: string }, kind: Exclude<TaskKind, 'announcement_refresh'>, siteName: string) {
   const [result] = await siteTaskRunner.run([siteTaskTarget(kind, account.site_id, account.id, account.label, siteName)])
-  return { status: result.status, error: result.message || (result.status === 'unknown' ? '任务结果待确认，请在进度区重新观察' : result.status === 'cancelled' ? '任务已取消' : '') }
+  return { status: result.status, error: result.message || (result.status === 'unknown' ? '任务结果待确认，请在提示区重新检查结果' : result.status === 'cancelled' ? '任务已取消' : '') }
 }

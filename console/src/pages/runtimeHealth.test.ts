@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import type { RuntimeComponentId, RuntimeMetrics, RuntimeOperationStats, RuntimeQueueStats } from '../types.ts'
 import {
@@ -11,6 +12,11 @@ import {
   runtimeFreshness,
   runtimeState,
 } from './runtimeHealth.ts'
+import {
+  runtimeCapacityMeters,
+  runtimeHealthDistribution,
+  runtimeOperationBars,
+} from './runtimeHealthPresentation.ts'
 
 const now = 1_800_000_000_000
 
@@ -199,4 +205,75 @@ test('diagnostics retain cumulative losses after successful recovery', () => {
   assert.equal(result.request_traces.dropped, 4)
   assert.equal(result.request_traces.operation.failed, 3)
   assert.equal(result.request_traces.operation.recovered_at, now - 1_000)
+})
+
+test('runtime health follows the shared content width preference', () => {
+  const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8')
+  assert.match(css, /\.health-page\s*\{ width:\s*min\(100%,\s*1920px\)/)
+  assert.match(css, /:root\[data-content-width="narrow"\]\s+:is\(\.dashboard-page,\s*\.workspace-page,\s*\.health-page\)\s*\{[^}]*width:\s*min\(calc\(100% - 160px\),\s*1280px\)/)
+  assert.match(css, /:root\[data-content-width="default"\]\s+:is\(\.dashboard-page,\s*\.workspace-page,\s*\.health-page\)\s*\{[^}]*width:\s*min\(calc\(100% - 64px\),\s*1680px\)/)
+  assert.match(css, /:root\[data-content-width="full"\]\s+:is\(\.dashboard-page,\s*\.workspace-page,\s*\.health-page\)\s*\{[^}]*width:\s*100%/)
+})
+
+test('runtime health charts count real component states and proportions', () => {
+  const value = metrics()
+  value.health.components = value.health.components.map((component, index) => ({
+    ...component,
+    state: index < 2 ? 'healthy' : index < 4 ? 'warning' : 'disabled',
+    reason: index < 2 ? 'ready' : index < 4 ? 'queue_pressure' : 'not_enabled',
+  }))
+  const distribution = runtimeHealthDistribution(value.health.components)
+  assert.equal(distribution.total, 12)
+  assert.deepEqual(distribution.segments.map(({ state, count }) => ({ state, count })), [
+    { state: 'healthy', count: 2 },
+    { state: 'warning', count: 2 },
+    { state: 'disabled', count: 8 },
+  ])
+  assert.ok(Math.abs(distribution.segments.reduce((sum, segment) => sum + segment.percent, 0) - 100) < 1e-9)
+})
+
+test('runtime capacity charts use real limits and never invent zero percent for missing capacity', () => {
+  const value = metrics()
+  value.request_traces.queued = 200
+  value.request_traces.buffered = 20
+  value.request_traces.capacity = 256
+  value.logs.enabled = false
+  value.token_failure_stats.queued = 5
+  value.token_failure_stats.capacity = 0
+  value.request_traces.replication = {
+    enabled: true, queued: 65, capacity: 64, dropped: 0, failed: 0, last_dropped_at: 0, operation: operation(),
+  }
+
+  const meters = runtimeCapacityMeters(value)
+  assert.equal(meters.find((meter) => meter.id === 'request_history')?.value, 220)
+  assert.equal(meters.find((meter) => meter.id === 'request_history')?.tone, 'warning')
+  assert.equal(meters.some((meter) => meter.id === 'logs'), false)
+  assert.equal(meters.find((meter) => meter.id === 'token_stats')?.capacity, 0)
+  assert.equal(meters.find((meter) => meter.id === 'token_stats')?.tone, 'unbounded')
+  assert.equal(meters.find((meter) => meter.id === 'trace_replication')?.tone, 'critical')
+  assert.equal(meters.some((meter) => meter.id === 'log_replication'), false)
+  assert.equal(meters.find((meter) => meter.id === 'websocket_transcript')?.unit, 'bytes')
+
+  value.health.components = value.health.components.map((component) => component.id === 'websocket'
+    ? { ...component, state: 'disabled', reason: 'not_enabled' }
+    : component)
+  assert.equal(runtimeCapacityMeters(value).some((meter) => meter.id.startsWith('websocket_')), false)
+})
+
+test('runtime operation charts keep unobserved work distinct from successful work', () => {
+  const value = metrics()
+  assert.ok(runtimeOperationBars(value).every((item) => !item.observed))
+
+  value.billing.settlement = { ...operation(), attempts: 10, succeeded: 8, failed: 1, cancelled: 1 }
+  value.logs.enabled = false
+  value.request_traces.operation = { ...operation(), attempts: 0, active: 2 }
+  const bars = runtimeOperationBars(value)
+  const billing = bars.find((item) => item.id === 'billing_settlement')
+  assert.deepEqual(billing && {
+    observed: billing.observed, total: billing.total, succeeded: billing.succeeded,
+    failed: billing.failed, cancelled: billing.cancelled,
+  }, { observed: true, total: 10, succeeded: 8, failed: 1, cancelled: 1 })
+  assert.equal(bars.find((item) => item.id === 'request_history')?.observed, true)
+  assert.equal(bars.find((item) => item.id === 'request_history')?.total, 2)
+  assert.equal(bars.some((item) => item.id === 'logs'), false)
 })

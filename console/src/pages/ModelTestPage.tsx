@@ -339,7 +339,7 @@ export default function ModelTestPage() {
     <div className="workspace-page model-test-page">
       <PageHeader
         icon={FlaskConical}
-        title="模型"
+        title="模型列表"
         tone="graphite"
         actions={<button className="icon-button icon-button--surface" type="button" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await load(undefined, { force: true, keepSelection: true }) } finally { setRefreshing(false) } }} aria-label="刷新模型数据" title="刷新模型数据"><RefreshCw size={17} className={refreshing ? 'spin' : undefined} /></button>}
       />

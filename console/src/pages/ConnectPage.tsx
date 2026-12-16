@@ -10,7 +10,6 @@ import { TokenForm } from './TokensPage'
 import { formatMoney, PageHeader } from './shared'
 import ReadFeedback from '../components/ReadFeedback'
 import useReadSnapshot from '../components/useReadSnapshot'
-import ConnectConfigurationGuide from './ConnectConfigurationGuide'
 import { ConnectPreferencesStore } from './connectPreferences'
 import { requestDetailHref } from './requestHistory'
 import {
@@ -189,19 +188,13 @@ export default function ConnectPage() {
     }
   }
 
-  const refresh = async () => {
-    if (testing || reading) return
-    tokenRead.refresh()
-  }
-
   const permissionSummary = selectedToken
     ? [selectedToken.allowed_models?.length ? `模型 ${selectedToken.allowed_models.length} 个` : '模型不限', selectedToken.allowed_channel_ids?.length ? `渠道 ${selectedToken.allowed_channel_ids.length} 个` : '渠道不限', selectedToken.cost_limit_usd ? `额度 ${formatMoney(selectedToken.cost_used_usd)} / ${formatMoney(selectedToken.cost_limit_usd)}` : '额度不限'].join(' · ')
     : ''
 
   return <div className="workspace-page connect-page">
-    <PageHeader icon={PlugZap} title="接入配置" tone="blue" actions={<><HelpTip label="接入配置" text="为客户端生成网关配置。选择令牌和模型后，可复制配置，并按需发送一次真实验证请求。" /><button className="icon-button icon-button--surface" type="button" onClick={() => void refresh()} disabled={loading || testing || reading} aria-label="刷新接入状态"><RefreshCw size={17} className={loading ? 'spin' : undefined} /></button></>} />
+    <PageHeader icon={PlugZap} title="接入配置" tone="blue" actions={<HelpTip label="接入配置" text="为客户端生成网关配置。选择令牌和模型后，可复制配置，并按需发送一次真实验证请求。" />} />
     <ReadFeedback label="令牌列表" read={tokenRead} retryLabel="重试令牌列表" />
-    <ConnectConfigurationGuide tokens={tokensReady ? tokens.length : null} configured={ready && !generated.error} verified={result?.status === 'success'} />
     <div className="connect-layout">
       <div className="connect-workspace">
         <section className="connect-panel connect-selection" aria-labelledby="connect-selection-title">

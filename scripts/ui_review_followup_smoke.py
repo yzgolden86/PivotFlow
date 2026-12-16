@@ -196,6 +196,7 @@ def compact_notices(runner, page, data):
     page.keyboard.press('Enter')
     expect(popover).to_be_visible()
     runner.metrics[data.case] = {'summary': summary.inner_text(), 'toast': toast.inner_text()}
+    expect(toast).to_have_count(0, timeout=9000)
 
 
 def checkin_feedback(runner, page, data):
@@ -211,10 +212,17 @@ def checkin_feedback(runner, page, data):
         expect(notice).to_contain_text('已阻止重复操作')
         notice.get_by_role('button', name='查看逐项操作结果', exact=True).click()
         popover = page.get_by_role('dialog')
-        expect(popover.get_by_role('button', name='重新读取活动任务', exact=True)).to_be_focused()
+        expect(popover.get_by_role('button', name='重新检查结果', exact=True)).to_be_focused()
         page.keyboard.press('Tab')
-        expect(popover.get_by_role('button', name='核实后解除锁定', exact=True)).to_be_focused()
+        expect(popover.get_by_role('link', name='去核实签到记录', exact=True)).to_be_focused()
         page.keyboard.press('Escape')
+        expect(button).to_be_disabled()
+        notice.get_by_role('button', name='关闭提示', exact=True).click()
+        expect(notice).to_have_count(0)
+        reopen = page.get_by_role('button', name='待确认操作（1）', exact=True)
+        expect(reopen).to_be_visible()
+        reopen.click()
+        expect(page.locator('.maintenance-page-notice')).to_be_visible()
         expect(button).to_be_disabled()
     else:
         expect(button).to_be_enabled()

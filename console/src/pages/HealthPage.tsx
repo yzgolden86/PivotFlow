@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Activity, ArrowUpRight, Check, CircleAlert, CircleHelp, Copy, Database, RefreshCw, ShieldCheck, WalletCards } from 'lucide-react'
+import { Activity, ArrowUpRight, Check, CircleAlert, CircleHelp, Copy, Database, FileSearch, RefreshCw, ShieldCheck, WalletCards } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import type { RuntimeHealthComponent, RuntimeMetrics, RuntimeOperationStats, RuntimeQueueStats, RuntimeReplicationStats } from '../types'
 import HelpTip from '../components/HelpTip'
@@ -8,10 +8,11 @@ import { ErrorState, LoadingState, PageHeader } from './shared'
 import { RuntimeBadge } from './RuntimeHealthSummary'
 import {
   formatRuntimeBytes, formatRuntimeNumber, formatRuntimeTime, runtimeComponent, runtimeComponentTitles,
-  runtimeDiagnostics, runtimeDisplaySnapshot, runtimeHeadlines, runtimeReasonText,
+  runtimeDiagnostics, runtimeDisplaySnapshot, runtimeHeadlines, runtimeReasonText, runtimeStateLabels,
 } from './runtimeHealth'
 import {
-  groupRuntimeComponents, runtimeAttentionItems, runtimeOverviewState, type RuntimeAttentionItem,
+  groupRuntimeComponents, runtimeAttentionItems, runtimeCapacityMeters, runtimeHealthDistribution,
+  runtimeOperationBars, runtimeOverviewState, type RuntimeAttentionItem,
 } from './runtimeHealthPresentation'
 import { useRuntimeMetrics } from './useRuntimeMetrics'
 import './runtimeHealthPresentation.css'
@@ -103,6 +104,7 @@ export default function HealthPage() {
       </section>
       {error && <div className="health-refresh-error" role="alert"><strong>刷新失败，当前状态未知</strong><span>{error}</span><button type="button" className="secondary-button" onClick={refresh} disabled={refreshing}>重新读取</button></div>}
       <RuntimeAttentionSection items={attentionItems} snapshot={lastSnapshot} />
+      <RuntimeVisualOverview snapshot={snapshot} />
 
       <div className="health-sections-grid">
         <HealthSection title="费用与请求记录" caption="先确认费用有保障，排障记录能保存。" icon={<WalletCards size={17} />}>
@@ -192,6 +194,109 @@ function attentionContent(item: RuntimeAttentionItem, snapshot: RuntimeMetrics):
   }
 }
 
+function RuntimeVisualOverview({ snapshot }: { snapshot: RuntimeMetrics }) {
+  const distribution = runtimeHealthDistribution(snapshot.health.components)
+  const operations = runtimeOperationBars(snapshot)
+  const capacities = runtimeCapacityMeters(snapshot)
+  let offset = 0
+  const donutSegments = distribution.segments.map((segment) => {
+    const current = offset
+    offset += segment.percent
+    return { ...segment, offset: current }
+  })
+  const distributionLabel = distribution.segments
+    .map((segment) => `${runtimeStateLabels[segment.state]} ${segment.count} 项`)
+    .join('，')
+  const formatCapacity = (meter: ReturnType<typeof runtimeCapacityMeters>[number], value: number) => (
+    meter.unit === 'bytes' ? formatRuntimeBytes(value) : formatRuntimeNumber(value)
+  )
+
+  return <section className="health-visuals" aria-label="运行健康图表">
+    <article className="health-visual-card health-visual-card--distribution">
+      <header className="health-visual-head">
+        <div><h3>组件状态分布</h3><p>{distribution.total} 个后台观察项</p></div>
+        <HelpTip label="组件状态分布" text="按当前快照中的组件状态统计；未启用组件单独列出，不会计为异常。" />
+      </header>
+      <div className="health-distribution">
+        <div className="health-donut" role="img" aria-label={`组件状态分布：${distributionLabel || '暂无组件'}`}>
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <circle className="health-donut-track" cx="50" cy="50" r="38" />
+            {donutSegments.map((segment) => <circle
+              className={`health-donut-segment health-donut-segment--${segment.state}`}
+              cx="50"
+              cy="50"
+              r="38"
+              fill="none"
+              strokeWidth="12"
+              pathLength="100"
+              strokeDasharray={`${segment.percent} ${100 - segment.percent}`}
+              strokeDashoffset={-segment.offset}
+              transform="rotate(-90 50 50)"
+              key={segment.state}
+            />)}
+          </svg>
+          <div className="health-donut-center" aria-hidden="true"><strong>{distribution.total}</strong><span>观察项</span></div>
+        </div>
+        <ul className="health-distribution-legend">
+          {distribution.segments.map((segment) => <li key={segment.state}>
+            <span className={`health-state-dot health-state-dot--${segment.state}`} aria-hidden="true" />
+            <span>{runtimeStateLabels[segment.state]}</span>
+            <strong>{segment.count}</strong>
+          </li>)}
+        </ul>
+      </div>
+    </article>
+
+    <article className="health-visual-card">
+      <header className="health-visual-head">
+        <div><h3>处理结果</h3><p>关键后台流水线累计结果</p></div>
+        <HelpTip label="处理结果" text="只统计实际记录的操作结果；从未观测到尝试的流水线显示“尚未观测”。" />
+      </header>
+      {operations.length > 0 ? <div className="runtime-result-chart">
+        {operations.map((item) => {
+          const other = Math.max(0, item.total - item.succeeded - item.failed - item.cancelled)
+          const share = (value: number) => item.total > 0 ? value / item.total * 100 : 0
+          const summary = item.observed
+            ? `成功 ${formatRuntimeNumber(item.succeeded)} · 失败 ${formatRuntimeNumber(item.failed)}${item.cancelled > 0 ? ` · 取消 ${formatRuntimeNumber(item.cancelled)}` : ''}${item.active > 0 ? ` · 进行中 ${formatRuntimeNumber(item.active)}` : ''}`
+            : '尚未观测'
+          return <div className={`runtime-result-row${item.observed ? '' : ' is-unobserved'}`} key={item.id}>
+            <div className="runtime-result-meta"><strong>{item.label}</strong><span>{summary}</span></div>
+            <div className={`runtime-result-bar${item.observed ? '' : ' is-empty'}`} role="img" aria-label={`${item.label}：${summary}`}>
+              {item.observed && <>
+                {item.succeeded > 0 && <span className="runtime-result-segment runtime-result-segment--success" style={{ width: `${share(item.succeeded)}%` }} />}
+                {item.failed > 0 && <span className="runtime-result-segment runtime-result-segment--failed" style={{ width: `${share(item.failed)}%` }} />}
+                {item.cancelled > 0 && <span className="runtime-result-segment runtime-result-segment--cancelled" style={{ width: `${share(item.cancelled)}%` }} />}
+                {other > 0 && <span className="runtime-result-segment runtime-result-segment--other" style={{ width: `${share(other)}%` }} />}
+              </>}
+            </div>
+          </div>
+        })}
+      </div> : <p className="health-visual-empty">当前配置没有启用中的后台流水线。</p>}
+    </article>
+
+    <article className="health-visual-card">
+      <header className="health-visual-head">
+        <div><h3>容量与积压</h3><p>队列、预算与 WebSocket 占用</p></div>
+        <HelpTip label="容量与积压" text="只在后端提供容量上限时计算使用比例；未提供上限时明确标记，不会伪造为 0%。" />
+      </header>
+      {capacities.length > 0 ? <div className="runtime-capacity-chart">
+        {capacities.map((meter) => {
+          const percent = meter.capacity > 0 ? meter.value / meter.capacity * 100 : null
+          const ratio = meter.capacity > 0
+            ? `${formatCapacity(meter, meter.value)} / ${formatCapacity(meter, meter.capacity)}${meter.value > meter.capacity ? ' · 超出' : ''}`
+            : `${formatCapacity(meter, meter.value)} · 未提供上限`
+          return <div className={`runtime-capacity-row runtime-capacity-row--${meter.tone}`} key={meter.id}>
+            <div className="runtime-capacity-meta"><strong>{meter.label}</strong><span>{ratio}</span></div>
+            <div className={`runtime-capacity-track${percent === null ? ' is-unbounded' : ''}`} role="img" aria-label={`${meter.label}：${ratio}`}>
+              {percent !== null && <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />}
+            </div>
+          </div>
+        })}
+      </div> : <p className="health-visual-empty">当前配置没有启用的队列或容量指标。</p>}
+    </article>
+  </section>
+}
+
 function HealthSection({ title, caption, icon, children, collapsible = false, defaultOpen = false, hasAttention = false }: {
   title: string; caption: string; icon: ReactNode; children: ReactNode; collapsible?: boolean; defaultOpen?: boolean; hasAttention?: boolean
 }) {
@@ -217,7 +322,7 @@ function HealthCard({ component, caption, children, details, wide = false }: {
     <header><div><h3>{runtimeComponentTitles[component.id]}<HelpTip label={runtimeComponentTitles[component.id]} text={`${caption} ${runtimeReasonText[component.reason]}`} /></h3></div><RuntimeBadge state={component.state} /></header>
     {needsExplanation && <p className="health-card-explanation">{runtimeReasonText[component.reason]}</p>}
     {children}
-    {details && <OperationDetails label="查看详情" ariaLabel={`查看${runtimeComponentTitles[component.id]}详情`} className="health-card-details-trigger" popoverClassName="health-card-details-popover">{details}</OperationDetails>}
+    {details && <OperationDetails label={<FileSearch size={16} aria-hidden="true" />} ariaLabel={`查看${runtimeComponentTitles[component.id]}详情`} title="查看详情" className="health-card-details-trigger" popoverClassName="health-card-details-popover">{details}</OperationDetails>}
   </article>
 }
 

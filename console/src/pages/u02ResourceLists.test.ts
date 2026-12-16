@@ -20,7 +20,7 @@ const actionOrder = (source: string, start: string): string[] => {
 test('U02 shared resource rows keep identity and action tracks bounded', () => {
   assert.match(refinement, /\.sites-resource-page \.site-row\s*\{/)
   assert.match(refinement, /grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1\.25fr\) minmax\(0, \.6fr\) minmax\(0, \.75fr\) max-content/)
-  assert.match(refinement, /\.sites-resource-page \.site-row > \.row-actions\s*\{[^}]*grid-template-columns: 36px repeat\(7, 32px\)/)
+  assert.match(refinement, /\.sites-resource-page \.site-row > \.row-actions\s*\{[^}]*grid-template-columns: repeat\(8, 32px\)/)
   assert.match(styles, /\.row-actions\s*\{[^}]*justify-content: flex-end;[^}]*gap: 4px/)
 })
 

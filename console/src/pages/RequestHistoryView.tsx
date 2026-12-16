@@ -4,11 +4,11 @@ import {
   ArrowUpRight,
   Bookmark,
   Check,
-  ChevronDown,
   Clock3,
   Copy,
   Database,
   Download,
+  FileSearch,
   ListTree,
   RefreshCw,
   RotateCcw,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { exportRequestTraces, getAuthTokenOptions, getRequestTrace, getRequestTraces, getRequestTraceQuality, getRequestTraceStats } from '../api'
+import HelpTip from '../components/HelpTip'
 import ReadFeedback from '../components/ReadFeedback'
 import useReadSnapshot from '../components/useReadSnapshot'
 import type {
@@ -237,77 +238,80 @@ export default function RequestHistoryView({ autoRefreshSeconds }: { autoRefresh
 
   return <>
     <div className="filter-bar filter-bar--wide request-filter-bar">
-      <select value={range} onChange={(event) => setFilters({ range: event.target.value as RequestHistoryScope['range'] })} aria-label="完整请求时间范围" data-primary-filter="true">
-        <option value="today">今日</option>
-        <option value="this_week">本周</option>
-        <option value="this_month">本月</option>
-      </select>
-      <select value={outcome} onChange={(event) => setFilters({ outcome: event.target.value as RequestOutcome | '' })} aria-label="最终结果" data-primary-filter="true">
-        <option value="">全部结果</option>
-        <option value="success">成功</option>
-        <option value="error">失败</option>
-        <option value="canceled">已取消</option>
-      </select>
-      <select value={upstreamFailuresOnly ? '1' : ''} onChange={(event) => setFilters({ upstreamFailuresOnly: event.target.value === '1' })} aria-label="上游尝试状态" data-primary-filter="true">
-        <option value="">全部过程</option>
-        <option value="1">包含失败尝试</option>
-      </select>
-      <label className="search-field request-search">
-        <Search size={14} />
-        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索请求 ID / 模型" aria-label="搜索完整请求" />
-      </label>
-      <label className="search-field request-token-search" data-advanced-filter="true"><Search size={14} /><input value={tokenSearch} onChange={(event) => setTokenSearch(event.target.value)} placeholder="查找令牌" aria-label="搜索历史令牌" /></label>
-      <select value={token} onChange={(event) => setFilters({ authTokenId: event.target.value })} aria-label="完整请求访问令牌" data-advanced-filter="true">
-        <option value="">全部令牌</option>
-        {token && !tokens.some((item) => String(item.id) === token) && <option value={token}>所选令牌未载入 · #{token}</option>}
-        {tokens.map((item) => <option value={item.id} key={item.id}>{authTokenOptionLabel(item)}</option>)}
-      </select>
-      <select value={clientProtocol} onChange={(event) => setFilters({ clientProtocol: event.target.value })} aria-label="历史客户端协议" data-advanced-filter="true">
-        <option value="">全部协议</option>
-        {clientProtocol && !routeProtocols.some((item) => item.value === clientProtocol) && <option value={clientProtocol}>无效协议</option>}
-        {routeProtocols.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-      </select>
-      <span className="filter-count request-filter-count">{total} 个请求</span>
-      <div className="request-model-controls"><form className="request-model-filter" onSubmit={(event) => { event.preventDefault(); setFilters({ model: modelDraft }) }}>
-        <input value={modelDraft} onChange={(event) => setModelDraft(event.target.value)} placeholder="完整请求模型（精确匹配）" aria-label="精确请求模型" spellCheck={false} />
-        <button type="submit" className="secondary-button">筛选模型</button>
-      </form>
-      <div className="request-filter-actions">
-      {hasFilters && <button className="icon-button icon-button--surface" type="button" title="清除筛选" aria-label="清除完整请求筛选" onClick={clearFilters}><RotateCcw size={16} /></button>}
-      <button className={`secondary-button request-export-button${exporting ? ' is-cancelling' : ''}`} type="button" aria-busy={exporting} disabled={Boolean(scope.error)} onClick={() => void toggleExport()} title="按当前筛选从第一页起导出全部可导出行；不受当前页码影响">
-        {exporting ? <Square size={14} /> : <Download size={15} />}{exporting ? '取消导出' : '导出脱敏日志'}
-      </button>
-      <button className="icon-button icon-button--surface" type="button" disabled={history.loading || Boolean(scope.error)} onClick={() => { history.refresh(); summary.refresh(); quality.refresh() }} aria-label="刷新完整请求" title={autoRefreshSeconds > 0 ? `已启用自动刷新：每 ${autoRefreshSeconds} 秒` : '刷新完整请求'}><RefreshCw className={refreshing ? 'spin' : undefined} size={16} /></button>
+      <div className="request-filter-row request-filter-row--primary">
+        <select value={range} onChange={(event) => setFilters({ range: event.target.value as RequestHistoryScope['range'] })} aria-label="完整请求时间范围" data-primary-filter="true">
+          <option value="today">今日</option>
+          <option value="this_week">本周</option>
+          <option value="this_month">本月</option>
+        </select>
+        <select value={outcome} onChange={(event) => setFilters({ outcome: event.target.value as RequestOutcome | '' })} aria-label="最终结果" data-primary-filter="true">
+          <option value="">全部结果</option>
+          <option value="success">成功</option>
+          <option value="error">失败</option>
+          <option value="canceled">已取消</option>
+        </select>
+        <select value={upstreamFailuresOnly ? '1' : ''} onChange={(event) => setFilters({ upstreamFailuresOnly: event.target.value === '1' })} aria-label="上游尝试状态" data-primary-filter="true">
+          <option value="">全部过程</option>
+          <option value="1">包含失败尝试</option>
+        </select>
+        <label className="search-field request-search">
+          <Search size={14} />
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索请求 ID / 模型" aria-label="搜索完整请求" />
+        </label>
+        <label className="search-field request-token-search" data-advanced-filter="true"><Search size={14} /><input value={tokenSearch} onChange={(event) => setTokenSearch(event.target.value)} placeholder="查找令牌" aria-label="搜索历史令牌" /></label>
+        <select value={token} onChange={(event) => setFilters({ authTokenId: event.target.value })} aria-label="完整请求访问令牌" data-advanced-filter="true">
+          <option value="">全部令牌</option>
+          {token && !tokens.some((item) => String(item.id) === token) && <option value={token}>所选令牌未载入 · #{token}</option>}
+          {tokens.map((item) => <option value={item.id} key={item.id}>{authTokenOptionLabel(item)}</option>)}
+        </select>
+        <select value={clientProtocol} onChange={(event) => setFilters({ clientProtocol: event.target.value })} aria-label="历史客户端协议" data-advanced-filter="true">
+          <option value="">全部协议</option>
+          {clientProtocol && !routeProtocols.some((item) => item.value === clientProtocol) && <option value={clientProtocol}>无效协议</option>}
+          {routeProtocols.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+        </select>
+        <span className="filter-count request-filter-count">{total} 个请求</span>
+        <SavedFilterMenu
+          filters={savedFilters}
+          open={savedFiltersOpen}
+          name={savedFilterName}
+          notice={savedFilterNotice}
+          currentScope={scope}
+          toggle={() => {
+            setSavedFiltersOpen((value) => !value)
+            setSavedFilterNotice('')
+            if (!savedFiltersOpen) setSavedFilters(requestFiltersStore().read())
+          }}
+          changeName={(value) => { setSavedFilterName(value); setSavedFilterNotice('') }}
+          save={() => {
+            const result = requestFiltersStore().save(savedFilterName, scope)
+            setSavedFilters(result.filters)
+            setSavedFilterNotice(result.error || `已保存“${result.filter!.name}”`)
+            if (!result.error) setSavedFilterName('')
+          }}
+          apply={(filter) => {
+            setFilters(savedRequestFilterScope(filter))
+            setSavedFiltersOpen(false)
+            setSavedFilterNotice('')
+          }}
+          remove={(filter) => {
+            const result = requestFiltersStore().remove(filter.id)
+            setSavedFilters(result.filters)
+            setSavedFilterNotice(result.error || `已删除“${filter.name}”`)
+          }}
+        />
       </div>
-      <SavedFilterMenu
-        filters={savedFilters}
-        open={savedFiltersOpen}
-        name={savedFilterName}
-        notice={savedFilterNotice}
-        currentScope={scope}
-        toggle={() => {
-          setSavedFiltersOpen((value) => !value)
-          setSavedFilterNotice('')
-          if (!savedFiltersOpen) setSavedFilters(requestFiltersStore().read())
-        }}
-        changeName={(value) => { setSavedFilterName(value); setSavedFilterNotice('') }}
-        save={() => {
-          const result = requestFiltersStore().save(savedFilterName, scope)
-          setSavedFilters(result.filters)
-          setSavedFilterNotice(result.error || `已保存“${result.filter!.name}”`)
-          if (!result.error) setSavedFilterName('')
-        }}
-        apply={(filter) => {
-          setFilters(savedRequestFilterScope(filter))
-          setSavedFiltersOpen(false)
-          setSavedFilterNotice('')
-        }}
-        remove={(filter) => {
-          const result = requestFiltersStore().remove(filter.id)
-          setSavedFilters(result.filters)
-          setSavedFilterNotice(result.error || `已删除“${filter.name}”`)
-        }}
-      />
+      <div className="request-filter-row request-filter-row--exact">
+        <div className="request-model-controls"><form className="request-model-filter" onSubmit={(event) => { event.preventDefault(); setFilters({ model: modelDraft }) }}>
+          <input value={modelDraft} onChange={(event) => setModelDraft(event.target.value)} placeholder="完整请求模型（精确匹配）" aria-label="精确请求模型" spellCheck={false} />
+          <button type="submit" className="secondary-button">筛选模型</button>
+        </form></div>
+        <div className="request-filter-actions">
+          {hasFilters && <button className="icon-button icon-button--surface" type="button" title="清除筛选" aria-label="清除完整请求筛选" onClick={clearFilters}><RotateCcw size={16} /></button>}
+          <button className={`secondary-button request-export-button${exporting ? ' is-cancelling' : ''}`} type="button" aria-busy={exporting} disabled={Boolean(scope.error)} onClick={() => void toggleExport()} title="按当前筛选从第一页起导出全部可导出行；不受当前页码影响">
+            {exporting ? <Square size={14} /> : <Download size={15} />}{exporting ? '取消导出' : '导出脱敏日志'}
+          </button>
+          <button className="icon-button icon-button--surface" type="button" disabled={history.loading || Boolean(scope.error)} onClick={() => { history.refresh(); summary.refresh(); quality.refresh() }} aria-label="刷新完整请求" title={autoRefreshSeconds > 0 ? `已启用自动刷新：每 ${autoRefreshSeconds} 秒` : '刷新完整请求'}><RefreshCw className={refreshing ? 'spin' : undefined} size={16} /></button>
+        </div>
       </div>
     </div>
     {exportNotice && <p className="request-export-notice" role="status" aria-live="polite">{exportNotice}</p>}
@@ -523,7 +527,7 @@ function RequestQualityPanel({ quality, loading, error, retry, range, model, cli
       <div className="request-quality-heading">
         <span aria-hidden="true"><Activity size={17} /></span>
         <div>
-          <h3>请求质量</h3>
+          <h3>请求质量<HelpTip label="请求质量口径" text={`首试成功率只在成功或失败已决样本上计算；质量样本不足时显示 —，不会把未知记录显示成确认 100% 健康。旧记录缺少质量标量时单列未知，不进入任何成功率、错误分类或分位数。首试取消 ${formatNumber(firstCanceled)} 次、首试零上游 ${formatNumber(firstNoUpstream)} 次。`} /></h3>
           <p>{quality ? qualityCoverageLabel(quality) : loading ? '正在读取请求质量证据' : '质量数据暂不可用'}</p>
         </div>
       </div>
@@ -532,17 +536,15 @@ function RequestQualityPanel({ quality, loading, error, retry, range, model, cli
           同范围上游日志 <ArrowUpRight size={14} />
         </a>
         <button
-          className="secondary-button request-quality-mobile-toggle"
+          className="icon-button icon-button--surface request-quality-mobile-toggle"
           type="button"
           aria-expanded={expanded}
           aria-controls="request-quality-details"
+          aria-label={expanded ? '收起请求质量详情' : '查看请求质量详情'}
+          title={expanded ? '收起详情' : '查看详情'}
           onClick={() => setExpanded((value) => !value)}
         >
-          {expanded ? '收起详情' : '查看详情'}
-          <ChevronDown className={expanded ? 'is-open' : undefined} size={14} />
-        </button>
-        <button className="icon-button icon-button--surface" type="button" onClick={retry} disabled={loading} aria-label="刷新请求质量" title="独立刷新请求质量">
-          <RefreshCw className={loading ? 'spin' : undefined} size={15} />
+          <FileSearch size={16} aria-hidden="true" />
         </button>
       </div>
     </header>
@@ -573,18 +575,22 @@ function RequestQualityPanel({ quality, loading, error, retry, range, model, cli
         <QualityMetric label="缓存命中 / 零上游" value={`${formatNumber(quality.cache_hits)} / ${formatNumber(quality.no_upstream_requests)}`} detail="本地完成，不虚构上游 TTFB" />
       </div>
 
-      <p className="request-quality-note">
-        首试成功率只在成功或失败已决样本上计算；质量样本不足时显示 —，不会把未知记录显示成确认 100% 健康。旧记录缺少质量标量时单列未知，不进入任何成功率、错误分类或分位数。首试取消 {formatNumber(firstCanceled)} 次、首试零上游 {formatNumber(firstNoUpstream)} 次。
-      </p>
+      {quality.unknown_requests > 0 && <p className="request-quality-legacy-note">
+        旧记录缺少质量标量，已排除在成功率、错误分类与分位数之外。
+      </p>}
 
+      <div className="request-quality-latency-heading">
+        <span><Clock3 size={14} aria-hidden="true" />成功请求延迟分位数</span>
+        <HelpTip label="延迟分位数口径" text={`按最近成功样本计算，每类最多 ${formatNumber(Math.max(0, quality.latency.sample_limit))} 个样本；TTFB 与 TTFT 不互相替代。`} />
+      </div>
       <div className="request-quality-latency" aria-label="成功请求延迟分位数">
         <QualityLatencyCard label="成功总时延" latency={quality.latency.success_duration} hint="最终客户端成功请求从开始到完成" />
         <QualityLatencyCard label="上游 TTFB" latency={quality.latency.upstream_ttfb} hint="最终成功上游尝试的首个响应体或流事件" />
         <QualityLatencyCard label="客户端 TTFT" latency={quality.latency.client_ttft} hint="网关写出首个非空响应体或事件的耗时" />
       </div>
-      <p className="request-quality-latency-note" role="note">
-        分位数按最近成功样本计算，每类最多 {formatNumber(Math.max(0, quality.latency.sample_limit))} 个样本{quality.latency.truncated ? '；当前窗口超过样本上限，分位数已截断。' : '；TTFB 与 TTFT 不互相替代。'}
-      </p>
+      {quality.latency.truncated && <p className="request-quality-truncated" role="note">
+        当前窗口超过每类 {formatNumber(Math.max(0, quality.latency.sample_limit))} 个样本上限，分位数已按最近成功样本截断。
+      </p>}
 
       <section className="request-quality-groups" aria-label="模型与协议质量组">
         <header>
@@ -678,7 +684,6 @@ function QualityLatencyCard({ label, latency, hint }: {
       <span><small>P90</small><strong>{formatQualityLatency(latency.p90)}</strong></span>
       <span><small>P95</small><strong>{formatQualityLatency(latency.p95)}</strong></span>
     </div>
-    <p>{hint}</p>
   </article>
 }
 

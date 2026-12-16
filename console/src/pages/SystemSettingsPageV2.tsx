@@ -940,7 +940,7 @@ function AppearancePanel({ customization, change, reset, clearNotice }: {
         </section>
 
         <section className="appearance-control-group">
-          <header><span><Maximize2 size={17} /></span><strong>布局宽度</strong><HelpTip label="布局宽度" text="侧栏宽度只在桌面宽度生效：880px 以下侧栏会变成覆盖层，那里不适用。内容区最大宽度决定正文的宽度上限，「铺满」= 不设上限。" /></header>
+          <header><span><Maximize2 size={17} /></span><strong>布局宽度</strong><HelpTip label="布局宽度" text="侧栏宽度只在桌面宽度生效：880px 以下侧栏会变成覆盖层，那里不适用。内容区宽度在桌面宽度下分为三档：「收窄」上限 1280px 并保留更宽边距，「标准」上限 1680px 并保留适度边距，「铺满」不设上限。" /></header>
           <p className="appearance-hint">侧栏宽度</p>
           <div className="appearance-segmented">{sidebarWidths.map(([value, label]) => <button className={customization.sidebarWidth === value ? 'is-selected' : ''} type="button" aria-pressed={customization.sidebarWidth === value} onClick={() => change({ sidebarWidth: value }, label)} key={value}>{label}</button>)}</div>
           <p className="appearance-hint">内容区最大宽度</p>

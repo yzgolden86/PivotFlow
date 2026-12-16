@@ -738,7 +738,8 @@ def detail_cases(runner):
             page.evaluate('path => { location.hash = path }', path)
             expect(page.locator(row).first).to_be_visible()
             opener = page.locator(row).first.locator('.resource-details-trigger')
-            expect(opener).to_contain_text('详情')
+            expect(opener).to_have_attribute('title', '查看详情')
+            expect(opener.locator('svg')).to_be_visible()
             opener.click()
             dialog = page.get_by_role('dialog', name=title, exact=True)
             expect(dialog).to_be_visible()
@@ -858,8 +859,8 @@ def detail_cases(runner):
         page.locator('.resource-details-trigger').first.click()
         dialog = page.get_by_role('dialog', name='渠道详情', exact=True)
         expect(dialog).to_be_visible()
-        fact = dialog.locator('.resource-detail-fact').filter(has=page.get_by_text('渠道冷却结束', exact=True))
-        expect(fact.locator('dd')).to_have_text('当前没有渠道冷却')
+        row = dialog.get_by_role('rowheader', name='渠道冷却结束', exact=True).locator('xpath=ancestor::tr[1]')
+        expect(row.locator('td')).to_have_text('当前没有渠道冷却')
     runner.case('channel-details-distinguish-absent-cooldown-from-unknown', absent_cooldown, path='/channels')
 
 

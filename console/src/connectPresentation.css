@@ -1,142 +1,8 @@
 .connect-page .connect-layout {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 14px;
-}
-
-.connect-page .connect-guide {
-  position: static;
-  overflow: hidden;
-}
-
-.connect-guide > summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 14px;
-  min-height: 50px;
-  padding: 10px 16px;
-  cursor: pointer;
-  list-style: none;
-}
-
-.connect-guide > summary::-webkit-details-marker {
-  display: none;
-}
-
-.connect-guide > summary:hover {
-  background: var(--surface-muted);
-}
-
-.connect-guide > summary:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: -2px;
-}
-
-.connect-guide > summary > svg {
-  color: var(--text-muted);
-  transition: transform 160ms ease;
-}
-
-.connect-guide[open] > summary > svg {
-  transform: rotate(180deg);
-}
-
-.connect-guide-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 5px 12px;
-  min-width: 0;
-}
-
-.connect-guide-summary strong {
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 650;
-  line-height: 1.5;
-}
-
-.connect-guide-body {
-  padding: 16px;
-  border-top: 1px solid var(--border);
-}
-
-.connect-page .connect-guide ol {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 20px;
-  padding: 0;
-}
-
-.connect-page .connect-guide li {
-  padding: 12px 0;
-}
-
-.connect-page .connect-guide li + li {
-  border-top: 0;
-}
-
-.connect-guide li header,
-.connect-guide-verification header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px 10px;
-}
-
-.connect-page .connect-guide h3,
-.connect-guide-verification h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.connect-step-status {
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--surface-muted);
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.6;
-}
-
-.connect-guide li.is-ready .connect-step-status,
-.connect-guide-verification.is-ready .connect-step-status {
-  background: var(--blue-soft);
-  color: var(--blue-text);
-}
-
-.connect-page .connect-guide li.is-ready .connect-step-number,
-.connect-guide-verification.is-ready .connect-step-number {
-  border-color: var(--blue);
-  background: var(--blue-soft);
-  color: var(--blue-text);
-}
-
-.connect-page .connect-guide li p {
-  margin-top: 5px;
-}
-
-.connect-page .connect-guide-note {
-  margin: 6px 0 14px;
-}
-
-.connect-guide-verification {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  gap: 11px;
-  padding: 14px;
-  border-top: 1px solid var(--border);
-  border-radius: 0 0 var(--radius-control) var(--radius-control);
-  background: var(--surface-muted);
-}
-
-.connect-guide-verification p {
-  margin: 6px 0 0;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.65;
 }
 
 .connect-page .connect-workspace {
@@ -303,27 +169,6 @@
 }
 
 @media (max-width: 600px) {
-  .connect-page .connect-guide ol {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .connect-guide > summary {
-    padding: 10px 12px;
-  }
-
-  .connect-guide-summary {
-    display: grid;
-    gap: 3px;
-  }
-
-  .connect-guide-body {
-    padding: 12px;
-  }
-
-  .connect-page .connect-guide li {
-    padding: 10px 0;
-  }
-
   .connect-page .connect-code {
     font-size: 12px;
   }
@@ -334,7 +179,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .connect-guide > summary > svg,
   .connect-permissions > summary svg {
     transition: none;
   }

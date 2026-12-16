@@ -63,9 +63,31 @@ def ready_payload(model='', client_protocol=''):
     if client_protocol:
         groups = [item for item in groups if item['client_protocol'] == client_protocol]
     if groups:
-        selected = groups[0]
-        payload = {key: value for key, value in selected.items() if key not in ('model', 'client_protocol')}
-        payload['unknown_requests'] = max(0, payload['requests'] - payload['known_requests'])
+        def total(key):
+            return sum(item[key] for item in groups)
+        payload = {
+            'requests': total('requests'),
+            'known_requests': total('known_requests'),
+            'unknown_requests': sum(max(0, item['requests'] - item['known_requests']) for item in groups),
+            'first_attempt_successes': total('first_attempt_successes'),
+            'first_attempt_failures': total('first_attempt_failures'),
+            'first_attempt_canceled': 0,
+            'first_attempt_no_upstream': total('first_attempt_no_upstream'),
+            'recovered_requests': total('recovered_requests'),
+            'final_successes': total('final_successes'),
+            'final_errors': total('final_errors'),
+            'final_canceled': total('final_canceled'),
+            'upstream_401': total('upstream_401'),
+            'upstream_429': total('upstream_429'),
+            'upstream_timeouts': total('upstream_timeouts'),
+            'cache_hits': total('cache_hits'),
+            'no_upstream_requests': total('no_upstream_requests'),
+            'latency': latency(
+                total('final_successes'),
+                sum(item['latency']['upstream_ttfb']['samples'] for item in groups),
+                total('final_successes'),
+            ),
+        }
     else:
         payload = {
             'requests': 0, 'known_requests': 0, 'unknown_requests': 0,

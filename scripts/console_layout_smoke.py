@@ -28,7 +28,7 @@ from ui_refinement_smoke import RefinementData, Runner, StaticHandler, cost_summ
 READ_PATHS = frozenset((
     '/dashboard/session', '/dashboard/summary', '/admin/verify',
     '/admin/dashboard', '/admin/runtime-metrics', '/admin/settings',
-    '/admin/routing/models', '/admin/routing/diagnostics', '/admin/auth-tokens',
+    '/admin/routing/models', '/admin/routing/diagnostics', '/admin/routing/policy', '/admin/auth-tokens',
     '/admin/sites', '/admin/site-inventory', '/admin/site-models',
     '/admin/site-channel-bindings', '/admin/site-pricing', '/admin/channels',
     '/admin/checkin-attempts', '/admin/site-tasks', '/admin/announcements',
@@ -47,7 +47,7 @@ RELATED = (
     ('dashboard', '/', '系统概览', '.dashboard-grid', '.data-panel'),
     ('accounts', '/accounts', '账号管理', '.account-records', '.account-records .record-row'),
     ('sites', '/sites', '站点管理', '.site-list', '.site-row'),
-    ('models', '/models', '模型', '.model-card-grid', '.model-card'),
+    ('models', '/models', '模型列表', '.model-card-grid', '.model-card'),
     ('announcements', '/announcements', '公告中心', '.announcement-list', '.announcement-row'),
 )
 
@@ -231,6 +231,15 @@ class LayoutData(RefinementData):
             dashboard = copy.deepcopy(fixtures.DASHBOARD)
             dashboard['cost_summary'] = cost_summary('complete')
             self.fulfill(route, dashboard)
+        elif path == '/admin/routing/policy':
+            self.calls.append(call)
+            model = query.get('model', [''])[0]
+            self.fulfill(route, {
+                'version': 1, 'model': model, 'canonical_model': model, 'revision': '0' * 64,
+                'policy': None,
+                'defaults': {'model': '', 'mode': 'shadow', 'preset': 'balanced',
+                             'min_samples': 20, 'hysteresis_percent': 10, 'weights': []},
+            })
         else:
             super().route(route)
 
@@ -503,7 +512,7 @@ def maintenance(runner, page, data):
     expect(notice).to_contain_text('结果待确认', timeout=6000)
     expect(button).to_be_disabled()
     notice.get_by_role('button', name='查看逐项操作结果', exact=True).click()
-    observe = page.get_by_role('button', name='重新观察原任务', exact=True)
+    observe = page.get_by_role('button', name='重新检查结果', exact=True)
     reachable(runner, observe, 'Unknown-task recovery')
     runner.photo(page, 'unknown-retained')
     data.task_status = 'success'
@@ -551,7 +560,7 @@ def checkin_blocker_recovery(runner, page, data):
     expect(notice).to_contain_text(f'账号 #{account_id}')
     expect(notice).to_contain_text(operation)
     notice.get_by_role('button', name='查看逐项操作结果', exact=True).click()
-    observe = page.get_by_role('button', name='重新观察原任务', exact=True)
+    observe = page.get_by_role('button', name='重新检查结果', exact=True)
     reachable(runner, observe, 'Origin-page scoped task recovery')
     runner.check(data.task_reads > 0, 'Cross-kind persisted task was read rather than locally invented')
     runner.check(not any(call['method'] != 'GET' for call in data.calls), 'Following blocker recovery issues only reads')
@@ -719,7 +728,8 @@ def health_interactive_details(runner, page, data):
     """A hover preview must become pinned before its nested history expands."""
     detail_button = page.locator('.health-card-details-trigger:visible').first
     expect(detail_button).to_be_visible()
-    expect(detail_button).to_have_text('查看详情')
+    expect(detail_button).to_have_attribute('title', '查看详情')
+    expect(detail_button.locator('svg')).to_be_visible()
     detail_button.hover()
     popover = page.locator('.health-card-details-popover')
     expect(popover).to_be_visible()

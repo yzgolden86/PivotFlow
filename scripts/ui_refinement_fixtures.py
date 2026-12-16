@@ -25,10 +25,11 @@ def runtime_metrics(issues=False):
                 'failed': 0, 'last_dropped_at': 0, 'operation': operation()}
 
     components = [
-        {'id': component, 'state': 'disabled' if component in ('log_replication', 'trace_replication', 'cache_sync', 'debug_cleanup', 'startup_recovery') else 'healthy',
-         'reason': 'not_hybrid' if component in ('log_replication', 'trace_replication', 'cache_sync', 'startup_recovery') else 'not_enabled' if component == 'debug_cleanup' else 'ready'}
+        {'id': component, 'state': 'disabled' if component in ('log_replication', 'trace_replication', 'hybrid_replication', 'cache_sync', 'debug_cleanup', 'startup_recovery') else 'healthy',
+         'reason': 'not_hybrid' if component in ('log_replication', 'trace_replication', 'hybrid_replication', 'cache_sync', 'startup_recovery') else 'not_enabled' if component == 'debug_cleanup' else 'ready'}
         for component in ('billing', 'request_history', 'logs', 'token_stats', 'log_replication',
-                          'trace_replication', 'cache_sync', 'log_cleanup', 'debug_cleanup', 'startup_recovery', 'websocket')
+                          'trace_replication', 'hybrid_replication', 'cache_sync', 'log_cleanup', 'debug_cleanup',
+                          'startup_recovery', 'websocket')
     ]
     metrics = {
         'started_at': now - 600_000, 'observed_at': now,
@@ -46,6 +47,10 @@ def runtime_metrics(issues=False):
             'debug_logs': {'enabled': False, 'mode': 'disabled', 'retention_days': 0,
                            'retention_minutes': 0, 'interval_ms': 120_000, 'next_run_at': 0,
                            'deleted': 0, 'operation': operation()},
+        },
+        'hybrid_replication': {
+            'enabled': False, 'gap_count': 0, 'oldest_missing_at': 0, 'outbox_pending': 0,
+            'durable_cursor_lane': '', 'settlement_separate': True, 'local_history_authority': False,
         },
         'storage': {'mode': 'sqlite', 'primary': 'sqlite', 'cache_may_be_stale': False,
                     'cache_sync': operation(), 'startup_recovery': None,
@@ -67,12 +72,13 @@ def runtime_metrics(issues=False):
         metrics['storage'].update(mode='hybrid', primary='mysql', cache_may_be_stale=True)
         metrics['storage']['log_replication'].update(enabled=True, capacity=128, failed=3)
         metrics['request_traces']['replication'] = copy.deepcopy(metrics['storage']['log_replication'])
+        metrics['hybrid_replication'].update(enabled=True)
         for component in components:
             if component['id'] == 'billing':
                 component.update(state='blocked', reason='billing_unpersisted')
             elif component['id'] == 'cache_sync':
                 component.update(state='warning', reason='cache_needs_reconcile')
-            elif component['id'] in ('log_replication', 'trace_replication'):
+            elif component['id'] in ('log_replication', 'trace_replication', 'hybrid_replication'):
                 component.update(state='healthy', reason='ready')
         metrics['health']['state'] = 'blocked'
     return metrics

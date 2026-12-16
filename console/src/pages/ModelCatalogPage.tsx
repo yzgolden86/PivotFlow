@@ -87,7 +87,7 @@ export default function ModelCatalogPage() {
       <label>供应商<select aria-label="供应商筛选" value={filters.provider || ''} onChange={(event) => chooseFilter({ provider: event.target.value })}><option value="">全部供应商</option>{list.data?.providers.map((provider) => <option key={provider} value={provider}>{provider}</option>)}</select></label>
       <label>能力<select aria-label="能力筛选" value={filters.capability || ''} onChange={(event) => chooseFilter({ capability: event.target.value })}><option value="">全部能力状态</option><option value="tools">已知工具调用</option><option value="structured_output">已知结构化输出</option><option value="reasoning">已知模型推理</option><option value="image">已知图像输入</option><option value="context">已知上下文</option></select></label>
       <label>价目<select aria-label="价格状态筛选" value={filters.pricing_status || ''} onChange={(event) => chooseFilter({ pricing_status: event.target.value })}><option value="">全部价格状态</option><option value="known">已知参考价</option><option value="unknown">价格未知</option><option value="stale">旧参考价</option><option value="conflict">来源冲突</option></select></label>
-      <label>来源<select aria-label="来源筛选" value={filters.source || ''} onChange={(event) => chooseFilter({ source: event.target.value })}><option value="">全部来源</option>{['models.dev', 'channel_configuration', 'cliproxy_static', 'manual_override'].map((source) => <option key={source} value={source}>{catalogSourceLabel(source)}</option>)}</select></label>
+      <label>来源<select aria-label="来源筛选" value={filters.source || ''} onChange={(event) => chooseFilter({ source: event.target.value })}><option value="">全部来源</option>{['builtin', 'models.dev', 'channel_configuration', 'cliproxy_static', 'manual_override'].map((source) => <option key={source} value={source}>{catalogSourceLabel(source)}</option>)}</select></label>
       <label className="model-facts-zero"><input type="checkbox" checked={filters.free_only || false} onChange={(event) => chooseFilter({ free_only: event.target.checked })} />仅零参考 token 价</label>
       <form className="model-facts-manual-entry" onSubmit={submitManualModel}>
         <label>添加仅人工记录<input aria-label="新增人工模型名" value={manualModelDraft} onChange={(event) => { setManualModelDraft(boundedRouteText(event.target.value, 512)); setManualModelError('') }} placeholder="输入完整模型名" aria-invalid={Boolean(manualModelError) || undefined} /></label>
@@ -122,7 +122,7 @@ export default function ModelCatalogPage() {
         {overrideNotice && <p className="model-facts-alert" role="status">{overrideNotice}</p>}
         {!list.data.items.length ? <div className="model-facts-empty"><EmptyState label="当前筛选没有模型资料" /><button className="secondary-button" type="button" onClick={() => { setFilters({}); setSearchDraft(''); setPage(1) }}>清除筛选</button></div> : <div className="model-facts-grid">{list.data.items.map((fact) => <ModelCatalogCard fact={fact} scope={scope} onEdit={setEditingModel} key={fact.model} />)}</div>}
         <Pagination label="模型资料分页" page={page} pageSize={PAGE_SIZE} total={list.data.total} onPage={setPage} />
-        <p className="model-facts-note">来源：{list.data.catalog_source || '未知'}。零参考价仅描述已知 token 价目；缓存写入、按次费用、站点倍率与实际账单需分别核对。</p>
+        <p className="model-facts-note">来源：{catalogSourceLabel(list.data.catalog_source || '') || '未知'}。零参考价仅描述已知 token 价目；缓存写入、按次费用、站点倍率与实际账单需分别核对。</p>
       </>}
     </section>
     {editingModel && <ModelCatalogOverrideEditor key={editingModel} model={editingModel} close={() => setEditingModel('')} saved={(message) => finishOverride(editingModel, message)} />}

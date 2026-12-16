@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'
 import { useLocation } from 'react-router-dom'
-import { ResourceListNavigationStore, resourceHistoryEntry, type ResourceListPosition, type ResourceListView } from './resourceListNavigation'
+import { ResourceListNavigationStore, resourceHistoryEntry, resourceViewForNewEntry, type ResourceListPosition, type ResourceListView } from './resourceListNavigation'
 
 let store: ResourceListNavigationStore | undefined
 function navigationStore() {
@@ -26,7 +26,7 @@ export function useResourceListNavigation<V extends ResourceListView>(resource: 
   let current = entry
   if (entry.key !== key) {
     const saved = cache.read(resource, key, defaults)
-    current = { key, ...(saved || { view: { ...entry.view, ...queryPatch }, scrollY: position.current.scrollY, handledTarget: '' }) }
+    current = { key, ...(saved || { view: resourceViewForNewEntry(resource, entry.view, defaults, queryPatch), scrollY: position.current.scrollY, handledTarget: '' }) }
     setEntry(current)
     position.current = { key, scrollY: current.scrollY, handledTarget: current.handledTarget, consumedIntents: current.consumedIntents || [], settled: false }
   }
