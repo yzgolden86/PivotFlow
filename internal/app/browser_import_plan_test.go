@@ -165,9 +165,9 @@ func TestBrowserImportPreviewCreateEnablesSub2APIRenewalWhenRefreshTokenExists(t
 	entry := browserImportEntryFixture()
 	entry["platform"], entry["credential_type"] = model.SitePlatformSub2API, model.CredentialTypeAccessToken
 	entry["credential"] = map[string]any{
-		"access_token": "synthetic-access",
+		"access_token":  "synthetic-access",
 		"refresh_token": "synthetic-refresh",
-		"expires_at": time.Now().Add(time.Hour).UnixMilli(),
+		"expires_at":    time.Now().Add(time.Hour).UnixMilli(),
 	}
 	preview, _ := browserImportPreviewAPI(t, s, browserImportPreviewInput(entry, "verify", 0), http.StatusOK)
 	if _, err := s.applyConfigPreview(context.Background(), preview.ID); err != nil {
