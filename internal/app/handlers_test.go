@@ -79,6 +79,25 @@ func TestRespondErrorWithData(t *testing.T) {
 	}
 }
 
+func TestRespondJSONReportsEncodingFailureInsteadOfEmptySuccess(t *testing.T) {
+	t.Parallel()
+
+	c, w := newTestContext(t, newRequest(http.MethodGet, "/", nil))
+
+	RespondJSON(c, http.StatusOK, map[string]any{"unsupported": make(chan int)})
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d, want %d", w.Code, http.StatusInternalServerError)
+	}
+	if w.Body.Len() == 0 {
+		t.Fatal("encoding failure returned an empty body")
+	}
+	got := mustParseAPIResponse[any](t, w.Body.Bytes())
+	if got.Success || got.Error == "" {
+		t.Fatalf("unexpected response: %+v", got)
+	}
+}
+
 func TestGetTimeRange_AllBranches(t *testing.T) {
 	t.Parallel()
 

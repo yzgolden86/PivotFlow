@@ -33,6 +33,7 @@ func (s *SQLStore) ClearSiteAccountSuspendMark(ctx context.Context, accountID in
 // Both directions run in one transaction: a half-applied cascade would leave
 // channels routing traffic to a site the user believes is off.
 func (s *SQLStore) CascadeSiteSuspend(ctx context.Context, siteID int64, enable bool) (int, int, error) {
+	nowMillis := siteNow()
 	nowUnix := timeToUnix(time.Now())
 
 	// Channels are reached through site_channel_bindings; the channels table has
@@ -89,7 +90,7 @@ func (s *SQLStore) CascadeSiteSuspend(ctx context.Context, siteID int64, enable 
 				WHERE ownership = 'projected' AND status = 'inactive'
 				  AND channel_id IN (SELECT id FROM channels WHERE suspended_by_site = 1)
 				  AND site_account_id IN (SELECT id FROM site_accounts WHERE site_id = ?)
-			`), nowUnix, siteID); err != nil {
+				`), nowMillis, siteID); err != nil {
 				return fmt.Errorf("preserve inactive projection intent: %w", err)
 			}
 		}
@@ -101,7 +102,7 @@ func (s *SQLStore) CascadeSiteSuspend(ctx context.Context, siteID int64, enable 
 		}
 		channelRows, _ = channelResult.RowsAffected()
 
-		accountResult, err := tx.ExecContext(ctx, s.q(accountSQL), nowUnix, siteID)
+		accountResult, err := tx.ExecContext(ctx, s.q(accountSQL), nowMillis, siteID)
 		if err != nil {
 			return fmt.Errorf("cascade accounts: %w", err)
 		}

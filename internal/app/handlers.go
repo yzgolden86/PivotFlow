@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/yzgolden86/PivotFlow/internal/model"
 
 	"github.com/gin-gonic/gin"
+	ginjson "github.com/gin-gonic/gin/codec/json"
 )
 
 // PaginationParams 通用分页参数结构
@@ -177,7 +179,7 @@ type APIResponse[T any] struct {
 
 // RespondJSON 发送成功的JSON响应
 func RespondJSON[T any](c *gin.Context, code int, data T) {
-	c.JSON(code, APIResponse[T]{
+	writeJSONResponse(c, code, APIResponse[T]{
 		Success: true,
 		Data:    data,
 	})
@@ -185,7 +187,7 @@ func RespondJSON[T any](c *gin.Context, code int, data T) {
 
 // RespondJSONWithCount 发送成功的JSON响应（带总数，用于分页等场景）
 func RespondJSONWithCount[T any](c *gin.Context, code int, data T, count int) {
-	c.JSON(code, APIResponse[T]{
+	writeJSONResponse(c, code, APIResponse[T]{
 		Success: true,
 		Data:    data,
 		Count:   count,
@@ -201,7 +203,7 @@ type PaginatedResponse[T any] struct {
 
 // RespondPaginated 发送分页 JSON 响应
 func RespondPaginated[T any](c *gin.Context, code int, data T, count int) {
-	c.JSON(code, PaginatedResponse[T]{
+	writeJSONResponse(c, code, PaginatedResponse[T]{
 		Success: true,
 		Data:    data,
 		Count:   count,
@@ -217,7 +219,7 @@ func RespondError(c *gin.Context, code int, err error) {
 		errMsg = "unknown error"
 	}
 
-	c.JSON(code, APIResponse[any]{
+	writeJSONResponse(c, code, APIResponse[any]{
 		Success: false,
 		Error:   errMsg,
 	})
@@ -225,7 +227,7 @@ func RespondError(c *gin.Context, code int, err error) {
 
 // RespondErrorMsg 发送错误消息响应
 func RespondErrorMsg(c *gin.Context, code int, message string) {
-	c.JSON(code, APIResponse[any]{
+	writeJSONResponse(c, code, APIResponse[any]{
 		Success: false,
 		Error:   message,
 	})
@@ -234,11 +236,24 @@ func RespondErrorMsg(c *gin.Context, code int, message string) {
 // RespondErrorWithData 发送错误响应（携带额外数据）
 // 适用场景：需要把错误上下文（例如批量导入summary）返回给前端展示。
 func RespondErrorWithData[T any](c *gin.Context, code int, message string, data T) {
-	c.JSON(code, APIResponse[T]{
+	writeJSONResponse(c, code, APIResponse[T]{
 		Success: false,
 		Error:   message,
 		Data:    data,
 	})
+}
+
+var responseEncodeFailureBody = []byte(`{"success":false,"data":null,"error":"服务响应编码失败","count":0}`)
+
+// writeJSONResponse 先完成 JSON 序列化，再写入状态码和响应体。
+// 避免序列化失败时状态码已经写成 200 而正文为空。
+func writeJSONResponse[T any](c *gin.Context, code int, payload T) {
+	encoded, err := ginjson.API.Marshal(payload)
+	if err != nil {
+		c.Data(http.StatusInternalServerError, "application/json; charset=utf-8", responseEncodeFailureBody)
+		return
+	}
+	c.Data(code, "application/json; charset=utf-8", encoded)
 }
 
 // ParseInt64Param 安全解析int64参数

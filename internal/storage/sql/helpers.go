@@ -185,8 +185,16 @@ func timeToUnix(t time.Time) int64 {
 	return t.Unix()
 }
 
-// unixToTime 将Unix时间戳转换为时间
+// unixTimeMillisThreshold 区分秒级与毫秒级时间戳。
+// 当前秒级时间戳约为 1.7e9，毫秒级约为 1.7e12；1e11 秒对应公元 5138 年，
+// 不会与任何正常秒级时间戳冲突。
+const unixTimeMillisThreshold int64 = 100_000_000_000
+
+// unixToTime 将Unix时间戳转换为时间，并兼容历史数据中误写入的毫秒时间戳。
 func unixToTime(ts int64) time.Time {
+	if ts >= unixTimeMillisThreshold {
+		return time.UnixMilli(ts)
+	}
 	return time.Unix(ts, 0)
 }
 

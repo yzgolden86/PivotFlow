@@ -11,14 +11,15 @@ import (
 )
 
 const (
-	channelModelsRedirectMigrationVersion  = "v1_channel_models_redirect"
-	channelModelsOrderRepairVersion        = "v2_channel_models_created_at_order"
-	structuredChannelURLsMigrationVersion  = "v4_structured_channel_urls"
-	clientProtocolBackfillMigrationVersion = "v5_logs_client_protocol_backfill"
-	modelFingerprintNameMaxRunes           = 191
-	defaultAntigravitySensitiveWords       = `["API","proxy","Claude","Anthropic"]`
-	previousAntigravitySensitiveWords      = `["API","proxy"]`
-	defaultLogAutoRefreshIntervalSeconds   = "5"
+	channelModelsRedirectMigrationVersion   = "v1_channel_models_redirect"
+	channelModelsOrderRepairVersion         = "v2_channel_models_created_at_order"
+	structuredChannelURLsMigrationVersion   = "v4_structured_channel_urls"
+	clientProtocolBackfillMigrationVersion  = "v5_logs_client_protocol_backfill"
+	channelTimestampSecondsMigrationVersion = "v6_channel_timestamp_seconds"
+	modelFingerprintNameMaxRunes            = 191
+	defaultAntigravitySensitiveWords        = `["API","proxy","Claude","Anthropic"]`
+	previousAntigravitySensitiveWords       = `["API","proxy"]`
+	defaultLogAutoRefreshIntervalSeconds    = "5"
 )
 
 // Dialect 数据库方言
@@ -428,6 +429,9 @@ func migrate(ctx context.Context, db *sql.DB, dialect Dialect) error {
 	// 必须等循环结束后执行（logs 在循环中先于 model_fingerprints 处理）。
 	if err := backfillLogsClientProtocol(ctx, db, dialect); err != nil {
 		return fmt.Errorf("backfill logs client_protocol: %w", err)
+	}
+	if err := repairChannelMillisecondTimestamps(ctx, db, dialect); err != nil {
+		return fmt.Errorf("repair channel millisecond timestamps: %w", err)
 	}
 
 	// 初始化默认配置

@@ -99,6 +99,40 @@ func backfillLogsClientProtocolBatches(ctx context.Context, db *sql.DB, dialect 
 	}
 }
 
+// repairChannelMillisecondTimestamps 修正历史版本在站点同步路径中误写入
+// channels 与 api_keys 的毫秒时间戳。这两张表统一使用秒级 Unix 时间戳，
+// 毫秒值会被当成秒解析成公元五万多年，进而导致 JSON 序列化失败。
+func repairChannelMillisecondTimestamps(ctx context.Context, db *sql.DB, dialect Dialect) error {
+	if hasMigration(ctx, db, channelTimestampSecondsMigrationVersion, dialect) {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin channel timestamp repair: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	const threshold int64 = 100_000_000_000
+	operator := "/"
+	if dialect == DialectMySQL {
+		operator = "DIV"
+	}
+	for _, table := range []string{"channels", "api_keys"} {
+		statement := fmt.Sprintf(`UPDATE %s
+			SET created_at = CASE WHEN created_at >= %d THEN created_at %s 1000 ELSE created_at END,
+			    updated_at = CASE WHEN updated_at >= %d THEN updated_at %s 1000 ELSE updated_at END
+			WHERE created_at >= %d OR updated_at >= %d`,
+			table, threshold, operator, threshold, operator, threshold, threshold)
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("repair %s millisecond timestamps: %w", table, err)
+		}
+	}
+	if err := recordMigrationTx(ctx, tx, channelTimestampSecondsMigrationVersion, dialect); err != nil {
+		return fmt.Errorf("record channel timestamp repair: %w", err)
+	}
+	return tx.Commit()
+}
+
 func migrateChannelURLsToStructuredJSON(ctx context.Context, db *sql.DB, dialect Dialect) error {
 	if hasMigration(ctx, db, structuredChannelURLsMigrationVersion, dialect) {
 		return nil

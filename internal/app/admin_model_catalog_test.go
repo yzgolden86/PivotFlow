@@ -334,3 +334,100 @@ func TestAdminModelCatalogMetadataDiagnosticsMatchAliasWildcardAndCachedKeyScope
 		})
 	}
 }
+
+func TestAdminModelCatalogServesModelsForLegacyMillisecondSiteProjection(t *testing.T) {
+	s, store, cleanup := setupAdminTestServer(t)
+	defer cleanup()
+	util.RestoreEmbeddedModelCatalog()
+	t.Cleanup(util.RestoreEmbeddedModelCatalog)
+	if err := util.InstallModelCatalog(&util.ModelCatalogSnapshot{
+		Version:   util.ModelCatalogSchemaVersion,
+		FetchedAt: time.Now().UTC(),
+		Models: []util.ModelCatalogEntry{{
+			ID:       "legacy-ms-model",
+			Provider: "openai",
+			Pricing:  util.ModelPricing{InputPrice: 1, OutputPrice: 2},
+		}},
+	}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	site, err := store.CreateSite(ctx, &model.Site{
+		Name:     "catalog-legacy-ms-site",
+		Platform: model.SitePlatformNewAPIFamily,
+		BaseURL:  "https://catalog-legacy-ms.example.com",
+		Enabled:  true,
+		Timezone: "Asia/Shanghai",
+	})
+	if err != nil {
+		t.Fatalf("create site: %v", err)
+	}
+	account, err := store.CreateSiteAccount(ctx, &model.SiteAccount{
+		SiteID:          site.ID,
+		Label:           "account",
+		CredentialType:  model.CredentialTypeAPIKey,
+		Enabled:         true,
+		Status:          model.SiteAccountStatusHealthy,
+		BalanceCurrency: "USD",
+	})
+	if err != nil {
+		t.Fatalf("create site account: %v", err)
+	}
+	projection, err := store.UpsertSiteProjection(ctx, model.SiteProjectionInput{
+		SiteAccountID: account.ID,
+		ProjectionKey: "key:legacy-ms",
+		Name:          "catalog-legacy-ms-channel",
+		BaseURL:       site.BaseURL,
+		Protocols:     []string{"openai"},
+		Models:        []string{"legacy-ms-model"},
+		APIKey:        "sk-catalog-legacy-ms",
+		Enabled:       true,
+		Force:         true,
+	})
+	if err != nil {
+		t.Fatalf("create projection: %v", err)
+	}
+	const observedUnix = int64(1700000123)
+	sqlStore, ok := store.(*sqlstore.SQLStore)
+	if !ok {
+		t.Fatalf("unexpected store type %T", store)
+	}
+	if _, err := sqlStore.ExecContext(ctx, "UPDATE channels SET created_at=?, updated_at=? WHERE id=?",
+		observedUnix*1000, observedUnix*1000, projection.Channel.ID); err != nil {
+		t.Fatalf("write legacy millisecond timestamps: %v", err)
+	}
+
+	g := modelRoutesTestEngine(t, s)
+	w := readModelRouteAPI(t, g, "/admin/model-catalog?limit=24&offset=0", http.StatusOK, nil)
+	if w.Body.Len() == 0 {
+		t.Fatal("model catalog returned an empty body")
+	}
+	var response struct {
+		Total int `json:"total"`
+		Items []struct {
+			Model   string `json:"model"`
+			Sources []struct {
+				Source     string    `json:"source"`
+				ObservedAt time.Time `json:"observed_at"`
+			} `json:"sources"`
+		} `json:"items"`
+	}
+	mustUnmarshalAPIResponseData(t, w.Body.Bytes(), &response)
+	if response.Total == 0 || len(response.Items) != 1 || response.Items[0].Model != "legacy-ms-model" {
+		t.Fatalf("unexpected catalog response: %s", w.Body.String())
+	}
+	wantObserved := time.Unix(observedUnix, 0).UTC()
+	foundChannelSource := false
+	for _, source := range response.Items[0].Sources {
+		if source.Source != "channel_configuration" {
+			continue
+		}
+		foundChannelSource = true
+		if !source.ObservedAt.Equal(wantObserved) {
+			t.Fatalf("channel_configuration observed_at=%s, want %s", source.ObservedAt, wantObserved)
+		}
+	}
+	if !foundChannelSource {
+		t.Fatalf("channel_configuration source missing: %s", w.Body.String())
+	}
+}

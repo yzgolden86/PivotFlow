@@ -132,7 +132,7 @@ func (s *SQLStore) ApplySiteOutcome(ctx context.Context, e model.SiteOutcome) er
 				return err
 			}
 			if r.AccountStatus == "expired" {
-				if _, err := s.execTx(ctx, tx, `UPDATE channels SET enabled=0,updated_at=?,config_revision=config_revision+1 WHERE enabled=1 AND id IN (SELECT channel_id FROM site_channel_bindings WHERE site_account_id=?) AND EXISTS (SELECT 1 FROM site_accounts WHERE id=? AND status='expired')`, e.OccurredAt, e.SiteAccountID, e.SiteAccountID); err != nil {
+				if _, err := s.execTx(ctx, tx, `UPDATE channels SET enabled=0,updated_at=?,config_revision=config_revision+1 WHERE enabled=1 AND id IN (SELECT channel_id FROM site_channel_bindings WHERE site_account_id=?) AND EXISTS (SELECT 1 FROM site_accounts WHERE id=? AND status='expired')`, time.UnixMilli(e.OccurredAt).Unix(), e.SiteAccountID, e.SiteAccountID); err != nil {
 					return err
 				}
 			}

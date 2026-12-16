@@ -337,6 +337,7 @@ func (s *SQLStore) UpdateSiteAccount(ctx context.Context, id int64, account *mod
 		return nil, errors.New("site account cannot be nil")
 	}
 	now := siteNow()
+	nowUnix := timeToUnix(time.Now())
 	err := s.WithTransaction(ctx, func(tx *sql.Tx) error {
 		if _, err := s.execTx(ctx, tx, `UPDATE site_accounts SET label=?, enabled=?, auto_checkin=?, auto_refresh=?, timezone=?, status=?, balance=?, balance_currency=?, balance_updated_at=?, last_refresh_at=?, last_refresh_status=?, consecutive_failures=?, last_checkin_at=?, last_checkin_status=?, last_error=?, updated_at=? WHERE id=? AND deleted_at=0`, account.Label, account.Enabled, account.AutoCheckin, account.AutoRefresh, account.Timezone, account.Status, account.Balance, account.BalanceCurrency, account.BalanceUpdatedAt, account.LastRefreshAt, account.LastRefreshStatus, account.ConsecutiveFailures, account.LastCheckinAt, account.LastCheckinStatus, account.LastError, now, id); err != nil {
 			return err
@@ -344,7 +345,7 @@ func (s *SQLStore) UpdateSiteAccount(ctx context.Context, id int64, account *mod
 		if account.Enabled && account.Status != model.SiteAccountStatusExpired && account.Status != model.SiteAccountStatusDisabled {
 			return nil
 		}
-		if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0, updated_at=?, config_revision=config_revision+1 WHERE enabled=1 AND id IN (SELECT channel_id FROM site_channel_bindings WHERE site_account_id=? AND channel_id IS NOT NULL)", now, id); err != nil {
+		if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0, updated_at=?, config_revision=config_revision+1 WHERE enabled=1 AND id IN (SELECT channel_id FROM site_channel_bindings WHERE site_account_id=? AND channel_id IS NOT NULL)", nowUnix, id); err != nil {
 			return err
 		}
 		// Account suspension is separate from upstream disappearance. Keep the
@@ -1346,6 +1347,7 @@ func (s *SQLStore) UpsertSiteProjection(ctx context.Context, input model.SitePro
 	emptyModels := len(input.Models) == 0
 	input.SourceHash = model.SiteProjectionSourceHash(input.BaseURL, input.Protocols, input.Models, input.APIKey, input.Enabled)
 	now := siteNow()
+	nowUnix := timeToUnix(time.Now())
 	channelName := strings.TrimSpace(input.Name)
 	if channelName == "" {
 		channelName = fmt.Sprintf("site/account/%d/%s", input.SiteAccountID, input.ProjectionKey)
@@ -1412,7 +1414,7 @@ func (s *SQLStore) UpsertSiteProjection(ctx context.Context, input model.SitePro
 			if err := s.saveModelEntriesTx(ctx, tx, channel.ID, nil); err != nil {
 				return err
 			}
-			if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,suspended_by_site=0,updated_at=?,config_revision=config_revision+1 WHERE id=?", now, channel.ID); err != nil {
+			if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,suspended_by_site=0,updated_at=?,config_revision=config_revision+1 WHERE id=?", nowUnix, channel.ID); err != nil {
 				return err
 			}
 			if _, err := s.execTx(ctx, tx, "UPDATE site_channel_bindings SET status='inactive',last_sync_status='success',last_sync_error=?,updated_at=? WHERE id=? AND ownership='projected'", marker, now, binding.ID); err != nil {
@@ -1436,7 +1438,7 @@ func (s *SQLStore) UpsertSiteProjection(ctx context.Context, input model.SitePro
 				if !accountEnabled || !siteEnabled {
 					// Supply returning while the account is blocked must neither
 					// enable routing nor consume the pending restoration marker.
-					if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,updated_at=?,config_revision=config_revision+1 WHERE id=? AND enabled=1", now, channel.ID); err != nil {
+					if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,updated_at=?,config_revision=config_revision+1 WHERE id=? AND enabled=1", nowUnix, channel.ID); err != nil {
 						return err
 					}
 					action = "preserved"
@@ -1486,11 +1488,11 @@ func (s *SQLStore) UpsertSiteProjection(ctx context.Context, input model.SitePro
 		if channel.ID > 0 {
 			if input.Force {
 				channel.Name = s.uniqueProjectionChannelNameTx(ctx, tx, channel.Name, input.SiteAccountID, input.ProjectionKey, channel.ID)
-				if _, err := s.execTx(ctx, tx, `UPDATE channels SET name=?,url=?,auth_type=?,enabled=?,protocol_transform_mode=?,updated_at=?,config_revision=config_revision+1 WHERE id=?`, channel.Name, channel.URLs, channel.AuthType, channel.Enabled, channel.ProtocolTransformMode, now, channel.ID); err != nil {
+				if _, err := s.execTx(ctx, tx, `UPDATE channels SET name=?,url=?,auth_type=?,enabled=?,protocol_transform_mode=?,updated_at=?,config_revision=config_revision+1 WHERE id=?`, channel.Name, channel.URLs, channel.AuthType, channel.Enabled, channel.ProtocolTransformMode, nowUnix, channel.ID); err != nil {
 					return err
 				}
 			} else {
-				if _, err := s.execTx(ctx, tx, `UPDATE channels SET url=?,auth_type=?,enabled=?,protocol_transform_mode=?,updated_at=?,config_revision=config_revision+1 WHERE id=?`, channel.URLs, channel.AuthType, channel.Enabled, channel.ProtocolTransformMode, now, channel.ID); err != nil {
+				if _, err := s.execTx(ctx, tx, `UPDATE channels SET url=?,auth_type=?,enabled=?,protocol_transform_mode=?,updated_at=?,config_revision=config_revision+1 WHERE id=?`, channel.URLs, channel.AuthType, channel.Enabled, channel.ProtocolTransformMode, nowUnix, channel.ID); err != nil {
 					return err
 				}
 			}
@@ -1506,7 +1508,7 @@ func (s *SQLStore) UpsertSiteProjection(ctx context.Context, input model.SitePro
 			// Keep the user-facing name and append a stable key identity only when
 			// another channel already owns the requested name.
 			channel.Name = s.uniqueProjectionChannelNameTx(ctx, tx, channel.Name, input.SiteAccountID, input.ProjectionKey)
-			id, err := s.insertID(ctx, tx, "channels", "name,url,priority,rpm_limit,max_concurrency,auth_type,oauth_credential,websockets,protocol_transform_mode,enabled,scheduled_check_enabled,scheduled_check_model,daily_cost_limit,cost_multiplier,custom_request_rules,cooldown_detection_rules,proxy_url,available_time_start,available_time_end,retry_other_keys_on_failure,created_at,updated_at", []any{channel.Name, channel.URLs, 0, 0, 0, channel.AuthType, "", false, channel.ProtocolTransformMode, channel.Enabled, false, "", 0, 1, nil, nil, "", "", "", false, now, now})
+			id, err := s.insertID(ctx, tx, "channels", "name,url,priority,rpm_limit,max_concurrency,auth_type,oauth_credential,websockets,protocol_transform_mode,enabled,scheduled_check_enabled,scheduled_check_model,daily_cost_limit,cost_multiplier,custom_request_rules,cooldown_detection_rules,proxy_url,available_time_start,available_time_end,retry_other_keys_on_failure,created_at,updated_at", []any{channel.Name, channel.URLs, 0, 0, 0, channel.AuthType, "", false, channel.ProtocolTransformMode, channel.Enabled, false, "", 0, 1, nil, nil, "", "", "", false, nowUnix, nowUnix})
 			if err != nil {
 				return err
 			}
@@ -1588,7 +1590,8 @@ func (s *SQLStore) execAPIKeyTx(ctx context.Context, tx *sql.Tx, channelID int64
 	if err != nil {
 		return fmt.Errorf("encrypt projected channel API key: %w", err)
 	}
-	_, err = s.execTx(ctx, tx, `INSERT INTO api_keys(channel_id,key_index,api_key,note,key_strategy,cooldown_until,cooldown_duration_ms,disabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, channelID, 0, storedAPIKey, "projected", model.KeyStrategySequential, 0, 0, false, siteNow(), siteNow())
+	nowUnix := timeToUnix(time.Now())
+	_, err = s.execTx(ctx, tx, `INSERT INTO api_keys(channel_id,key_index,api_key,note,key_strategy,cooldown_until,cooldown_duration_ms,disabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, channelID, 0, storedAPIKey, "projected", model.KeyStrategySequential, 0, 0, false, nowUnix, nowUnix)
 	return err
 }
 
@@ -1619,6 +1622,7 @@ func (s *SQLStore) DeactivateSiteProjectionsExcept(ctx context.Context, siteAcco
 			return err
 		}
 		now := siteNow()
+		nowUnix := timeToUnix(time.Now())
 		for _, v := range items {
 			if v.ownership != "projected" {
 				continue
@@ -1652,7 +1656,7 @@ func (s *SQLStore) DeactivateSiteProjectionsExcept(ctx context.Context, siteAcco
 				if err := s.saveModelEntriesTx(ctx, tx, v.channelID, nil); err != nil {
 					return err
 				}
-				if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,suspended_by_site=0,updated_at=?,config_revision=config_revision+1 WHERE id=?", now, v.channelID); err != nil {
+				if _, err := s.execTx(ctx, tx, "UPDATE channels SET enabled=0,suspended_by_site=0,updated_at=?,config_revision=config_revision+1 WHERE id=?", nowUnix, v.channelID); err != nil {
 					return err
 				}
 				if _, err := s.execTx(ctx, tx, "UPDATE site_channel_bindings SET status='inactive',last_sync_status='success',last_sync_error=?,updated_at=? WHERE id=?", marker, now, v.id); err != nil {
