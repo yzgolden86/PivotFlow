@@ -13,7 +13,7 @@ func TestSub2APICredentialLifecycleKeyDiscoveryPreservesErrors(t *testing.T) {
 	for _, item := range []struct {
 		status int
 		code   string
-	}{{401, CodeExpired}, {429, CodeRateLimited}, {500, CodeRequestFailed}, {503, CodeRateLimited}} {
+	}{{401, CodeExpired}, {403, CodeRoutingKeyUnavailable}, {429, CodeRateLimited}, {500, CodeRequestFailed}, {503, CodeRateLimited}} {
 		t.Run(strconv.Itoa(item.status), func(t *testing.T) {
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

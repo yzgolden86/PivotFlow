@@ -108,6 +108,47 @@ func TestHandleListChannels(t *testing.T) {
 	}
 }
 
+func TestHandleListChannelsDefaultPrioritySortUsesNewestFirstForTies(t *testing.T) {
+	server, store, cleanup := setupAdminTestServer(t)
+	defer cleanup()
+	ctx := context.Background()
+	createdAt := time.Date(2026, time.December, 16, 8, 0, 0, 0, time.UTC)
+	channels := []*model.Config{
+		{Name: "older", Priority: 10, CreatedAt: model.JSONTime{Time: createdAt.Add(-time.Hour)}, URLs: model.ChannelURLs{{URL: "https://older.example"}}},
+		{Name: "newer", Priority: 10, CreatedAt: model.JSONTime{Time: createdAt}, URLs: model.ChannelURLs{{URL: "https://newer.example"}}},
+		{Name: "lower-priority-newest", Priority: 9, CreatedAt: model.JSONTime{Time: createdAt.Add(time.Hour)}, URLs: model.ChannelURLs{{URL: "https://lower.example"}}},
+	}
+	for _, channel := range channels {
+		if _, err := store.CreateConfig(ctx, channel); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	request, response := newTestContext(t, newRequest(http.MethodGet, "/admin/channels?limit=50&offset=0", nil))
+	server.handleListChannels(request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200", response.Code)
+	}
+	var result struct {
+		Data []ChannelWithCooldown `json:"data"`
+	}
+	mustUnmarshalJSON(t, response.Body.Bytes(), &result)
+	want := []string{"newer", "older", "lower-priority-newest"}
+	for index, channel := range result.Data {
+		if channel.Name != want[index] {
+			t.Fatalf("channel order = %v, want %v", channelSortTestNames(result.Data), want)
+		}
+	}
+}
+
+func channelSortTestNames(channels []ChannelWithCooldown) []string {
+	names := make([]string, len(channels))
+	for index, channel := range channels {
+		names[index] = channel.Name
+	}
+	return names
+}
+
 func TestHandleListChannelsEnabledCountStableAcrossPages(t *testing.T) {
 	server, store, cleanup := setupAdminTestServer(t)
 	defer cleanup()

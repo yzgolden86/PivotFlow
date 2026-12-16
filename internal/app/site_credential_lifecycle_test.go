@@ -27,6 +27,7 @@ type credentialLifecycleProbe struct {
 	rejectOld                                    bool
 	rejectNew                                    bool
 	oldProfileStatus                             int
+	keyStatus                                    int
 	consumed                                     atomic.Bool
 	refreshCalls, accepted, rejected             atomic.Int32
 	oldReads, newReads, keyReads, unexpected     atomic.Int32
@@ -97,6 +98,11 @@ func (p *credentialLifecycleProbe) serve(w http.ResponseWriter, r *http.Request)
 		if r.Header.Get("Authorization") != "Bearer "+p.newAccess {
 			p.unexpected.Add(1)
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if p.keyStatus != 0 {
+			w.WriteHeader(p.keyStatus)
+			_, _ = w.Write([]byte(`{"code":403,"message":"forbidden"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"id":1,"name":"synthetic","key":"synthetic-routing-key","status":"active"}]}}`))
@@ -205,6 +211,57 @@ func TestCredentialLifecycleVerifyIsReadOnly(t *testing.T) {
 	rotated, err := service.credentials(afterSave)
 	if err != nil || rotated.AccessToken != probe.newAccess || rotated.RefreshToken != probe.newRefresh || probe.unexpected.Load() != 0 {
 		t.Fatal("save did not retain the synthetic replacement pair")
+	}
+}
+
+func TestCredentialLifecycleSaveSucceedsWhenKeyListIsForbidden(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	expiry := time.Now().Add(time.Minute)
+	probe := &credentialLifecycleProbe{
+		oldAccess: credentialLifecycleJWT(t, expiry), newAccess: credentialLifecycleJWT(t, time.Now().Add(time.Hour)),
+		oldRefresh: "synthetic-refresh-before", newRefresh: "synthetic-refresh-after",
+		keyStatus: http.StatusForbidden,
+	}
+	service, _, account := credentialLifecycleFixture(t, ctx, probe, expiry.UnixMilli())
+	router := gin.New()
+	router.POST("/admin/site-accounts/:id/credential/verify", service.handleSiteAccountCredentialVerify)
+	router.PATCH("/admin/site-accounts/:id", service.handleSiteAccountByID)
+	path := "/admin/site-accounts/" + strconv.FormatInt(account.ID, 10)
+	payload := map[string]any{"credential_type": model.CredentialTypeAccessToken, "credential": map[string]any{
+		"access_token": probe.oldAccess, "expires_at": expiry.UnixMilli(),
+	}}
+	verified := httptest.NewRecorder()
+	router.ServeHTTP(verified, newJSONRequest(t, http.MethodPost, path+"/credential/verify", payload).WithContext(ctx))
+	if verified.Code != http.StatusOK || probe.keyReads.Load() != 0 {
+		t.Fatalf("verify should remain read-only: status=%d key_reads=%d", verified.Code, probe.keyReads.Load())
+	}
+	var verification struct {
+		Data struct {
+			Generation string `json:"credential_generation"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(verified.Body.Bytes(), &verification) != nil || verification.Data.Generation == "" {
+		t.Fatal("verify did not return a credential generation")
+	}
+	payload["credential_generation"] = verification.Data.Generation
+	saved := httptest.NewRecorder()
+	router.ServeHTTP(saved, newJSONRequest(t, http.MethodPatch, path, payload).WithContext(ctx))
+	if saved.Code != http.StatusOK || probe.refreshCalls.Load() != 1 || probe.keyReads.Load() != 1 {
+		t.Fatalf("verified credential could not be saved with forbidden key list: status=%d refresh_requests=%d key_reads=%d", saved.Code, probe.refreshCalls.Load(), probe.keyReads.Load())
+	}
+	stored, err := service.store.GetSiteAccount(ctx, account.ID)
+	if err != nil {
+		t.Fatal("could not inspect saved synthetic account")
+	}
+	creds, err := service.credentials(stored)
+	if err != nil || creds.AccessToken != probe.newAccess || creds.RefreshToken != probe.newRefresh {
+		t.Fatal("save did not retain the verified replacement pair")
+	}
+	for _, material := range []string{probe.oldAccess, probe.newAccess, probe.oldRefresh, probe.newRefresh} {
+		if strings.Contains(saved.Body.String(), material) {
+			t.Fatal("save response unexpectedly exposed synthetic credential material")
+		}
 	}
 }
 

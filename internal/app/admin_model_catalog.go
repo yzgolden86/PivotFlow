@@ -83,7 +83,7 @@ func (s *Server) HandleModelCatalog(c *gin.Context) {
 		return
 	}
 	capability, source := c.Query("capability"), c.Query("source")
-	if !validCatalogFilter(pricingStatus, "known", "stale", "unknown", "conflict") || !validCatalogFilter(capability, "tools", "structured_output", "reasoning", "image", "context") || !validCatalogFilter(source, "models.dev", "channel_configuration", "cliproxy_static", "manual_override") {
+	if !validCatalogFilter(pricingStatus, "known", "stale", "unknown", "conflict") || !validCatalogFilter(capability, "tools", "structured_output", "reasoning", "image", "context") || !validCatalogFilter(source, util.ModelCatalogEmbeddedSource, "models.dev", "channel_configuration", "cliproxy_static", "manual_override") {
 		RespondErrorMsg(c, 400, "invalid catalog filter")
 		return
 	}
@@ -193,11 +193,12 @@ func (s *Server) modelCatalogFacts(c *gin.Context, now time.Time) ([]model.Model
 		aliases = index.groups
 	}
 	facts := ProjectModelCatalog(ModelCatalogProjectionInput{
-		Now:       now,
-		Official:  catalog.Models,
-		FetchedAt: catalog.FetchedAt,
-		Observed:  observed,
-		Aliases:   aliases,
+		Now:            now,
+		Official:       catalog.Models,
+		OfficialSource: catalog.Source,
+		FetchedAt:      catalog.FetchedAt,
+		Observed:       observed,
+		Aliases:        aliases,
 	})
 	overrides, err := storage.ReadModelCatalogOverrides(c.Request.Context(), s.store)
 	if err != nil {

@@ -205,6 +205,25 @@ func TestModelCatalogInstallIsImmutable(t *testing.T) {
 	}
 }
 
+func TestCurrentModelCatalogFallsBackToEmbeddedPricing(t *testing.T) {
+	util.RestoreEmbeddedModelCatalog()
+	t.Cleanup(util.RestoreEmbeddedModelCatalog)
+
+	snapshot := util.CurrentModelCatalogSnapshot()
+	if snapshot.Source != util.ModelCatalogEmbeddedSource || len(snapshot.Models) == 0 {
+		t.Fatalf("embedded fallback snapshot = source %q, models %d", snapshot.Source, len(snapshot.Models))
+	}
+	entry, ok := snapshot.Model("claude-sonnet-4-6")
+	if !ok || entry.Provider != "anthropic" || entry.Pricing.InputPrice != 3 || entry.Pricing.OutputPrice != 15 {
+		t.Fatalf("embedded model = %#v, found %v", entry, ok)
+	}
+	entries := util.CurrentModelCatalogEntries()
+	entries[0].Pricing.InputPrice = 999
+	if again := util.CurrentModelCatalogEntries(); again[0].Pricing.InputPrice == 999 {
+		t.Fatal("embedded fallback entries aliased shared state")
+	}
+}
+
 func validModelsDevFixture(t *testing.T, targetProvider, targetID string, override map[string]any) []byte {
 	t.Helper()
 	providers := validModelsDevProviders()

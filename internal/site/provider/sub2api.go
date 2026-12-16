@@ -332,6 +332,16 @@ func (p *Sub2API) ListRoutingKeys(ctx context.Context, req AccountRequest) ([]Ro
 	for _, endpoint := range []string{"/api/v1/keys?page=1&page_size=100", "/api/v1/api-keys?page=1&page_size=100", "/api/v1/keys", "/api/v1/api-keys"} {
 		data, err := p.requestData(ctx, req, http.MethodGet, endpoint)
 		if err != nil {
+			// /auth/me can accept the credential while the deployment forbids
+			// listing management keys. Keep that permission failure distinct
+			// from an expired session so credential repair can still succeed.
+			if ErrorCode(err) == CodeExpired && ErrorStatusCode(err) == http.StatusForbidden {
+				return nil, &Error{
+					Code:       CodeRoutingKeyUnavailable,
+					StatusCode: http.StatusForbidden,
+					Message:    "Sub2API key list permission is unavailable",
+				}
+			}
 			// Only an unavailable endpoint permits compatibility fallback. Preserve
 			// authentication, rate-limit and transport errors for bounded recovery.
 			if ErrorCode(err) != CodeUnsupported {

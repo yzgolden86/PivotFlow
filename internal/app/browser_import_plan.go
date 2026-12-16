@@ -267,6 +267,12 @@ func browserImportRetainOmittedCredential(entry browserImportEntry, oldKind stri
 	return credential
 }
 
+func browserImportCreateAutoRefresh(platform, credentialType string, credential provider.Credentials) bool {
+	return platform == model.SitePlatformSub2API &&
+		credentialType == model.CredentialTypeAccessToken &&
+		strings.TrimSpace(credential.RefreshToken) != ""
+}
+
 func browserImportSameCredential(oldKind string, old provider.Credentials, newKind string, next provider.Credentials) bool {
 	return oldKind == newKind && browserImportPrimaryCredential(oldKind, old) == browserImportPrimaryCredential(newKind, next) && old.RefreshToken == next.RefreshToken && old.EffectiveExpiresAt() == next.EffectiveExpiresAt()
 }
@@ -433,7 +439,7 @@ func (s *Server) applyBrowserImportPlan(ctx context.Context, plan browserImportP
 			return previewFailure("", "credential_locked")
 		}
 		if plan.action == "create" {
-			account, err := txStore.CreateSiteAccount(txCtx, &model.SiteAccount{SiteID: siteID, Label: plan.accountLabel, CredentialType: plan.credentialType, CredentialCiphertext: sealed, CredentialKeyVersion: s.siteControl.cipher.Version(), Enabled: false, AutoCheckin: false, AutoRefresh: false, Timezone: "Asia/Shanghai", Status: model.SiteAccountStatusUnknown, LastRefreshStatus: "unknown", LastCheckinStatus: "unknown"})
+			account, err := txStore.CreateSiteAccount(txCtx, &model.SiteAccount{SiteID: siteID, Label: plan.accountLabel, CredentialType: plan.credentialType, CredentialCiphertext: sealed, CredentialKeyVersion: s.siteControl.cipher.Version(), Enabled: false, AutoCheckin: false, AutoRefresh: browserImportCreateAutoRefresh(plan.site.Platform, plan.credentialType, plan.credential), Timezone: "Asia/Shanghai", Status: model.SiteAccountStatusUnknown, LastRefreshStatus: "unknown", LastCheckinStatus: "unknown"})
 			if err != nil {
 				return previewFailure("accounts[0]", "apply_failed")
 			}

@@ -797,8 +797,11 @@ func (s *siteControlService) prepareAccountCredential(ctx context.Context, site 
 			keyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			keys, keyErr := keyProvider.ListRoutingKeys(keyCtx, provider.AccountRequest{BaseURL: site.BaseURL, ProxyURL: siteProxyURL(site), Credentials: credentials})
 			cancel()
-			if keyErr != nil && provider.ErrorCode(keyErr) != provider.CodeUnsupported {
-				return "", provider.Credentials{}, keyErr
+			if keyErr != nil {
+				code := provider.ErrorCode(keyErr)
+				if code != provider.CodeUnsupported && code != provider.CodeRoutingKeyUnavailable {
+					return "", provider.Credentials{}, keyErr
+				}
 			}
 			if keyErr == nil {
 				for _, item := range keys {

@@ -13,6 +13,11 @@ import (
 // ModelCatalogSchemaVersion 是持久化归一化目录的版本。
 const ModelCatalogSchemaVersion = 1
 
+// ModelCatalogEmbeddedSource identifies the compiled-in price table used when
+// no remote snapshot or validated cache is available. It keeps the catalog
+// useful on offline, first-run and temporarily blocked installations.
+const ModelCatalogEmbeddedSource = "builtin"
+
 // ModelsDevOfficialProviders 是允许覆盖内置官方价格的 models.dev provider。
 var ModelsDevOfficialProviders = []string{
 	"openai", "anthropic", "google", "xai", "deepseek", "alibaba",
@@ -306,6 +311,69 @@ func (s *ModelCatalogSnapshot) Model(id string) (ModelCatalogEntry, bool) {
 	return ModelCatalogEntry{}, false
 }
 
+var embeddedCatalogEntries = buildEmbeddedCatalogEntries()
+
+func buildEmbeddedCatalogEntries() []ModelCatalogEntry {
+	entries := make([]ModelCatalogEntry, 0, len(basePricing))
+	for id, pricing := range basePricing {
+		entries = append(entries, ModelCatalogEntry{
+			ID:       id,
+			Provider: embeddedCatalogProvider(id),
+			Pricing:  cloneModelPricing(pricing),
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	return entries
+}
+
+func embeddedCatalogProvider(id string) string {
+	id = strings.ToLower(strings.TrimSpace(id))
+	switch {
+	case strings.HasPrefix(id, "claude"):
+		return "anthropic"
+	case strings.HasPrefix(id, "gpt"), strings.HasPrefix(id, "o1"), strings.HasPrefix(id, "o3"),
+		strings.HasPrefix(id, "o4"), strings.HasPrefix(id, "codex"), strings.HasPrefix(id, "text-embedding"),
+		strings.HasPrefix(id, "dall-e"), strings.HasPrefix(id, "whisper"), strings.HasPrefix(id, "tts"),
+		strings.HasPrefix(id, "sora"):
+		return "openai"
+	case strings.HasPrefix(id, "gemini"), strings.HasPrefix(id, "imagen"), strings.HasPrefix(id, "veo"):
+		return "google"
+	case strings.HasPrefix(id, "grok"):
+		return "xai"
+	case strings.HasPrefix(id, "deepseek"):
+		return "deepseek"
+	case strings.HasPrefix(id, "qwen"), strings.HasPrefix(id, "qwq"):
+		return "alibaba"
+	case strings.HasPrefix(id, "glm"):
+		return "zai"
+	case strings.HasPrefix(id, "minimax"):
+		return "minimax"
+	case strings.HasPrefix(id, "kimi"), strings.HasPrefix(id, "moonshot"):
+		return "moonshotai"
+	case strings.HasPrefix(id, "mimo"), strings.HasPrefix(id, "mi-"):
+		return "xiaomi"
+	case strings.HasPrefix(id, "mistral"), strings.HasPrefix(id, "codestral"),
+		strings.HasPrefix(id, "devstral"), strings.HasPrefix(id, "pixtral"),
+		strings.HasPrefix(id, "ministral"), strings.HasPrefix(id, "voxtral"),
+		strings.HasPrefix(id, "magistral"):
+		return "mistral"
+	default:
+		return ""
+	}
+}
+
+func embeddedModelCatalogSnapshot() *ModelCatalogSnapshot {
+	entries := make([]ModelCatalogEntry, 0, len(embeddedCatalogEntries))
+	for _, entry := range embeddedCatalogEntries {
+		entries = append(entries, cloneModelCatalogEntry(entry))
+	}
+	return &ModelCatalogSnapshot{
+		Version: ModelCatalogSchemaVersion,
+		Source:  ModelCatalogEmbeddedSource,
+		Models:  entries,
+	}
+}
+
 func cloneModelCatalogEntry(entry ModelCatalogEntry) ModelCatalogEntry {
 	entry.InputModalities = append([]string(nil), entry.InputModalities...)
 	entry.OutputModalities = append([]string(nil), entry.OutputModalities...)
@@ -439,6 +507,19 @@ func CurrentModelCatalogSummary() ModelCatalogSummary {
 	if snapshot == nil {
 		return ModelCatalogSummary{}
 	}
+	if len(snapshot.metadata) == 0 {
+		providers := make(map[string]struct{}, len(embeddedCatalogEntries))
+		for _, entry := range embeddedCatalogEntries {
+			if entry.Provider != "" {
+				providers[entry.Provider] = struct{}{}
+			}
+		}
+		return ModelCatalogSummary{
+			Source:        ModelCatalogEmbeddedSource,
+			ModelCount:    len(embeddedCatalogEntries),
+			ProviderCount: len(providers),
+		}
+	}
 
 	providers := make(map[string]struct{}, len(snapshot.metadata))
 	for _, entry := range snapshot.metadata {
@@ -454,9 +535,9 @@ func CurrentModelCatalogSummary() ModelCatalogSummary {
 	}
 }
 
-// CurrentModelCatalogEntries returns a defensive copy of the currently
-// installed remote catalog entries. Embedded pricing remains an internal
-// calculation fallback and is not exposed as a remote catalog fact.
+// CurrentModelCatalogEntries returns a defensive copy of the installed remote
+// catalog. Without a remote snapshot it exposes the compiled-in price table so
+// the catalog remains usable offline and on a first run.
 func CurrentModelCatalogEntries() []ModelCatalogEntry {
 	return CurrentModelCatalogSnapshot().Models
 }
@@ -464,7 +545,7 @@ func CurrentModelCatalogEntries() []ModelCatalogEntry {
 func CurrentModelCatalogSnapshot() *ModelCatalogSnapshot {
 	snapshot := activeModelPricing.Load()
 	if snapshot == nil || len(snapshot.metadata) == 0 {
-		return &ModelCatalogSnapshot{Version: ModelCatalogSchemaVersion, Models: []ModelCatalogEntry{}}
+		return embeddedModelCatalogSnapshot()
 	}
 	entries := make([]ModelCatalogEntry, 0, len(snapshot.metadata))
 	for _, entry := range snapshot.metadata {

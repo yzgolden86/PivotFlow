@@ -152,6 +152,64 @@ func TestAdminModelCatalogListsFactsWithPaginationAndSearch(t *testing.T) {
 	}
 }
 
+func TestAdminModelCatalogServesEmbeddedEntriesWithoutRemoteSnapshot(t *testing.T) {
+	s, _, cleanup := setupAdminTestServer(t)
+	defer cleanup()
+	util.RestoreEmbeddedModelCatalog()
+	t.Cleanup(util.RestoreEmbeddedModelCatalog)
+
+	g := modelRoutesTestEngine(t, s)
+	w := readModelRouteAPI(t, g, "/admin/model-catalog?limit=5&source=builtin", http.StatusOK, nil)
+	var response struct {
+		Total         int                      `json:"total"`
+		CatalogSource string                   `json:"catalog_source"`
+		Items         []model.ModelCatalogFact `json:"items"`
+	}
+	mustUnmarshalAPIResponseData(t, w.Body.Bytes(), &response)
+	if response.Total == 0 || len(response.Items) == 0 || response.CatalogSource != util.ModelCatalogEmbeddedSource {
+		t.Fatalf("embedded catalog fallback = %+v", response)
+	}
+	for _, fact := range response.Items {
+		if fact.Pricing.Status != model.CatalogFieldKnown {
+			t.Fatalf("embedded model %q lost pricing: %+v", fact.Model, fact.Pricing)
+		}
+		if len(fact.Sources) == 0 || fact.Sources[0].Source != util.ModelCatalogEmbeddedSource {
+			t.Fatalf("embedded model %q has wrong sources: %+v", fact.Model, fact.Sources)
+		}
+	}
+}
+
+func TestAdminModelCatalogTreatsCachedSnapshotAsModelsDevEvidence(t *testing.T) {
+	s, _, cleanup := setupAdminTestServer(t)
+	defer cleanup()
+	util.RestoreEmbeddedModelCatalog()
+	t.Cleanup(util.RestoreEmbeddedModelCatalog)
+	if err := util.InstallModelCatalog(&util.ModelCatalogSnapshot{
+		Version:   util.ModelCatalogSchemaVersion,
+		FetchedAt: time.Now().UTC(),
+		Models: []util.ModelCatalogEntry{
+			{ID: "cached-source-model", Provider: "openai", Pricing: util.ModelPricing{InputPrice: 1, OutputPrice: 2}},
+		},
+	}, "cache"); err != nil {
+		t.Fatal(err)
+	}
+
+	g := modelRoutesTestEngine(t, s)
+	w := readModelRouteAPI(t, g, "/admin/model-catalog?search=cached-source-model&source=models.dev", http.StatusOK, nil)
+	var response struct {
+		Total         int                      `json:"total"`
+		CatalogSource string                   `json:"catalog_source"`
+		Items         []model.ModelCatalogFact `json:"items"`
+	}
+	mustUnmarshalAPIResponseData(t, w.Body.Bytes(), &response)
+	if response.Total != 1 || len(response.Items) != 1 || response.CatalogSource != "cache" {
+		t.Fatalf("cached catalog response = %+v", response)
+	}
+	if len(response.Items[0].Sources) == 0 || response.Items[0].Sources[0].Source != "models.dev" {
+		t.Fatalf("cached catalog evidence = %+v", response.Items[0].Sources)
+	}
+}
+
 func TestAdminModelCatalogReportsUnknownPriceForConfiguredOnlyModel(t *testing.T) {
 	s, store, cleanup := setupAdminTestServer(t)
 	defer cleanup()

@@ -332,6 +332,21 @@ func TestCredentialLifecyclePreparationPreservesKeyDiscoveryFailure(t *testing.T
 	}
 }
 
+func TestCredentialLifecyclePreparationAllowsUnavailableKeyDiscovery(t *testing.T) {
+	for _, code := range []string{provider.CodeUnsupported, provider.CodeRoutingKeyUnavailable} {
+		t.Run(code, func(t *testing.T) {
+			p := lifecycleOpaqueProbe()
+			s, site, _ := credentialLifecycleFixture(t, context.Background(), p, 0)
+			s.registry = provider.NewRegistry(lifecycleKeyFailureAdapter{code: code})
+			site.Platform = model.SitePlatformNewAPIFamily
+			credType, prepared, err := s.prepareAccountCredential(context.Background(), site, model.CredentialTypeAccessToken, provider.Credentials{AccessToken: p.oldAccess, UserID: 7})
+			if err != nil || credType != model.CredentialTypeAccessToken || prepared.AccessToken != p.oldAccess {
+				t.Fatal("credential preparation rejected a verified credential when routing key discovery was unavailable")
+			}
+		})
+	}
+}
+
 func TestCredentialLifecycleExpiryScheduleHasBackoff(t *testing.T) {
 	ctx := context.Background()
 	p := lifecycleOpaqueProbe()

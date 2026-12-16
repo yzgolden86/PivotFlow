@@ -185,8 +185,7 @@ func (s *Server) handleListChannels(c *gin.Context) {
 	// 健康度模式检查
 	healthEnabled := s.healthCache != nil && s.healthCache.Config().Enabled
 
-	// 排序：健康度开启按 effective_priority 降序；关闭按 priority DESC, name ASC，
-	// 与前端 filterChannels 的排序键对齐，保证分页跨页顺序稳定。
+	// 排序保持与路由的优先级顺序一致，同优先级最近创建的渠道排在前面。
 	priorityMap, successRateMap := s.sortChannelsByEffectivePriority(cfgs, healthEnabled)
 	applyRequestedChannelSort(cfgs, strings.TrimSpace(c.Query("sort")))
 
@@ -348,9 +347,8 @@ func filterChannelConfigsBySource(cfgs []*model.Config, source string, projected
 	})
 }
 
-// sortChannelsByEffectivePriority 原地排序 cfgs。
-// 健康度开启时：用 healthCache 计算 effectivePriority 与 successRate（仅 SampleCount>0），
-// 按 effective 降序；关闭时按 priority DESC, name ASC（与前端 filterChannels 排序键对齐）。
+// sortChannelsByEffectivePriority 计算有效优先级并按路由优先级顺序排序。
+// 健康度数据只影响启用健康排序时的首要顺序，同优先级按创建时间和 ID 稳定排序。
 // 返回的两个 map 供 enrichChannel 复用，避免重复计算。
 func (s *Server) sortChannelsByEffectivePriority(cfgs []*model.Config, healthEnabled bool) (priorityMap, successRateMap map[int64]float64) {
 	priorityMap = make(map[int64]float64, len(cfgs))
@@ -374,18 +372,25 @@ func (s *Server) sortChannelsByEffectivePriority(cfgs []*model.Config, healthEna
 				successRateMap[cfg.ID] = stats.SuccessRate
 			}
 		}
-		sort.Slice(cfgs, func(i, j int) bool {
-			return priorityMap[cfgs[i].ID] > priorityMap[cfgs[j].ID]
-		})
-	} else {
-		sort.Slice(cfgs, func(i, j int) bool {
-			if cfgs[i].Priority != cfgs[j].Priority {
-				return cfgs[i].Priority > cfgs[j].Priority
-			}
-			return cfgs[i].Name < cfgs[j].Name
-		})
 	}
+	sortChannelConfigsByPriority(cfgs, priorityMap, healthEnabled)
 	return priorityMap, successRateMap
+}
+
+func sortChannelConfigsByPriority(cfgs []*model.Config, effectivePriorities map[int64]float64, healthEnabled bool) {
+	sort.SliceStable(cfgs, func(i, j int) bool {
+		left, right := cfgs[i], cfgs[j]
+		if healthEnabled && effectivePriorities[left.ID] != effectivePriorities[right.ID] {
+			return effectivePriorities[left.ID] > effectivePriorities[right.ID]
+		}
+		if left.Priority != right.Priority {
+			return left.Priority > right.Priority
+		}
+		if !left.CreatedAt.Equal(right.CreatedAt.Time) {
+			return left.CreatedAt.After(right.CreatedAt.Time)
+		}
+		return left.ID > right.ID
+	})
 }
 
 func applyRequestedChannelSort(cfgs []*model.Config, requested string) {

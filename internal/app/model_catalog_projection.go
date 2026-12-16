@@ -19,17 +19,27 @@ type ModelCatalogObservedSource struct {
 }
 
 type ModelCatalogProjectionInput struct {
-	Now       time.Time
-	Official  []util.ModelCatalogEntry
-	Observed  []ModelCatalogObservedSource
-	Aliases   []model.ModelAliasGroup
-	FetchedAt time.Time
+	Now      time.Time
+	Official []util.ModelCatalogEntry
+	// OfficialSource labels the evidence attached to official entries. Existing
+	// callers that omit it continue to describe models.dev snapshots.
+	OfficialSource string
+	Observed       []ModelCatalogObservedSource
+	Aliases        []model.ModelAliasGroup
+	FetchedAt      time.Time
 }
 
 func ProjectModelCatalog(input ModelCatalogProjectionInput) []model.ModelCatalogFact {
 	now := input.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
+	}
+	officialSource := strings.TrimSpace(input.OfficialSource)
+	// A cache snapshot is still a persisted copy of models.dev. Keep the
+	// transport origin in the response metadata, but do not turn it into a new
+	// evidence source that frontend filters and labels do not understand.
+	if officialSource == "" || officialSource == "cache" {
+		officialSource = "models.dev"
 	}
 	groups := make(map[string]model.ModelAliasGroup)
 	for _, group := range model.NormalizeModelAliasGroups(input.Aliases) {
@@ -56,7 +66,9 @@ func ProjectModelCatalog(input ModelCatalogProjectionInput) []model.ModelCatalog
 		state := ensure(entry.ID)
 		state.official = &entry
 		state.fetchedAt = input.FetchedAt
-		state.stale = input.FetchedAt.IsZero() || now.Sub(input.FetchedAt) > 30*24*time.Hour || input.FetchedAt.After(now.Add(5*time.Minute))
+		state.source = officialSource
+		state.stale = officialSource != util.ModelCatalogEmbeddedSource &&
+			(input.FetchedAt.IsZero() || now.Sub(input.FetchedAt) > 30*24*time.Hour || input.FetchedAt.After(now.Add(5*time.Minute)))
 		state.provider = strings.TrimSpace(entry.Provider)
 	}
 	for _, observed := range input.Observed {
@@ -84,7 +96,7 @@ func ProjectModelCatalog(input ModelCatalogProjectionInput) []model.ModelCatalog
 		fact.Capabilities = capabilityFacts(state)
 		if state.official != nil {
 			fact.VariantFamily = state.official.Family
-			fact.Sources = append(fact.Sources, model.CatalogEvidence{Source: "models.dev", ObservedAt: input.FetchedAt, Stale: state.stale, Detail: state.official.ID})
+			fact.Sources = append(fact.Sources, model.CatalogEvidence{Source: officialSource, ObservedAt: input.FetchedAt, Stale: state.stale, Detail: state.official.ID})
 		}
 		fact.Sources = append(fact.Sources, fact.Capabilities.TranslationThinking.Evidence...)
 		configured := make(map[int64]bool)
@@ -131,7 +143,7 @@ func providerFact(state *sourceState, modelName string) model.CatalogField[strin
 		}
 	}
 	if state.official != nil {
-		fact.Evidence = append(fact.Evidence, model.CatalogEvidence{Source: "models.dev", ObservedAt: state.fetchedAt, Stale: state.stale, Detail: modelName})
+		fact.Evidence = append(fact.Evidence, model.CatalogEvidence{Source: state.evidenceSource(), ObservedAt: state.fetchedAt, Stale: state.stale, Detail: modelName})
 	}
 	return fact
 }
@@ -147,7 +159,7 @@ func pricingFact(state *sourceState) model.ModelPricingFacts {
 		Kind:        "token",
 		InputPrice:  catalogPriceValue(entry.Pricing.InputPrice),
 		OutputPrice: catalogPriceValue(entry.Pricing.OutputPrice),
-		Sources:     []model.CatalogEvidence{{Source: "models.dev", ObservedAt: state.fetchedAt, Detail: entry.ID}},
+		Sources:     []model.CatalogEvidence{{Source: state.evidenceSource(), ObservedAt: state.fetchedAt, Detail: entry.ID}},
 		ObservedAt:  state.fetchedAt,
 		Tiers:       []model.CatalogPriceTier{},
 	}
@@ -185,7 +197,7 @@ func capabilityFacts(state *sourceState) model.ModelCapabilities {
 		TranslationThinking: model.CatalogField[bool]{Status: model.CatalogFieldUnknown},
 	}
 	if entry := state.official; entry != nil {
-		evidence := []model.CatalogEvidence{{Source: "models.dev", ObservedAt: state.fetchedAt, Stale: state.stale, Detail: entry.ID}}
+		evidence := []model.CatalogEvidence{{Source: state.evidenceSource(), ObservedAt: state.fetchedAt, Stale: state.stale, Detail: entry.ID}}
 		if len(entry.InputModalities) > 0 {
 			facts.InputModalities = model.CatalogField[[]string]{Value: append([]string(nil), entry.InputModalities...), Status: model.CatalogFieldKnown, Evidence: append([]model.CatalogEvidence(nil), evidence...)}
 		}
@@ -251,6 +263,14 @@ type sourceState struct {
 	provider  string
 	official  *util.ModelCatalogEntry
 	observed  []ModelCatalogObservedSource
+	source    string
 	fetchedAt time.Time
 	stale     bool
+}
+
+func (s *sourceState) evidenceSource() string {
+	if s != nil && s.source != "" {
+		return s.source
+	}
+	return "models.dev"
 }

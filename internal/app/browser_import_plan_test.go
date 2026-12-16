@@ -160,6 +160,29 @@ func TestBrowserImportPreviewVerifiedCreateIsFrozenAndDisabled(t *testing.T) {
 	}
 }
 
+func TestBrowserImportPreviewCreateEnablesSub2APIRenewalWhenRefreshTokenExists(t *testing.T) {
+	s, _ := browserImportPlanFixture(t, model.SitePlatformSub2API)
+	entry := browserImportEntryFixture()
+	entry["platform"], entry["credential_type"] = model.SitePlatformSub2API, model.CredentialTypeAccessToken
+	entry["credential"] = map[string]any{
+		"access_token": "synthetic-access",
+		"refresh_token": "synthetic-refresh",
+		"expires_at": time.Now().Add(time.Hour).UnixMilli(),
+	}
+	preview, _ := browserImportPreviewAPI(t, s, browserImportPreviewInput(entry, "verify", 0), http.StatusOK)
+	if _, err := s.applyConfigPreview(context.Background(), preview.ID); err != nil {
+		t.Fatal(err)
+	}
+	accounts, _ := s.store.ListSiteAccounts(context.Background(), 0, false)
+	if len(accounts) != 1 || accounts[0].Enabled || !accounts[0].AutoRefresh {
+		t.Fatal("new Sub2API import should stay disabled while preparing automatic credential renewal")
+	}
+	var credential provider.Credentials
+	if s.siteControl.cipher.Open(accounts[0].CredentialCiphertext, &credential) != nil || credential.RefreshToken != "synthetic-refresh" {
+		t.Fatal("new Sub2API import did not retain its refresh token")
+	}
+}
+
 func TestBrowserImportPreviewDisabledSaveMakesNoUpstreamRequest(t *testing.T) {
 	s, adapter := browserImportPlanFixture(t, model.SitePlatformOpenAICompatible)
 	preview, data := browserImportPreviewAPI(t, s, browserImportPreviewInput(browserImportEntryFixture(), "save_disabled", 0), http.StatusOK)
