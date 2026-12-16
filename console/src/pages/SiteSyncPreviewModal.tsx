@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, RefreshCw, Search, XCircle } from 'lucide-react'
-import { cancelSiteTask, getSiteInventory, getSiteTask } from '../api'
+import { cancelSiteTask, getSiteInventory, getSiteTask, isAbortError } from '../api'
 import {
   addSitePreviewAccounts,
   applyConfigPreview,
@@ -124,7 +124,7 @@ export default function SiteSyncPreviewModal({
         } else setSeedNotice('链接中的目标账号不存在，请重新选择当前账号。')
       }
     } catch (reason) {
-      if (!signal?.aborted && mounted.current) setError(siteErrorMessage(reason))
+      if (!signal?.aborted && mounted.current && !isAbortError(reason)) setError(siteErrorMessage(reason))
     } finally {
       if (!signal?.aborted && mounted.current) setLoading(false)
     }

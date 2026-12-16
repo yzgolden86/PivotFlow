@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { isAbortError } from '../api'
 
 interface ReadSnapshot<T> { key: string; data?: T; loading: boolean; error: string }
 
@@ -32,7 +33,7 @@ export default function useReadSnapshot<T>(key: string, read: (signal: AbortSign
     void read(controller.signal).then((data) => {
       if (!controller.signal.aborted && generation === sequence.current) setState({ key, data, loading: false, error: '' })
     }).catch((reason) => {
-      if (!controller.signal.aborted && generation === sequence.current) setState((current) => ({ ...current, key, loading: false, error: reason instanceof Error ? reason.message : '当前快照读取失败' }))
+      if (!controller.signal.aborted && generation === sequence.current && !isAbortError(reason)) setState((current) => ({ ...current, key, loading: false, error: reason instanceof Error ? reason.message : '当前快照读取失败' }))
     }).finally(() => {
       window.clearTimeout(timer)
       if (generation === sequence.current) pending.current = null

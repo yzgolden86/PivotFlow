@@ -1,6 +1,6 @@
 ﻿import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getSiteInventory, getCheckinAttemptsBatch, invalidateSiteInventory, invalidateCheckinAttempts, peekSiteInventory, peekCheckinAttempts } from './api.ts'
+import { getSiteInventory, getCheckinAttemptsBatch, invalidateSiteInventory, invalidateCheckinAttempts, isAbortError, peekSiteInventory, peekCheckinAttempts } from './api.ts'
 
 type PendingFetch = { reply: (response: Response) => void; reject: (reason: unknown) => void; signal?: AbortSignal; url: string }
 
@@ -12,7 +12,7 @@ async function transport(run: (pending: PendingFetch[]) => Promise<void>) {
   globalThis.fetch = (input, init) => new Promise<Response>((resolve, reject) => {
     const request = { reply: resolve, reject, signal: init?.signal ?? undefined, url: String(input) }
     pending.push(request)
-    const aborted = () => reject(new DOMException('The operation was aborted.', 'AbortError'))
+    const aborted = () => reject(new DOMException('signal is aborted without reason', 'AbortError'))
     if (request.signal?.aborted) aborted()
     else request.signal?.addEventListener('abort', aborted, { once: true })
   })
@@ -36,7 +36,12 @@ test('inventory force retry replaces a hung read and late results cannot roll ca
     const fresh = getSiteInventory(undefined, { force: true })
     assert.equal(pending.length, 2)
     assert.equal(pending[0].signal?.aborted, true)
-    const oldRejected = assert.rejects(old, { name: 'AbortError' })
+    const oldRejected = assert.rejects(old, (reason: unknown) => {
+      assert.equal(isAbortError(reason), true)
+      assert.equal((reason as Error).name, 'AbortError')
+      assert.equal((reason as Error).message, '请求已取消')
+      return true
+    })
     pending[1].reply(inventory(2)); await fresh
     pending[0].reply(inventory(1)); await oldRejected
     assert.equal(peekSiteInventory()?.sites[0].id, 2)

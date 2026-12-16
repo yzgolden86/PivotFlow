@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { KeyRound, Pencil, Plus, RefreshCw, Search, Trash2, WalletCards } from 'lucide-react'
-import { createSiteAccount, deleteSiteAccount, getSiteInventory, runAccountTask as executeAccountTask, updateSiteAccount } from '../api'
+import { createSiteAccount, deleteSiteAccount, getSiteInventory, isAbortError, runAccountTask as executeAccountTask, updateSiteAccount } from '../api'
 import type { Site, SiteAccount } from '../types'
 import { EmptyState, ErrorState, formatTime, LoadingState, OperationNotice } from './shared'
 import { formatAccountBalance, Modal, siteErrorMessage, StatusBadge } from './siteShared'
@@ -17,7 +17,7 @@ export default function AccountsPage() {
   const [busy, setBusy] = useState<Set<number>>(new Set()); const [editing, setEditing] = useState<SiteAccount | null | undefined>(undefined)
   const [form, setForm] = useState<AccountForm>(emptyAccount()); const [saving, setSaving] = useState(false)
 
-  const load = useCallback(async (signal?: AbortSignal) => { setLoading(true); setError(''); try { const data = await getSiteInventory(signal); setSites(data.sites); setAccounts(data.accounts) } catch (reason) { if (!signal?.aborted) setError(siteErrorMessage(reason)) } finally { if (!signal?.aborted) setLoading(false) } }, [])
+  const load = useCallback(async (signal?: AbortSignal) => { setLoading(true); setError(''); try { const data = await getSiteInventory(signal); setSites(data.sites); setAccounts(data.accounts) } catch (reason) { if (!signal?.aborted && !isAbortError(reason)) setError(siteErrorMessage(reason)) } finally { if (!signal?.aborted) setLoading(false) } }, [])
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort() }, [load])
   useEffect(() => { setSearch(querySearch); setSiteFilter(querySite) }, [querySearch, querySite])
   const siteMap = useMemo(() => new Map(sites.map((site) => [site.id, site])), [sites])

@@ -11,6 +11,7 @@ import {
   getCheckinAttempts,
   getCheckinAttemptsBatch,
   getSiteInventory,
+  isAbortError,
   peekSiteInventory,
   updateSiteAccount,
   verifySiteAccountCredential,
@@ -174,7 +175,7 @@ export default function AccountsPage() {
         if (current()) setLatestCheckins(Object.fromEntries(attempts.map((attempt) => [attempt.site_account_id, attempt])))
       }
     } catch (reason) {
-      if (current()) { setError(siteErrorMessage(reason)); if (!confirmed) setInventoryError(siteErrorMessage(reason)) }
+      if (current() && !isAbortError(reason)) { setError(siteErrorMessage(reason)); if (!confirmed) setInventoryError(siteErrorMessage(reason)) }
     } finally {
       window.clearTimeout(timer); signal?.removeEventListener('abort', cancel)
       if (current()) { setInventoryLoading(false); setLoading(false) }
@@ -273,7 +274,7 @@ export default function AccountsPage() {
       setCreateForm(next)
       setCreating(true)
     } catch (reason) {
-      if (current()) setError(siteErrorMessage(reason))
+      if (current() && !isAbortError(reason)) setError(siteErrorMessage(reason))
     } finally {
       window.clearTimeout(timer)
       if (current()) setOpeningCreate(false)
@@ -350,7 +351,7 @@ export default function AccountsPage() {
       setNotice('账号已添加')
       await load(undefined, { silent: true, force: true })
     } catch (reason) {
-      setError(siteErrorMessage(reason))
+      if (!isAbortError(reason)) setError(siteErrorMessage(reason))
     } finally {
       setOpeningCreate(false)
     }
@@ -487,7 +488,7 @@ export default function AccountsPage() {
           ? `签到完成，余额增加 +${balanceDelta.toFixed(2)} ${latestCheckin?.balance_currency || updated?.balance_currency || account.balance_currency}`
           : kind === 'checkin' ? '签到任务已完成，余额已复核' : kind === 'refresh' ? '余额已刷新' : '模型和路由渠道已同步', result.status === 'partial' ? 'warning' : 'success')
     } catch (reason) {
-      setError(siteErrorMessage(reason))
+      if (!isAbortError(reason)) setError(siteErrorMessage(reason))
     } finally {
       setBusy((current) => { const next = new Map(current); next.delete(account.id); return next })
     }
@@ -537,7 +538,7 @@ export default function AccountsPage() {
         setNotice(`批量${action === 'refresh' ? '刷新余额' : '同步路由'}结果：成功 ${counts.success}，部分成功 ${counts.partial}，失败 ${counts.failed}，取消 ${counts.cancelled}，待确认 ${counts.unknown}${skipped ? `，跳过 ${skipped} 个纯 API Key 账号` : ''}${blocked ? `，跳过 ${blocked} 个进行中或待确认账号` : ''}`, blocked ? 'warning' : batchNoticeTone(counts))
         await load(undefined, { silent: true, force: true })
       } catch (reason) {
-        setError(siteErrorMessage(reason))
+        if (!isAbortError(reason)) setError(siteErrorMessage(reason))
       } finally { setBatchBusy(false) }
       return
     }

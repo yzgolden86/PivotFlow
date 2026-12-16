@@ -103,6 +103,20 @@ function abortError(): Error {
   return error
 }
 
+export function isAbortError(reason: unknown): boolean {
+  if (typeof reason !== 'object' || reason === null) return false
+  const candidate = reason as { name?: unknown; message?: unknown }
+  if (candidate.name === 'AbortError') return true
+  return typeof candidate.message === 'string' && /^signal is aborted without reason$/i.test(candidate.message.trim())
+}
+
+function normalizeRequestAbort(reason: unknown, signal?: AbortSignal | null): unknown {
+  if (!isAbortError(reason)) return reason
+  const signalReason = signal?.reason
+  if (signalReason !== undefined && !isAbortError(signalReason)) return signalReason
+  return abortError()
+}
+
 function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise
   if (signal.aborted) return Promise.reject(abortError())
@@ -207,14 +221,19 @@ async function requestEnvelope<T>(path: string, init: RequestInit = {}): Promise
     throw new Error('登录状态已失效')
   }
 
-  const response = await fetch(path, {
-    ...init,
-    cache: init.cache ?? 'no-store',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...init.headers,
-    },
-  })
+  let response: Response
+  try {
+    response = await fetch(path, {
+      ...init,
+      cache: init.cache ?? 'no-store',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...init.headers,
+      },
+    })
+  } catch (reason) {
+    throw normalizeRequestAbort(reason, init.signal)
+  }
   if (localStorage.getItem(TOKEN_KEY) !== token) throw new Error('登录会话已变化，请刷新当前页面')
   if (response.status === 401) {
     clearSession()
@@ -222,7 +241,12 @@ async function requestEnvelope<T>(path: string, init: RequestInit = {}): Promise
     throw new Error('登录状态已失效')
   }
 
-  const responseText = await response.text()
+  let responseText: string
+  try {
+    responseText = await response.text()
+  } catch (reason) {
+    throw normalizeRequestAbort(reason, init.signal)
+  }
   if (localStorage.getItem(TOKEN_KEY) !== token) throw new Error('登录会话已变化，请刷新当前页面')
   let payload: APIResponse<T>
   try {

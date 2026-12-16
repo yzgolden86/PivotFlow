@@ -1,6 +1,7 @@
 import { useId, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
+import { isAbortError } from '../api'
 import type { Site, SiteAccount } from '../types'
 import useFocusLayer from '../components/useFocusLayer'
 import '../u03DetailPresentation.css'
@@ -99,6 +100,7 @@ export function formatAccountBalance(account: SiteAccount): string {
 }
 
 export function siteErrorMessage(reason: unknown): string {
+  if (isAbortError(reason)) return '请求已取消'
   const raw = reason instanceof Error ? reason.message : String(reason || '请求失败')
 	if (/^(?:TypeError:\s*)?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i.test(raw.trim())) return '网络请求失败，请检查网络连接后重试'
 	const separator = raw.indexOf(': ')

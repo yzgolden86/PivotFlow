@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Activity, FlaskConical, Gauge, Globe2, Route, Search, Settings, Users, X } from 'lucide-react'
-import { getChannels, getSiteInventory, getSiteModels } from '../api'
+import { getChannels, getSiteInventory, getSiteModels, isAbortError } from '../api'
 import type { Channel, Site, SiteAccount, SiteAccountModel } from '../types'
 import useFocusLayer from './useFocusLayer'
 
@@ -106,8 +106,8 @@ export default function GlobalSearch() {
           setResourceLimits((current) => ({ ...current, models: { loaded: response.data.length, total: response.count } }))
         }
         success(source)
-      } catch {
-        if (!stale()) setResourceErrors((current) => ({ ...current, [source]: `${resourceLabels[source]}资源读取失败` }))
+      } catch (reason) {
+        if (!stale() && !isAbortError(reason)) setResourceErrors((current) => ({ ...current, [source]: `${resourceLabels[source]}资源读取失败` }))
       }
     })
     void Promise.allSettled(jobs).then(() => { if (!stale()) setLoading(false) })

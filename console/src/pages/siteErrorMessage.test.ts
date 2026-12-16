@@ -33,3 +33,7 @@ test('browser_required 的文案说明这是上游短时的人机校验', () => 
   assert.match(label, /人机校验|WAF/, `文案没说明触发源，操作员只能猜：${label}`)
   assert.match(label, /重试/, `文案没给出可执行的下一步：${label}`)
 })
+
+test('浏览器取消请求不会把原生英文 AbortError 直接展示给用户', () => {
+  assert.match(shared, /if \(isAbortError\(reason\)\) return '请求已取消'/)
+})

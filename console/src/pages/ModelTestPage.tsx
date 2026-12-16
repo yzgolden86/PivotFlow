@@ -15,7 +15,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react'
-import { getChannels, getSiteChannelBindings, getSiteInventory, getSiteModels, getSitePricing, testChannel, testSiteAccountModel } from '../api'
+import { getChannels, getSiteChannelBindings, getSiteInventory, getSiteModels, getSitePricing, isAbortError, testChannel, testSiteAccountModel } from '../api'
 import HelpTip from '../components/HelpTip'
 import type { Channel, ChannelTestResult, Site, SiteAccount, SiteAccountModel, SiteChannelBinding, SitePricingSnapshot } from '../types'
 import { EmptyState, ErrorState, formatMoney, formatNumber, formatTime, LoadingState, OperationNotice, PageHeader } from './shared'
@@ -208,7 +208,7 @@ export default function ModelTestPage() {
         void loadPricing(pricingSiteIds, signal, options.force)
       }
     } catch (reason) {
-      if (!signal?.aborted && catalogueLoadSequence === catalogueSequence.current) {
+      if (!signal?.aborted && catalogueLoadSequence === catalogueSequence.current && !isAbortError(reason)) {
         setError(reason instanceof Error ? reason.message : '模型数据加载失败')
       }
     } finally {

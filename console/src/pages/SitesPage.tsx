@@ -4,7 +4,7 @@ import { useResourceTargetFocus } from './useResourceTargetFocus'
 import ResourceNavigationStatus from './ResourceNavigationStatus'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, ExternalLink, FileInput, FileSearch, Globe2, Network, Pencil, Plus, Power, Radar, RefreshCw, Search, Trash2, UserPlus } from 'lucide-react'
-import { createSite, deleteSite, getSiteInventory, peekSiteInventory, probeSite, updateSite } from '../api'
+import { createSite, deleteSite, getSiteInventory, isAbortError, peekSiteInventory, probeSite, updateSite } from '../api'
 import type { Site, SiteAccount, SiteCascadeResult } from '../types'
 import { EmptyState, ErrorState, LoadingState, OperationNotice, PageHeader, Pagination, SecretInput, SelectionSummary } from './shared'
 import { Modal, siteConfiguredCheckinURL, StatusBadge, siteErrorMessage } from './siteShared'
@@ -96,7 +96,7 @@ export default function SitesPage() {
       setSites(data.sites); setAccounts(data.accounts); setInventoryLoading(false); setLoading(false)
       setSelected((selection) => new Set([...selection].filter((id) => data.sites.some((item) => item.id === id))))
     } catch (reason) {
-      if (current()) { setError(siteErrorMessage(reason)); if (!confirmed) setInventoryError(siteErrorMessage(reason)) }
+      if (current() && !isAbortError(reason)) { setError(siteErrorMessage(reason)); if (!confirmed) setInventoryError(siteErrorMessage(reason)) }
     } finally {
       window.clearTimeout(timer); signal?.removeEventListener('abort', cancel)
       if (current()) { setInventoryLoading(false); setLoading(false) }
