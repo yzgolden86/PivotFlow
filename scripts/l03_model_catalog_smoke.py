@@ -223,13 +223,27 @@ def cases(runner):
         card = page.locator('[data-model="model-base-mini"]')
         expect(card).to_contain_text('未知')
         expect(card).not_to_contain_text('USD 0')
-        card.locator('summary').click()
-        expect(card).to_contain_text('转换器思考参数')
-        expect(card).to_contain_text('静态协议转换目录')
+        card_heights_before = page.locator('.model-facts-card').evaluate_all('(items) => items.map(item => Math.round(item.getBoundingClientRect().height))')
+        card.locator('.model-facts-details-button').click()
+        dialog = page.get_by_role('dialog')
+        expect(dialog).to_contain_text('转换器思考参数')
+        expect(dialog).to_contain_text('静态协议转换目录')
+        page.get_by_role('button', name='关闭弹窗', exact=True).click()
+        expect(dialog).to_have_count(0)
+        card_heights_after = page.locator('.model-facts-card').evaluate_all('(items) => items.map(item => Math.round(item.getBoundingClientRect().height))')
+        runner.check(card_heights_before == card_heights_after,
+                     'Opening model details must not resize the catalog grid')
         runner.check(all(call.get('model') is None for call in data.catalog_calls),
                      'Opening the directory requested scoped diagnostics')
-        heights = page.locator('.model-facts-card-summary').evaluate_all('(items) => items.map(item => item.getBoundingClientRect().height)')
-        runner.check(len(set(heights)) == 1, 'Catalog summaries have inconsistent heights')
+        summary_heights = page.locator('.model-facts-card-summary').evaluate_all('(items) => items.map(item => item.getBoundingClientRect().height)')
+        runner.check(max(summary_heights) <= 380, 'Catalog summaries should stay compact instead of reserving large fixed height')
+        card_heights = page.locator('.model-facts-card').evaluate_all('(items) => items.map(item => Math.round(item.getBoundingClientRect().height))')
+        runner.check(len(set(card_heights)) == 1, 'Catalog cards should align to one consistent height')
+        columns = page.locator('.model-facts-grid').evaluate('(grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length')
+        if page.viewport_size['width'] >= 1200:
+            runner.check(columns == 4, 'Desktop catalog should cap at four columns')
+        elif page.viewport_size['width'] <= 420:
+            runner.check(columns == 1, 'Mobile catalog should collapse to one column')
 
     runner.case('catalog-desktop', ready, path='/model-catalog')
     runner.case('catalog-mobile-dark', ready, path='/model-catalog', width=390, height=844,
@@ -252,14 +266,14 @@ def cases(runner):
     runner.case('catalog-filters', filters, path='/model-catalog')
 
     def scoped(page, data):
-        result = page.get_by_label('范围观察结果', exact=True)
+        result = page.get_by_label('模型可用性检查结果', exact=True)
         expect(result).to_contain_text('令牌准入被阻断')
         expect(page.locator('.model-facts-card')).to_have_count(24)
-        page.get_by_label('资料观察令牌', exact=True).select_option('102')
+        page.get_by_label('检查所用令牌', exact=True).select_option('102')
         expect(result).to_contain_text('令牌准入允许')
-        page.get_by_label('资料观察协议', exact=True).select_option('gemini')
+        page.get_by_label('检查客户端协议', exact=True).select_option('gemini')
         expect(page.get_by_role('link', name='查看完整路由', exact=True)).to_have_attribute('href', '#/routing?client_protocol=gemini&model=model-base&token_id=102')
-        page.locator('[data-model="model-base-mini"]').get_by_role('link', name='观察此模型', exact=True).click()
+        page.locator('[data-model="model-base-mini"]').get_by_role('link', name='检查此模型', exact=True).click()
         expect(result).to_contain_text('model-base-mini')
         runner.check(data.catalog_calls[-1].get('model') == ['model-base-mini'], 'Variant observation used a canonical name')
 
@@ -279,7 +293,7 @@ def cases(runner):
     runner.case('catalog-list-retention', retained, path='/model-catalog')
 
     def scope_failure(page, data):
-        result = page.get_by_label('范围观察结果', exact=True)
+        result = page.get_by_label('模型可用性检查结果', exact=True)
         expect(result).to_contain_text('令牌准入被阻断')
         data.scope_mode = 'error'
         page.get_by_role('button', name='刷新模型资料', exact=True).click()
@@ -287,23 +301,23 @@ def cases(runner):
         expect(result).to_contain_text('令牌准入被阻断')
         expect(page.locator('.model-facts-card')).to_have_count(24)
         data.scope_mode = 'ready'
-        page.get_by_role('button', name='重试当前范围', exact=True).click()
+        page.get_by_role('button', name='重试检查', exact=True).click()
         expect(page.get_by_role('alert')).to_have_count(0)
 
     runner.case('catalog-scope-retention', scope_failure, path=scoped_path)
 
     def late_scope(page, data):
-        expect(page.get_by_label('范围观察结果', exact=True)).to_contain_text('model-base')
+        expect(page.get_by_label('模型可用性检查结果', exact=True)).to_contain_text('model-base')
         data.scope_mode = 'hold'
         page.get_by_role('button', name='刷新模型资料', exact=True).click()
         page.wait_for_function('document.querySelector(".model-facts-results[aria-busy=false]") !== null')
         runner.check(bool(data.held), 'No old scope response was held')
         data.scope_mode = 'ready'
-        page.locator('[data-model="model-base-mini"]').get_by_role('link', name='观察此模型', exact=True).click()
-        expect(page.get_by_label('范围观察结果', exact=True)).to_contain_text('model-base-mini')
+        page.locator('[data-model="model-base-mini"]').get_by_role('link', name='检查此模型', exact=True).click()
+        expect(page.get_by_label('模型可用性检查结果', exact=True)).to_contain_text('model-base-mini')
         data.release()
         page.wait_for_load_state('networkidle')
-        expect(page.get_by_label('范围观察结果', exact=True)).to_contain_text('model-base-mini')
+        expect(page.get_by_label('模型可用性检查结果', exact=True)).to_contain_text('model-base-mini')
 
     runner.case('catalog-late-scope', late_scope, path=scoped_path)
 

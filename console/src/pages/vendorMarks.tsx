@@ -21,6 +21,25 @@ const VENDOR_PATHS: Record<string, string[]> = {
   other: ['M12 2.4 20.8 7.2v9.6L12 21.6 3.2 16.8V7.2z'],
 }
 
+const VENDOR_MARK_MATCHERS: Array<{ key: string; tokens: string[] }> = [
+  { key: 'openai', tokens: ['openai', 'gpt', 'codex', 'o1', 'o3', 'o4'] },
+  { key: 'anthropic', tokens: ['anthropic', 'claude'] },
+  { key: 'google', tokens: ['google', 'gemini', 'deepmind'] },
+  { key: 'zhipu', tokens: ['zhipu', 'zai', 'glm'] },
+  { key: 'deepseek', tokens: ['deepseek'] },
+  { key: 'qwen', tokens: ['qwen', 'alibaba', 'aliyun', 'dashscope', 'tongyi'] },
+  { key: 'kimi', tokens: ['kimi', 'moonshot', 'moonshotai'] },
+  { key: 'xai', tokens: ['xai', 'x-ai', 'grok'] },
+  { key: 'meta', tokens: ['meta', 'llama'] },
+  { key: 'mistral', tokens: ['mistral', 'mistralai'] },
+]
+
+export function vendorMarkKey(value: string): string {
+  const lower = value.trim().toLowerCase()
+  if (!lower) return 'other'
+  return VENDOR_MARK_MATCHERS.find(({ tokens }) => tokens.some((token) => new RegExp(`(?:^|[^a-z0-9])${token}(?:$|[^a-z0-9])`).test(lower)))?.key || 'other'
+}
+
 export function VendorMark({ vendor, size = 22 }: { vendor: string; size?: number }) {
   const paths = VENDOR_PATHS[vendor] || VENDOR_PATHS.other
   return <svg

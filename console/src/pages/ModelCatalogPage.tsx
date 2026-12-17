@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { BookOpen, RefreshCw } from 'lucide-react'
+import { BookOpen, FileText, RefreshCw } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { getAuthTokens, getModelCatalog } from '../api'
 import useReadSnapshot from '../components/useReadSnapshot'
@@ -9,7 +9,10 @@ import type { ModelRouteScope } from './modelRoutes'
 import { catalogBooleanLabel, catalogCountLabel, catalogPriceLabel, catalogQuery, catalogRouteLink, catalogSourceLabel, catalogTime } from './modelCatalogPresentation'
 import ModelCatalogOverrideEditor from './ModelCatalogOverrideEditor'
 import ModelWorkspaceTabs from './ModelWorkspaceTabs'
+import HelpTip from '../components/HelpTip'
+import { Modal } from './siteShared'
 import { EmptyState, ErrorState, LoadingState, PageHeader, Pagination } from './shared'
+import { VendorMark, vendorMarkKey } from './vendorMarks'
 import './modelFacts.css'
 
 const PAGE_SIZE = 24
@@ -72,13 +75,16 @@ export default function ModelCatalogPage() {
   }
 
   return <div className="workspace-page model-facts-page">
-    <PageHeader icon={BookOpen} title="模型资料" actions={<>
+    <PageHeader icon={BookOpen} title="模型资料" help={{ label: '模型资料', text: '这是模型参考资料，汇总变体、能力、来源时间和厂商参考价，不发起探测。是否在当前路由可用，请到“可用模型”和“连通测试”确认；目录资料不保证当前渠道支持所列能力。' }} actions={<>
       <button className="icon-button icon-button--surface" type="button" aria-label="刷新模型资料" title="重新读取本地快照" onClick={() => { list.refresh(); observation.refresh() }}><RefreshCw size={17} className={list.loading ? 'spin' : ''} /></button>
       <Link className="secondary-button" to="/routing">模型路由</Link>
     </>} />
     <ModelWorkspaceTabs current="reference" />
-    <p className="model-facts-intro">汇总模型变种、能力资料、来源时间与厂商参考价，不发起探测，不鉴定上游模型身份。实际连通性请到连通测试；资料不保证当前渠道支持所列能力。</p>
     <section className="model-facts-filters" aria-label="目录筛选">
+      <div className="model-facts-filter-summary">
+        <span className="heading-with-hint">当前匹配 <strong>{list.data?.total ?? '—'}</strong> 个模型<HelpTip label="模型资料来源与价格口径" text={`来源：${catalogSourceLabel(list.data?.catalog_source || '') || '未知'}。零参考价仅描述已知 token 价目；缓存写入、按次费用、站点倍率与实际账单需分别核对。`} /></span>
+        <span>目录采集：{catalogTime(list.data?.catalog_fetched_at)}</span>
+      </div>
       <form className="model-facts-search" onSubmit={(event) => { event.preventDefault(); if (!searchInvalid) chooseFilter({ search: searchDraft.trim() }) }}>
         <label>搜索模型或完整别名<input aria-label="搜索模型资料" value={searchDraft} aria-invalid={searchInvalid || undefined} aria-describedby={searchInvalid ? 'catalog-search-error' : undefined} onChange={(event) => setSearchDraft(boundedRouteText(event.target.value, 512))} placeholder="输入模型名或别名" /></label>
         <button className="secondary-button" type="submit" disabled={searchInvalid}>搜索</button>
@@ -95,34 +101,32 @@ export default function ModelCatalogPage() {
         {manualModelError && <small role="alert">{manualModelError}</small>}
       </form>
     </section>
-    <section className="model-facts-observation" aria-label="指定范围观察">
-      <header><h2>指定范围观察</h2><span>读取当前准入与路由快照</span></header>
-      {scope.error ? <p className="model-facts-alert" role="alert">{scope.error}<Link to="/model-catalog">重选观察范围</Link></p> : <>
+    <section className="model-facts-observation" aria-label="模型可用性检查">
+      <header><div className="heading-with-hint"><h2>模型可用性检查</h2><HelpTip label="模型可用性检查" text="选择完整模型名后，按客户端协议和令牌范围检查准入情况、候选数量与限制原因。目录记录不代表令牌权限或上游接受性。" /></div></header>
+      {scope.error ? <p className="model-facts-alert" role="alert">{scope.error}<Link to="/model-catalog">重新选择</Link></p> : <>
         <form className="model-facts-scope-form" onSubmit={submitModel}>
-          <label>完整请求模型<input aria-label="观察模型" value={modelDraft} onChange={(event) => { setModelDraft(boundedRouteText(event.target.value, 512)); setModelError('') }} placeholder="从卡片选择，或输入完整名称" aria-invalid={Boolean(modelError) || undefined} aria-describedby={modelError ? 'catalog-model-error' : undefined} /></label>
-          <label>客户端协议<select aria-label="资料观察协议" value={scope.clientProtocol} onChange={(event) => chooseScope({ clientProtocol: event.target.value })}>{routeProtocols.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-          <label>令牌范围<select aria-label="资料观察令牌" value={scope.tokenId} onChange={(event) => chooseScope({ tokenId: event.target.value })}><option value="">全局管理员观察</option>{missingToken && <option value={scope.tokenId}>所选令牌 #{scope.tokenId} 未载入</option>}{options.map((item) => <option key={item.id} value={String(item.id)}>#{item.id} · {item.description || '未命名令牌'}</option>)}</select></label>
-          <button type="submit" className="secondary-button">查看范围</button>
+          <label>模型名称<input aria-label="模型名称" value={modelDraft} onChange={(event) => { setModelDraft(boundedRouteText(event.target.value, 512)); setModelError('') }} placeholder="输入完整模型名，或从下方卡片选择" aria-invalid={Boolean(modelError) || undefined} aria-describedby={modelError ? 'catalog-model-error' : undefined} /></label>
+          <label>客户端协议<select aria-label="检查客户端协议" value={scope.clientProtocol} onChange={(event) => chooseScope({ clientProtocol: event.target.value })}>{routeProtocols.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+          <label>使用令牌<select aria-label="检查所用令牌" value={scope.tokenId} onChange={(event) => chooseScope({ tokenId: event.target.value })}><option value="">全局管理员（不限令牌）</option>{missingToken && <option value={scope.tokenId}>所选令牌 #{scope.tokenId} 未载入</option>}{options.map((item) => <option key={item.id} value={String(item.id)}>#{item.id} · {item.description || '未命名令牌'}</option>)}</select></label>
+          <button type="submit" className="secondary-button">检查可用性</button>
           {modelError && <small id="catalog-model-error" role="alert">{modelError}</small>}
         </form>
-        {scope.model && <label className="model-facts-token-search">查找令牌<input aria-label="搜索资料观察令牌" value={tokenSearch} onChange={(event) => setTokenSearch(boundedRouteText(event.target.value, 512))} placeholder="名称或 ID，预览最多 50 项" aria-invalid={tokenSearchInvalid || undefined} />{tokenSearchInvalid && <small role="alert">令牌搜索不能包含控制字符。</small>}</label>}
+        {scope.model && <label className="model-facts-token-search">查找令牌<input aria-label="查找所用令牌" value={tokenSearch} onChange={(event) => setTokenSearch(boundedRouteText(event.target.value, 512))} placeholder="名称或 ID，预览最多 50 项" aria-invalid={tokenSearchInvalid || undefined} />{tokenSearchInvalid && <small role="alert">令牌搜索不能包含控制字符。</small>}</label>}
         {tokens.error && <p className="model-facts-alert" role="alert">令牌清单读取失败，当前选择保留。<button type="button" className="text-button" onClick={tokens.refresh}>重试令牌清单</button></p>}
-        {!scope.model ? <p className="model-facts-note">选择完整模型名后查看准入、候选数量与限制原因。目录记录不代表令牌权限或上游接受性。</p> : observation.loading && !observation.data ? <LoadingState label="读取当前观察范围" /> : observation.error && !observation.data ? <ErrorState message={observation.error} retry={observation.refresh} /> : diagnostic && <>
-          {observation.stale && <p className="model-facts-alert" role="alert">当前观察读取失败，保留上次结果：{observation.error}<button className="text-button" type="button" onClick={observation.refresh}>重试当前范围</button></p>}
-          <div className="model-facts-scope-result" aria-label="范围观察结果"><strong>{diagnostic.model}</strong><span>{diagnostic.token.scope === 'global' ? '全局管理员观察' : diagnostic.token.admission === 'allowed' ? '令牌准入允许' : diagnostic.token.admission === 'blocked' ? '令牌准入被阻断' : '令牌准入未知'}</span><span>{diagnostic.policy.candidate_count} 个候选，{diagnostic.policy.attemptable_count} 个当前可尝试</span><time dateTime={diagnostic.observed_at}>{catalogTime(diagnostic.observed_at)}</time><Link to={modelRouteURL(scope)}>查看完整路由</Link></div>
+        {scope.model && (observation.loading && !observation.data ? <LoadingState label="正在检查模型可用性" /> : observation.error && !observation.data ? <ErrorState message={observation.error} retry={observation.refresh} /> : diagnostic && <>
+          {observation.stale && <p className="model-facts-alert" role="alert">可用性检查读取失败，保留上次结果：{observation.error}<button className="text-button" type="button" onClick={observation.refresh}>重试检查</button></p>}
+          <div className="model-facts-scope-result" aria-label="模型可用性检查结果"><strong>{diagnostic.model}</strong><span>{diagnostic.token.scope === 'global' ? '全局管理员' : diagnostic.token.admission === 'allowed' ? '令牌准入允许' : diagnostic.token.admission === 'blocked' ? '令牌准入被阻断' : '令牌准入未知'}</span><span>{diagnostic.policy.candidate_count} 个候选，{diagnostic.policy.attemptable_count} 个当前可尝试</span><time dateTime={diagnostic.observed_at}>{catalogTime(diagnostic.observed_at)}</time><Link to={modelRouteURL(scope)}>查看完整路由</Link></div>
           {!!diagnostic.token.reasons.length && <ul className="model-facts-note">{diagnostic.token.reasons.map((reason, index) => <li key={index}>{reason.message}</li>)}</ul>}
           {!!diagnostic.warnings.length && <ul className="model-facts-note">{diagnostic.warnings.map((warning) => <li key={warning}>{routeWarningLabel(warning)}</li>)}</ul>}
-        </>}
+        </>)}
       </>}
     </section>
     <section aria-label="模型资料清单" className="model-facts-results" aria-busy={list.loading}>
-      <header><h2>模型与变种 <small>{list.data?.total ?? '—'}</small></h2><span>目录采集：{catalogTime(list.data?.catalog_fetched_at)}</span></header>
       {list.loading && !list.data ? <LoadingState label="读取模型资料目录" /> : list.error && !list.data ? <ErrorState message={list.error} retry={list.refresh} /> : list.data && <>
         {list.stale && <p className="model-facts-alert" role="alert">目录读取失败，保留当前范围的上次结果：{list.error}<button className="text-button" type="button" onClick={list.refresh}>重试目录</button></p>}
         {overrideNotice && <p className="model-facts-alert" role="status">{overrideNotice}</p>}
         {!list.data.items.length ? <div className="model-facts-empty"><EmptyState label="当前筛选没有模型资料" /><button className="secondary-button" type="button" onClick={() => { setFilters({}); setSearchDraft(''); setPage(1) }}>清除筛选</button></div> : <div className="model-facts-grid">{list.data.items.map((fact) => <ModelCatalogCard fact={fact} scope={scope} onEdit={setEditingModel} key={fact.model} />)}</div>}
         <Pagination label="模型资料分页" page={page} pageSize={PAGE_SIZE} total={list.data.total} onPage={setPage} />
-        <p className="model-facts-note">来源：{catalogSourceLabel(list.data.catalog_source || '') || '未知'}。零参考价仅描述已知 token 价目；缓存写入、按次费用、站点倍率与实际账单需分别核对。</p>
       </>}
     </section>
     {editingModel && <ModelCatalogOverrideEditor key={editingModel} model={editingModel} close={() => setEditingModel('')} saved={(message) => finishOverride(editingModel, message)} />}
@@ -131,32 +135,82 @@ export default function ModelCatalogPage() {
 
 export function ModelCatalogCard({ fact, scope, onEdit }: { fact: ModelCatalogFact; scope: ModelRouteScope; onEdit?: (model: string) => void }) {
   const route = catalogRouteLink(fact.model, scope)
-  const booleanFields = [['工具调用', fact.capabilities.tools], ['结构化输出', fact.capabilities.structured_output], ['模型推理', fact.capabilities.reasoning]] as const
-  return <article className="model-facts-card" data-model={fact.model}>
+  const summaryFields = [['工具调用', fact.capabilities.tools], ['结构化', fact.capabilities.structured_output], ['推理', fact.capabilities.reasoning]] as const
+  const rawProvider = fact.provider.status === 'unknown' ? '' : fact.provider.value.trim()
+  const providerName = rawProvider ? PROVIDER_LABELS[rawProvider.toLowerCase()] || rawProvider : ''
+  const providerLabel = providerName ? `${providerName}${fact.provider.status === 'conflict' ? '（冲突）' : fact.provider.status === 'stale' ? '（旧值）' : ''}` : '供应商未知'
+  const providerVendor = vendorMarkKey(rawProvider)
+  const vendorKey = providerVendor === 'other' ? vendorMarkKey(fact.model) : providerVendor
+  const canonicalDiffers = fact.canonical_model !== fact.model
+  const identityTitle = [canonicalDiffers ? `统一名：${fact.canonical_model}` : '', fact.variant_family ? `系列：${fact.variant_family}` : ''].filter(Boolean).join(' · ')
+  const observedAt = catalogTime(fact.pricing.observed_at)
+  const compactObservedAt = observedAt === '时间未知' ? observedAt : observedAt.replace(/^\d{4}\//, '').replace(/:\d{2}$/, '')
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  return <article className={`model-facts-card model-vendor--${vendorKey}`} data-model={fact.model}>
     <div className="model-facts-card-summary">
-      <header><h3 title={fact.model}>{fact.model}</h3><span>{fact.provider.status === 'unknown' ? '供应商未知' : `${fact.provider.value}${fact.provider.status === 'conflict' ? '（冲突）' : fact.provider.status === 'stale' ? '（旧值）' : ''}`}</span>{fact.override && <small className="model-facts-override-badge">人工覆盖 · r{fact.override.revision}</small>}</header>
-      <p className="model-facts-identity" title={fact.canonical_model}>统一名：{fact.canonical_model}{fact.variant_family && <span>系列：{fact.variant_family}</span>}</p>
-      <dl className="model-facts-capabilities"><div><dt>上下文</dt><dd>{catalogCountLabel(fact.capabilities.context_tokens)}</dd></div>{booleanFields.map(([label, field]) => <div key={label}><dt>{label}</dt><dd data-status={field.status}>{catalogBooleanLabel(field)}</dd></div>)}</dl>
-      <div className="model-facts-pricing" data-status={fact.pricing.status}><span>{fact.override?.fields.includes('pricing') ? '人工参考价' : '厂商参考价'} · USD / 百万 token</span><div><span>输入<strong>{catalogPriceLabel(fact.pricing, 'input_price')}</strong></span><span>输出<strong>{catalogPriceLabel(fact.pricing, 'output_price')}</strong></span></div><small>价目观察：{catalogTime(fact.pricing.observed_at)}</small></div>
-      <footer><span>启用 / 已配置渠道：{fact.enabled_channels} / {fact.configured_channels}</span>{route && <a href={`#${route.replace('/routing?', '/model-catalog?')}`}>观察此模型</a>}{onEdit && <button type="button" className="text-button" onClick={() => onEdit(fact.model)}>编辑人工覆盖</button>}</footer>
+      <header className="model-facts-card-head">
+        <span className="model-facts-vendor" aria-hidden="true" title={providerLabel}><VendorMark vendor={vendorKey} size={22} /></span>
+        <div className="model-facts-heading">
+          <h3 title={fact.model}>{fact.model}</h3>
+          <div className="model-facts-provider" data-status={fact.provider.status} title={rawProvider && rawProvider !== providerName ? `${providerLabel} · ${rawProvider}` : providerLabel}>
+            <span>{providerLabel}</span>
+            {fact.override && <small className="model-facts-override-badge">人工覆盖 · r{fact.override.revision}</small>}
+          </div>
+        </div>
+        <button className="model-facts-details-button" type="button" aria-label={`查看 ${fact.model} 的能力、价格与资料来源`} title="查看能力、价格与资料来源" onClick={() => setDetailsOpen(true)}><FileText size={15} aria-hidden="true" /></button>
+      </header>
+      <p className="model-facts-identity" title={identityTitle || undefined}>
+        {canonicalDiffers && <span>统一名：{fact.canonical_model}</span>}
+        {fact.variant_family && <span>系列：{fact.variant_family}</span>}
+      </p>
+      <dl className="model-facts-capabilities"><div><dt>上下文</dt><dd>{catalogCountLabel(fact.capabilities.context_tokens)}</dd></div>{summaryFields.map(([label, field]) => <div key={label}><dt>{label}</dt><dd data-status={field.status}>{catalogBooleanLabel(field)}</dd></div>)}</dl>
+      <div className="model-facts-pricing" data-status={fact.pricing.status}>
+        <div className="model-facts-pricing-head"><span>{fact.override?.fields.includes('pricing') ? '人工参考价' : '厂商参考价'} · USD / 百万 token</span><small title={`价目观察：${observedAt}`}>价目观察：{compactObservedAt}</small></div>
+        <div className="model-facts-pricing-values"><span>输入<strong>{catalogPriceLabel(fact.pricing, 'input_price')}</strong></span><span>输出<strong>{catalogPriceLabel(fact.pricing, 'output_price')}</strong></span></div>
+      </div>
+      <footer>
+        <span className="model-facts-channel-count">启用 / 已配置渠道：{fact.enabled_channels} / {fact.configured_channels}</span>
+        <div className="model-facts-card-actions">{route && <a href={`#${route.replace('/routing?', '/model-catalog?')}`}>检查此模型</a>}{onEdit && <button type="button" className="text-button" onClick={() => onEdit(fact.model)}>编辑人工覆盖</button>}</div>
+      </footer>
     </div>
-    <details className="model-facts-evidence"><summary>能力、价格与资料来源</summary>
-      <p>显式别名 {fact.alias_count} 个：{fact.aliases?.join('、') || '无预览'}{fact.alias_count > (fact.aliases?.length || 0) ? '（仅展示前 8 项，可搜索完整别名）' : ''}</p>
-      <EvidenceList evidence={fact.sources} />
-      <dl><div><dt>供应商</dt><dd><EvidenceList evidence={fact.provider.evidence} /></dd></div>
-        <div><dt>输入模态</dt><dd>{modalityLabel(fact.capabilities.input_modalities)}<EvidenceList evidence={fact.capabilities.input_modalities.evidence} /></dd></div>
-        <div><dt>输出模态</dt><dd>{modalityLabel(fact.capabilities.output_modalities)}<EvidenceList evidence={fact.capabilities.output_modalities.evidence} /></dd></div>
-        <div><dt>上下文</dt><dd>{catalogCountLabel(fact.capabilities.context_tokens)}<EvidenceList evidence={fact.capabilities.context_tokens.evidence} /></dd></div>
-        <div><dt>最大输出</dt><dd>{catalogCountLabel(fact.capabilities.max_output_tokens)}<EvidenceList evidence={fact.capabilities.max_output_tokens.evidence} /></dd></div>
-        {[...booleanFields, ['转换器思考参数', fact.capabilities.translation_thinking] as const].map(([label, field]) => <div key={label}><dt>{label}</dt><dd>{catalogBooleanLabel(field)}<EvidenceList evidence={field.evidence} /></dd></div>)}
-        {([['缓存读取', 'cache_read_price'], ['缓存写入', 'cache_write_price'], ['按次价格', 'per_call_price']] as const).map(([label, key]) => <div key={key}><dt>{label}</dt><dd>{catalogPriceLabel(fact.pricing, key)}{key === 'per_call_price' ? ' / 次' : ' / 百万 token'}</dd></div>)}
-      </dl>
-      {!!fact.pricing.tiers?.length && <div className="model-facts-tiers" aria-label="分档参考价">{fact.pricing.tiers.map((tier, index) => <p key={index}>输入边界 {tier.max_input_tokens || '无上限'}：输入 {tier.input_price}，输出 {tier.output_price}，缓存读取 {tier.cache_read_price ?? '未知'}（USD / 百万 token{fact.pricing.stale ? '，旧值' : ''}）</p>)}</div>}
-      <EvidenceList evidence={fact.pricing.sources} />
-      <p>模型推理与转换器思考参数分别记录；静态转换支持不能证明模型接受请求。人工覆盖仅补充参考资料，不改变路由或账单，也不鉴定上游模型身份；厂商参考价与站点价目、倍率及实际已记录金额分别核对。</p>
-      {route && <a href={`#${route}`}>查看此模型路由</a>}
-    </details>
+    {detailsOpen && <Modal title="能力、价格与资料来源" id={fact.model} eyebrow="模型资料详情" close={() => setDetailsOpen(false)} wide><ModelCatalogEvidence fact={fact} scope={scope} /></Modal>}
   </article>
+}
+
+export function ModelCatalogEvidence({ fact, scope }: { fact: ModelCatalogFact; scope: ModelRouteScope }) {
+  const route = catalogRouteLink(fact.model, scope)
+  const booleanFields = [['工具调用', fact.capabilities.tools], ['结构化输出', fact.capabilities.structured_output], ['模型推理', fact.capabilities.reasoning]] as const
+  return <div className="model-facts-evidence">
+    <p>显式别名 {fact.alias_count} 个：{fact.aliases?.join('、') || '无预览'}{fact.alias_count > (fact.aliases?.length || 0) ? '（仅展示前 8 项，可搜索完整别名）' : ''}</p>
+    <EvidenceList evidence={fact.sources} />
+    <dl><div><dt>供应商</dt><dd><EvidenceList evidence={fact.provider.evidence} /></dd></div>
+      <div><dt>输入模态</dt><dd>{modalityLabel(fact.capabilities.input_modalities)}<EvidenceList evidence={fact.capabilities.input_modalities.evidence} /></dd></div>
+      <div><dt>输出模态</dt><dd>{modalityLabel(fact.capabilities.output_modalities)}<EvidenceList evidence={fact.capabilities.output_modalities.evidence} /></dd></div>
+      <div><dt>上下文</dt><dd>{catalogCountLabel(fact.capabilities.context_tokens)}<EvidenceList evidence={fact.capabilities.context_tokens.evidence} /></dd></div>
+      <div><dt>最大输出</dt><dd>{catalogCountLabel(fact.capabilities.max_output_tokens)}<EvidenceList evidence={fact.capabilities.max_output_tokens.evidence} /></dd></div>
+      {[...booleanFields, ['转换器思考参数', fact.capabilities.translation_thinking] as const].map(([label, field]) => <div key={label}><dt>{label}</dt><dd>{catalogBooleanLabel(field)}<EvidenceList evidence={field.evidence} /></dd></div>)}
+      {([['缓存读取', 'cache_read_price'], ['缓存写入', 'cache_write_price'], ['按次价格', 'per_call_price']] as const).map(([label, key]) => <div key={key}><dt>{label}</dt><dd>{catalogPriceLabel(fact.pricing, key)}{key === 'per_call_price' ? ' / 次' : ' / 百万 token'}</dd></div>)}
+    </dl>
+    {!!fact.pricing.tiers?.length && <div className="model-facts-tiers" aria-label="分档参考价">{fact.pricing.tiers.map((tier, index) => <p key={index}>输入边界 {tier.max_input_tokens || '无上限'}：输入 {tier.input_price}，输出 {tier.output_price}，缓存读取 {tier.cache_read_price ?? '未知'}（USD / 百万 token{fact.pricing.stale ? '，旧值' : ''}）</p>)}</div>}
+    <EvidenceList evidence={fact.pricing.sources} />
+    <p>模型推理与转换器思考参数分别记录；静态转换支持不能证明模型接受请求。人工覆盖仅补充参考资料，不改变路由或账单，也不鉴定上游模型身份；厂商参考价与站点价目、倍率及实际已记录金额分别核对。</p>
+    {route && <a href={`#${route}`}>查看此模型路由</a>}
+  </div>
+}
+
+const PROVIDER_LABELS: Record<string, string> = {
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  google: 'Google',
+  xai: 'xAI',
+  deepseek: 'DeepSeek',
+  alibaba: '通义千问',
+  zai: '智谱',
+  minimax: 'MiniMax',
+  moonshotai: 'Kimi',
+  xiaomi: '小米',
+  mistral: 'Mistral',
+  meta: 'Meta',
 }
 
 function modalityLabel(field: CatalogField<string[] | null>): string {

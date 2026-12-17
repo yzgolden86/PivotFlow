@@ -60,7 +60,7 @@ export function catalogQuery(filters: ModelCatalogFilters): string {
   }
   if (filters.free_only !== undefined) params.set('free_only', String(filters.free_only))
   if (filters.client_protocol || filters.token_id) {
-    if (!filters.model?.trim()) throw new Error('观察范围需要完整模型名')
+    if (!filters.model?.trim()) throw new Error('检查可用性需要完整模型名')
   }
   if (filters.client_protocol) {
     if (!routeProtocols.some((item) => item.value === filters.client_protocol)) throw new Error('客户端协议无效')

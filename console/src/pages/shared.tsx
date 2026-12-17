@@ -3,12 +3,14 @@ import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, Eye, EyeOff, RefreshCw, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { listWindow, parsePageInput } from './listWindow'
+import HelpTip from '../components/HelpTip'
 import { registerLiveRegion } from '../components/focusLayers'
 import './sharedPagination.css'
 
-export function PageHeader({ icon: Icon, title, actions, className = '', tone = 'green' }: {
+export function PageHeader({ icon: Icon, title, help, actions, className = '', tone = 'green' }: {
   icon: LucideIcon
   title: ReactNode
+  help?: { label: string; text: string }
   actions?: ReactNode
   className?: string
   tone?: 'green' | 'blue' | 'amber' | 'coral' | 'graphite'
@@ -18,7 +20,7 @@ export function PageHeader({ icon: Icon, title, actions, className = '', tone = 
       <div className="page-header-copy">
         <span className="page-header-icon" aria-hidden="true"><Icon size={20} /></span>
         <div className="page-header-title">
-          <h1>{title}</h1>
+          <h1>{help ? <span className="heading-with-hint">{title}<HelpTip label={help.label} text={help.text} /></span> : title}</h1>
         </div>
       </div>
       {actions && <div className="header-controls">{actions}</div>}

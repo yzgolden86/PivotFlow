@@ -165,7 +165,12 @@ def navigation(page, data, output):
     tabs = page.get_by_role('navigation', name='模型工作区')
     expect(tabs.get_by_role('link', name='模型资料', exact=True)).to_have_attribute('aria-current', 'page')
     expect(page.locator('h1')).to_have_text('模型资料')
-    expect(page.locator('.model-facts-intro')).to_contain_text('不鉴定上游模型身份')
+    expect(page.locator('.model-facts-intro')).to_have_count(0)
+    help_trigger = page.locator('.page-header .help-tip-trigger')
+    expect(help_trigger).to_be_visible()
+    help_trigger.hover()
+    expect(page.locator('.help-tip-bubble')).to_contain_text('不鉴定上游模型身份')
+    page.mouse.move(0, 0)
     assert page.locator('.nav-item', has_text='模型事实').count() == 0
     tabs.get_by_role('link', name='可用模型', exact=True).click()
     expect(tabs.get_by_role('link', name='可用模型', exact=True)).to_have_attribute('aria-current', 'page')

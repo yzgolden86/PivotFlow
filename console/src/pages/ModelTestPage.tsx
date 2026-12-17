@@ -340,12 +340,14 @@ export default function ModelTestPage() {
       <PageHeader
         icon={FlaskConical}
         title="模型列表"
+        help={view === 'probe'
+          ? { label: '连通测试', text: '连通测试会向选定账号或渠道发送真实请求，可能消耗上游额度；一次成功不代表全部能力可用，也不鉴定模型身份。' }
+          : { label: '可用模型', text: '按站点账号和渠道汇总当前可测试的模型，并显示路由协议、来源、渠道与站点价目。这里反映当前配置；厂商能力与来源证据请查看“模型资料”。' }}
         tone="graphite"
         actions={<button className="icon-button icon-button--surface" type="button" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await load(undefined, { force: true, keepSelection: true }) } finally { setRefreshing(false) } }} aria-label="刷新模型数据" title="刷新模型数据"><RefreshCw size={17} className={refreshing ? 'spin' : undefined} /></button>}
       />
 
       <ModelWorkspaceTabs current={view} />
-      {view === 'probe' && <p className="model-facts-note">连通测试会向选定账号或渠道发送真实请求，可能消耗上游额度；一次成功不代表全部能力可用，也不鉴定模型身份。</p>}
 
       {loading ? <LoadingState label="正在汇总站点与渠道模型" /> : error && !channels.length && !accounts.length ? <ErrorState message={error} retry={() => void load()} /> : view === 'catalog' ? (
         <ModelCatalog models={siteModels} sites={sites} accounts={accounts} channels={channels} channelTargets={channelTargets} accountTargets={accountTargets} channelBindings={channelBindings} sitePricing={sitePricing} pendingPricingSites={pendingPricingSites} pricingOutcomes={pricingOutcomes} siteMap={siteMap} accountMap={accountMap} probe={openProbe} />

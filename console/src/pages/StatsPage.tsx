@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Activity, BarChart3, ChevronDown, CircleDollarSign, Gauge, LineChart, List, PieChart, RefreshCw, WalletCards, Zap } from 'lucide-react'
 import { getBalanceDiagnostics, getDashboard, getStats, getStatsFilterOptions, getUsageTrend } from '../api'
 import HelpTip from '../components/HelpTip'
 import useReadSnapshot from '../components/useReadSnapshot'
 import ReadFeedback from '../components/ReadFeedback'
-import type { CostBasis, CostSource, CostStatus, DashboardRange, MetricPoint, StatsEntry, StatsSnapshot } from '../types'
+import type { CostBasis, CostSource, CostStatus, DashboardRange, DashboardSnapshot, MetricPoint, StatsEntry, StatsSnapshot } from '../types'
 import type { BalanceDiagnostics } from '../types'
 import { donutSlicePath, donutSlices } from './donutGeometry'
 import { EmptyState, formatMoney, formatNumber, LoadingState, PageHeader, successTone } from './shared'
@@ -19,6 +19,18 @@ import { statsDistribution } from './statsDistribution.ts'
 import type { DistributionItem, DistributionMode } from './statsDistribution.ts'
 import './statsPresentation.css'
 
+interface DashboardDisplay {
+  stats?: StatsSnapshot
+  dashboard?: DashboardSnapshot
+  trend?: MetricPoint[]
+  balance?: BalanceSnapshot
+  balanceError?: string
+}
+
+function balanceReadErrorFor(status?: StatsSnapshot['balance_history_status']): string {
+  return status === 'unavailable' || status === 'partial_history' ? '本次余额历史未完整读取，保留已确认记录。' : ''
+}
+
 export default function StatsPage() {
   const [range, setRange] = useState<DashboardRange>('today')
   const [channel, setChannel] = useState('')
@@ -32,9 +44,8 @@ export default function StatsPage() {
   const [balanceDays, setBalanceDays] = useState<BalanceHistoryDays>(14)
   const loadSequence = useRef(0)
   const mainReading = useRef(false)
-  const [balance, setBalance] = useState<BalanceSnapshot>()
-  const appliedBalanceSource = useRef<StatsSnapshot>()
-  const [balanceReadError, setBalanceReadError] = useState('')
+  const coreBusy = useRef(false)
+  const [displayed, setDisplayed] = useState<DashboardDisplay>({})
   const [diagnosticOpen, setDiagnosticOpen] = useState(false)
   const [diagnostic, setDiagnostic] = useState<BalanceDiagnostics | null>(null)
   const [diagnosticError, setDiagnosticError] = useState('')
@@ -52,26 +63,9 @@ export default function StatsPage() {
   const dashboardRead = useReadSnapshot(JSON.stringify(filters), readDashboard)
   const readOptions = useCallback((signal: AbortSignal) => getStatsFilterOptions(range, signal), [range])
   const optionsRead = useReadSnapshot(range, readOptions)
-  const snapshot = statsRead.data
-  const dashboard = dashboardRead.data
+  const snapshot = displayed.stats
+  const dashboard = displayed.dashboard
   const options = optionsRead.data
-
-  useEffect(() => {
-    if (statsRead.error) { setBalanceReadError(statsRead.error); return }
-    if (!snapshot || appliedBalanceSource.current === snapshot) return
-    appliedBalanceSource.current = snapshot
-    setBalance((previous) => refreshedBalanceHistory(previous, snapshot))
-    setBalanceReadError(snapshot.balance_history_status === 'unavailable' || snapshot.balance_history_status === 'partial_history' ? '本次余额历史未完整读取，保留已确认记录。' : '')
-  }, [snapshot, statsRead.error])
-  useEffect(() => {
-    const polling = startBalanceHistoryPolling<StatsSnapshot>((signal) => getStats({ range: 'today' }, signal), (data) => {
-      setBalance((previous) => refreshedBalanceHistory(previous, data))
-      setBalanceReadError(data.balance_history_status === 'unavailable' || data.balance_history_status === 'partial_history' ? '本次余额历史未完整读取，保留已确认记录。' : '')
-    }, setBalanceReadError, { version: () => loadSequence.current, canRead: () => !mainReading.current })
-    balancePolling.current = polling
-    return () => { polling.stop(); balancePolling.current = null }
-  }, [])
-  const retryBalance = useCallback(() => balancePolling.current?.refresh(), [])
   const loadDiagnostic = useCallback(() => {
     const controller = new AbortController()
     setDiagnosticError('')
@@ -85,7 +79,37 @@ export default function StatsPage() {
   const trendFilters = useMemo(() => ({ range: trendRange, channel_name: channel, model, cost_source: costSource, cost_status: costStatus, cost_basis: costBasis }), [channel, costBasis, costSource, costStatus, model, trendRange])
   const readTrend = useCallback((signal: AbortSignal) => getUsageTrend(trendFilters, signal), [trendFilters])
   const trend = useReadSnapshot(JSON.stringify(trendFilters), readTrend)
-  const refreshing = statsRead.loading || dashboardRead.loading || optionsRead.loading || trend.loading
+  const coreLoading = statsRead.loading || dashboardRead.loading || trend.loading
+  const refreshing = coreLoading || optionsRead.loading
+  const hasCoreDisplay = Boolean(displayed.stats || displayed.dashboard || displayed.trend || displayed.balance)
+  const balance = displayed.balance
+  const balanceReadError = displayed.balanceError || ''
+
+  useEffect(() => { coreBusy.current = coreLoading }, [coreLoading])
+  useLayoutEffect(() => {
+    if (coreLoading) return
+    setDisplayed((current) => {
+      const stats = statsRead.data ?? current.stats
+      const dashboard = dashboardRead.data ?? current.dashboard
+      const nextTrend = trend.data ?? current.trend
+      const statsChanged = Boolean(statsRead.data && statsRead.data !== current.stats)
+      const balance = statsChanged && statsRead.data ? refreshedBalanceHistory(current.balance, statsRead.data) : current.balance
+      const balanceError = statsRead.error || (statsChanged && statsRead.data ? balanceReadErrorFor(statsRead.data.balance_history_status) : current.balanceError || '')
+      if (stats === current.stats && dashboard === current.dashboard && nextTrend === current.trend && balance === current.balance && balanceError === current.balanceError) return current
+      return { stats, dashboard, trend: nextTrend, balance, balanceError }
+    })
+  }, [coreLoading, dashboardRead.data, statsRead.data, statsRead.error, trend.data])
+  useEffect(() => {
+    const polling = startBalanceHistoryPolling<StatsSnapshot>((signal) => getStats({ range: 'today' }, signal), (data) => {
+      setDisplayed((current) => ({ ...current, balance: refreshedBalanceHistory(current.balance, data), balanceError: balanceReadErrorFor(data.balance_history_status) }))
+    }, (message) => setDisplayed((current) => ({ ...current, balanceError: message })), {
+      version: () => loadSequence.current,
+      canRead: () => !mainReading.current && !coreBusy.current,
+    })
+    balancePolling.current = polling
+    return () => { polling.stop(); balancePolling.current = null }
+  }, [])
+  const retryBalance = useCallback(() => balancePolling.current?.refresh(), [])
   const entries = snapshot?.stats || []
   const totals = useMemo(() => sumStats(entries), [entries])
   const totalTokens = dashboard ? (dashboard.totals.input_tokens || 0) + (dashboard.totals.output_tokens || 0) : undefined
@@ -127,49 +151,54 @@ export default function StatsPage() {
       </div>
 
       <ReadFeedback label="筛选选项" read={optionsRead} retryLabel="重试筛选选项" />
-      <section className="stat-kpis" aria-label="统计汇总">
-        <MiniKPI icon={Zap} label="请求总量" value={snapshot ? formatNumber(totals.total) : '—'} meta={snapshot ? `${formatNumber(totals.success)} 成功` : '统计暂不可用'} />
-        <MiniKPI icon={Gauge} label="成功率" value={snapshot && totals.total ? `${(totals.success / totals.total * 100).toFixed(1)}%` : '—'} meta={snapshot ? `${formatNumber(totals.error)} 失败` : '统计暂不可用'} />
-        <MiniKPI icon={Activity} label="Token 总量" value={totalTokens === undefined ? '—' : formatNumber(totalTokens)} meta={dashboard ? `${formatNumber(dashboard.totals.cache_read_tokens)} 缓存命中` : '汇总暂不可用'} />
-        <article className={`stats-cost-kpi stats-cost-kpi--${costView.coverageState}`}>
-          <span><CircleDollarSign size={17} /></span>
-          <div>
-            <small className="stats-kpi-label">已记录费用 · USD<HelpTip label="已记录费用" text={`本地记录金额，尚未与上游账单对账。${costView.coverageText}；未记录的费用不计为零。来源与金额可在下方渠道、模型明细中查看。`} /></small><strong>{costAmount}</strong>
-          </div>
-        </article>
-      </section>
-      <ReadFeedback label="数据汇总" read={dashboardRead} retryLabel="重试数据汇总" />
+      {!hasCoreDisplay && coreLoading ? <LoadingState label="正在同步读取数据面板" /> : (
+        <div className={`stats-core-content${coreLoading ? ' is-syncing' : ''}`} aria-busy={coreLoading}>
+          {coreLoading && hasCoreDisplay && <div className="stats-core-sync-status" role="status" aria-live="polite"><RefreshCw size={14} className="spin" /><span>正在同步刷新数据面板</span></div>}
+          <section className="stat-kpis" aria-label="统计汇总">
+            <MiniKPI icon={Zap} label="请求总量" value={snapshot ? formatNumber(totals.total) : '—'} meta={snapshot ? `${formatNumber(totals.success)} 成功` : '统计暂不可用'} />
+            <MiniKPI icon={Gauge} label="成功率" value={snapshot && totals.total ? `${(totals.success / totals.total * 100).toFixed(1)}%` : '—'} meta={snapshot ? `${formatNumber(totals.error)} 失败` : '统计暂不可用'} />
+            <MiniKPI icon={Activity} label="Token 总量" value={totalTokens === undefined ? '—' : formatNumber(totalTokens)} meta={dashboard ? `${formatNumber(dashboard.totals.cache_read_tokens)} 缓存命中` : '汇总暂不可用'} />
+            <article className={`stats-cost-kpi stats-cost-kpi--${costView.coverageState}`}>
+              <span><CircleDollarSign size={17} /></span>
+              <div>
+                <small className="stats-kpi-label">已记录费用 · USD<HelpTip label="已记录费用" text={`本地记录金额，尚未与上游账单对账。${costView.coverageText}；未记录的费用不计为零。来源与金额可在下方渠道、模型明细中查看。`} /></small><strong>{costAmount}</strong>
+              </div>
+            </article>
+          </section>
+          <ReadFeedback label="数据汇总" read={dashboardRead} retryLabel="重试数据汇总" showLoading={false} />
 
-      <div className="stats-charts-grid">
-      <section className="trend-workbench data-dashboard-trend" aria-label="用量走势">
-        <header>
-          <div><LineChart size={18} /><h2>用量走势</h2><HelpTip label="用量走势" text="本周与本月按日汇总，今日按 3 小时汇总；时间范围独立于上方统计，沿用当前渠道、模型和费用筛选。曲线保留实际采样值，各指标使用独立刻度。" /></div>
-          <div className="stats-trend-controls">
-            <select value={trendRange} onChange={(event) => setTrendRange(event.target.value as DashboardRange)} aria-label="用量走势时间范围"><option value="today">今日</option><option value="this_week">本周</option><option value="this_month">本月</option></select>
-            <div className="trend-chart-toggle" role="group" aria-label="趋势图形式">
-              <button type="button" className={chartMode === 'curve' ? 'is-active' : ''} onClick={() => setChartMode('curve')} aria-pressed={chartMode === 'curve'} aria-label="曲线视图" title="曲线视图"><LineChart size={15} /></button>
-              <button type="button" className={chartMode === 'bars' ? 'is-active' : ''} onClick={() => setChartMode('bars')} aria-pressed={chartMode === 'bars'} aria-label="柱状视图" title="柱状视图"><BarChart3 size={15} /></button>
-            </div>
+          <div className="stats-charts-grid">
+            <section className="trend-workbench data-dashboard-trend" aria-label="用量走势">
+              <header>
+                <div><LineChart size={18} /><h2>用量走势</h2><HelpTip label="用量走势" text="本周与本月按日汇总，今日按 3 小时汇总；时间范围独立于上方统计，沿用当前渠道、模型和费用筛选。曲线保留实际采样值，各指标使用独立刻度。" /></div>
+                <div className="stats-trend-controls">
+                  <select value={trendRange} onChange={(event) => setTrendRange(event.target.value as DashboardRange)} aria-label="用量走势时间范围"><option value="today">今日</option><option value="this_week">本周</option><option value="this_month">本月</option></select>
+                  <div className="trend-chart-toggle" role="group" aria-label="趋势图形式">
+                    <button type="button" className={chartMode === 'curve' ? 'is-active' : ''} onClick={() => setChartMode('curve')} aria-pressed={chartMode === 'curve'} aria-label="曲线视图" title="曲线视图"><LineChart size={15} /></button>
+                    <button type="button" className={chartMode === 'bars' ? 'is-active' : ''} onClick={() => setChartMode('bars')} aria-pressed={chartMode === 'bars'} aria-label="柱状视图" title="柱状视图"><BarChart3 size={15} /></button>
+                  </div>
+                </div>
+              </header>
+              <ReadFeedback label="用量走势" read={trend} retryLabel="重试用量走势" showLoading={false} />
+              {displayed.trend ? <CombinedTrendChart points={displayed.trend} mode={chartMode} /> : null}
+            </section>
+            {balance ? <BalanceHistoryPanel points={balance.balance_history || []} schedule={balanceSchedule} days={balanceDays} asOfDay={balanceAsOf} onDaysChange={setBalanceDays} historyStatus={balance.balance_history_status} readError={balanceReadError} retry={retryBalance} retryDisabled={coreLoading} diagnostic={diagnostic} diagnosticError={diagnosticError} diagnosticOpen={diagnosticOpen} onToggleDiagnostic={() => { if (diagnosticOpen) setDiagnosticOpen(false); else if (diagnostic) setDiagnosticOpen(true); else loadDiagnostic() }} onDownloadDiagnostic={() => {
+              if (!diagnostic) return
+              const blob = new Blob([JSON.stringify(diagnostic, null, 2)], { type: 'application/json' })
+              const url = URL.createObjectURL(blob)
+              const link = document.createElement('a')
+              link.href = url
+              link.download = `balance-diagnostics-${diagnostic.business_day}.json`
+              link.click()
+              URL.revokeObjectURL(url)
+            }} /> : <section className="balance-change-panel" aria-label="余额变化"><header><h2>余额变化</h2></header><ReadFeedback label="余额记录" read={{ loading: coreLoading, error: balanceReadError, refresh: retryBalance }} retryLabel="重试余额记录" showLoading={false} busyLabel="等待统计读取完成。" /></section>}
           </div>
-        </header>
-        <ReadFeedback label="用量走势" read={trend} retryLabel="重试用量走势" />
-        {trend.data ? <CombinedTrendChart points={trend.data} mode={chartMode} /> : null}
-      </section>
-      {balance ? <BalanceHistoryPanel points={balance.balance_history || []} schedule={balanceSchedule} days={balanceDays} asOfDay={balanceAsOf} onDaysChange={setBalanceDays} historyStatus={balance.balance_history_status} readError={balanceReadError} retry={retryBalance} retryDisabled={statsRead.loading} diagnostic={diagnostic} diagnosticError={diagnosticError} diagnosticOpen={diagnosticOpen} onToggleDiagnostic={() => { if (diagnosticOpen) setDiagnosticOpen(false); else if (diagnostic) setDiagnosticOpen(true); else loadDiagnostic() }} onDownloadDiagnostic={() => {
-        if (!diagnostic) return
-        const blob = new Blob([JSON.stringify(diagnostic, null, 2)], { type: 'application/json' })
-        const url = URL.createObjectURL(blob)
-        const link = document.createElement('a')
-        link.href = url
-        link.download = `balance-diagnostics-${diagnostic.business_day}.json`
-        link.click()
-        URL.revokeObjectURL(url)
-      }} /> : <section className="balance-change-panel" aria-label="余额变化"><header><h2>余额变化</h2></header><ReadFeedback label="余额记录" read={{ loading: statsRead.loading, error: balanceReadError, refresh: retryBalance }} retryLabel="重试余额记录" busyLabel="等待统计读取完成。" /></section>}
-      </div>
 
-      {snapshot && entries.length > 0 ? <StatsDistribution entries={entries} /> : null}
-      <ReadFeedback label="统计数据" read={statsRead} retryLabel="重试统计数据" showLoading={false} />
-      {!snapshot ? statsRead.loading ? <LoadingState label="正在计算数据面板" /> : null : entries.length === 0 ? <EmptyState label="当前范围暂无统计数据" /> : (
+          {snapshot && entries.length > 0 ? <StatsDistribution entries={entries} /> : null}
+          <ReadFeedback label="统计数据" read={statsRead} retryLabel="重试统计数据" showLoading={false} />
+        </div>
+      )}
+      {snapshot ? entries.length === 0 ? <EmptyState label="当前范围暂无统计数据" /> : (
         <section className={`stats-records-wrap${detailsOpen ? ' is-open' : ''}`}>
           <button className="stats-records-toggle" type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
             <span><List size={16} /><strong>渠道 / 模型明细</strong><em>{entries.length} 项</em></span>
@@ -180,7 +209,7 @@ export default function StatsPage() {
             {entries.map((entry, index) => <StatsRow entry={entry} key={`${entry.channel_id}-${entry.model}-${index}`} />)}
           </div>}
         </section>
-      )}
+      ) : null}
     </div>
   )
 }

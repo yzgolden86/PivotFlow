@@ -33,3 +33,11 @@ test('U05 pie and list distributions share one bounded dataset and inline help',
   assert.match(css, /stats-distribution-legend \{[^}]*max-height: 206px;[^}]*overflow-y: auto/)
   assert.match(css, /stats-distribution > article > header \.help-tip/)
 })
+
+test('U05 dashboard modules commit together after synchronized core reads', () => {
+  assert.match(stats, /const coreLoading = statsRead\.loading \|\| dashboardRead\.loading \|\| trend\.loading/)
+  assert.match(stats, /if \(coreLoading\) return/)
+  assert.match(stats, /setDisplayed\(\(current\) => \{/)
+  assert.match(stats, /stats-core-sync-status/)
+  assert.match(css, /stats-core-content\.is-syncing::before/)
+})

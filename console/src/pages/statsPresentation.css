@@ -4,6 +4,36 @@
 .data-dashboard-page .stats-kpi-label .help-tip { display: inline-flex; }
 
 .data-dashboard-page .stats-distribution-note { margin: 10px 0 0; color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
+.data-dashboard-page .stats-core-content { position: relative; }
+.data-dashboard-page .stats-core-content.is-syncing::before {
+  content: "";
+  position: absolute;
+  z-index: 6;
+  inset: 0;
+  background: color-mix(in srgb, var(--surface) 42%, transparent);
+  border-radius: var(--radius-panel);
+  cursor: progress;
+}
+.data-dashboard-page .stats-core-sync-status {
+  position: absolute;
+  z-index: 7;
+  top: 50%;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  transform: translate(-50%, -50%);
+  color: var(--green-text);
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--green) 28%, var(--border));
+  border-radius: 999px;
+  box-shadow: var(--elev-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .data-dashboard-page .stats-distribution-list,
 .data-dashboard-page .stats-distribution-legend { max-height: 206px; overflow-x: hidden; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .data-dashboard-page .stats-distribution > article > header .help-tip { display: inline-flex; flex: 0 0 auto; }
