@@ -377,7 +377,7 @@ func (s *Server) applySiteSyncProjectionPlan(ctx context.Context, plan siteSyncP
 				ProjectionKey: operation.projectionKey,
 				Name:          operation.name,
 				BaseURL:       routingBaseURL(operation.site.BaseURL),
-				Protocols:     projectedRoutingProtocols(operation.site, operation.protocols),
+				Protocols:     projectedRoutingProtocols(operation.protocols),
 				Models:        operation.models,
 				APIKey:        operation.apiKey,
 				PricingGroup:  operation.pricingGroup,
@@ -680,7 +680,7 @@ func siteSyncChangedFields(channel *model.Config, keys []*model.APIKey, site *mo
 		fields = append(fields, "name")
 	}
 	if len(channel.URLs) != 1 || channel.URLs[0].URL != routingBaseURL(site.BaseURL) ||
-		!siteSyncStringsEqual(channel.URLs[0].Protocols, projectedRoutingProtocols(site, protocols), true) {
+		!siteSyncStringsEqual(channel.URLs[0].Protocols, projectedRoutingProtocols(protocols), true) {
 		fields = append(fields, "url")
 	}
 	if !siteSyncStringsEqual(channel.GetModels(), models, false) {
@@ -715,7 +715,7 @@ func siteSyncChannelMatchesUpstream(channel *model.Config, keys []*model.APIKey,
 	}
 	return strings.TrimSpace(channel.Name) == strings.TrimSpace(name) &&
 		channel.URLs[0].URL == routingBaseURL(site.BaseURL) &&
-		siteSyncStringsEqual(channel.URLs[0].Protocols, projectedRoutingProtocols(site, protocols), true) &&
+		siteSyncStringsEqual(channel.URLs[0].Protocols, projectedRoutingProtocols(protocols), true) &&
 		siteSyncStringsEqual(channel.GetModels(), models, false) &&
 		keys[0].APIKey == strings.TrimSpace(apiKey) &&
 		strings.TrimSpace(currentPricingGroup) == strings.TrimSpace(pricingGroup)

@@ -477,27 +477,148 @@ func TestCreateAnyRouterCookieAccountStoresEncryptedUserContext(t *testing.T) {
 	}
 }
 
-func TestProjectedRoutingProtocolsKeepsRouterFamilyOnAutomaticDetection(t *testing.T) {
+func TestProjectedRoutingProtocolsPreservesExplicitAndDefaultsToAutomatic(t *testing.T) {
 	tests := []struct {
 		name      string
-		site      *model.Site
 		protocols []string
 		want      []string
 	}{
-		{name: "explicit protocol", site: &model.Site{Platform: model.SitePlatformAnyRouter, BaseURL: "https://agentrouter.org"}, protocols: []string{"anthropic"}, want: []string{"anthropic"}},
-		{name: "anyrouter platform", site: &model.Site{Platform: model.SitePlatformAnyRouter, BaseURL: "https://gateway.example.com"}},
-		{name: "agentrouter host", site: &model.Site{Platform: model.SitePlatformNewAPIFamily, BaseURL: "https://agentrouter.org"}},
-		{name: "air outer host", site: &model.Site{Platform: model.SitePlatformNewAPIFamily, BaseURL: "https://ps.air-outer.com"}},
-		{name: "ordinary new api", site: &model.Site{Platform: model.SitePlatformNewAPIFamily, BaseURL: "https://new-api.example.com"}, want: []string{"openai"}},
+		{name: "explicit protocol", protocols: []string{"anthropic"}, want: []string{"anthropic"}},
+		{name: "explicit multiple", protocols: []string{"codex", "openai"}, want: []string{"codex", "openai"}},
+		{name: "unset", protocols: nil},
+		{name: "blank", protocols: []string{" ", ""}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := projectedRoutingProtocols(tt.site, tt.protocols)
+			got := projectedRoutingProtocols(tt.protocols)
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("protocols=%v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestModelRefreshAPIKeyProjectionNegotiatesResponsesBeforeChat(t *testing.T) {
+	var responsesCalls, chatCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/responses":
+			responsesCalls.Add(1)
+			if r.Header.Get("Authorization") != "Bearer sk-freegg" {
+				t.Errorf("authorization=%q", r.Header.Get("Authorization"))
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"resp-freegg","object":"response","status":"completed","model":"gpt-5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"responses ok"}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}`))
+		case "/v1/chat/completions":
+			chatCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusGone)
+			_, _ = w.Write([]byte(`{"error":{"message":"This endpoint has been retired. FreeGG now exclusively serves the OpenAI Responses API (POST /v1/responses)."}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	srv := newInMemoryServer(t)
+	srv.client = upstream.Client()
+	cipher, err := credential.New([]byte("0123456789abcdef0123456789abcdef"), "freegg-projection-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.siteControl.cipher = cipher
+	srv.siteControl.registry = provider.NewRegistry(projectionTestAdapter{})
+	ctx := context.Background()
+	site, err := srv.store.CreateSite(ctx, &model.Site{Name: "FreeGG", Platform: model.SitePlatformNewAPIFamily, BaseURL: upstream.URL, Enabled: true, Timezone: "Asia/Shanghai", TagsJSON: "[]"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := srv.siteControl.createAccount(ctx, site.ID, accountCreateRequest{
+		Label: "main", CredentialType: model.CredentialTypeAPIKey,
+		Credential: provider.Credentials{APIKey: "sk-freegg"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &model.SiteTask{ID: newSiteTaskID(), Kind: "model_refresh", Status: model.SiteTaskStatusRunning}
+	srv.siteControl.refreshAccount(ctx, task, account.ID, true)
+	if task.Status != model.SiteTaskStatusSuccess {
+		t.Fatalf("task=%+v", task)
+	}
+	bindings, err := srv.store.ListSiteChannelBindings(ctx)
+	if err != nil || len(bindings) != 1 {
+		t.Fatalf("bindings=%+v err=%v", bindings, err)
+	}
+	channel, err := srv.store.GetConfig(ctx, bindings[0].ChannelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !channel.URLs[0].UsesAutomaticProtocolDetection() {
+		t.Fatalf("projected protocols=%v, want automatic negotiation", channel.URLs[0].Protocols)
+	}
+
+	injectAPIToken(srv.authService, "test-api-key", 0, 1)
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	srv.SetupRoutes(engine)
+	response := doProxyRequest(t, engine, "/v1/chat/completions", map[string]any{
+		"model":    "gpt-5",
+		"messages": []map[string]string{{"role": "user", "content": "hello"}},
+	}, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if responsesCalls.Load() != 1 || chatCalls.Load() != 0 {
+		t.Fatalf("responses calls=%d chat calls=%d, want 1/0", responsesCalls.Load(), chatCalls.Load())
+	}
+}
+
+func TestModelRefreshUpdatesLegacyOpenAIProjectionToAutomaticProtocols(t *testing.T) {
+	srv := newInMemoryServer(t)
+	cipher, err := credential.New([]byte("0123456789abcdef0123456789abcdef"), "projection-protocol-upgrade-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.siteControl.cipher = cipher
+	srv.siteControl.registry = provider.NewRegistry(projectionTestAdapter{})
+	ctx := context.Background()
+	site, err := srv.store.CreateSite(ctx, &model.Site{Name: "FreeGG", Platform: model.SitePlatformNewAPIFamily, BaseURL: "https://freegg.example", Enabled: true, Timezone: "Asia/Shanghai", TagsJSON: "[]"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := srv.siteControl.createAccount(ctx, site.ID, accountCreateRequest{
+		Label: "main", CredentialType: model.CredentialTypeAPIKey,
+		Credential: provider.Credentials{APIKey: "sk-freegg"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := srv.store.UpsertSiteProjection(ctx, model.SiteProjectionInput{
+		SiteAccountID: account.ID,
+		ProjectionKey: "key:account",
+		Name:          "FreeGG / main",
+		BaseURL:       site.BaseURL,
+		Protocols:     []string{"openai"},
+		Models:        []string{"gpt-5"},
+		APIKey:        "sk-freegg",
+		Enabled:       true,
+	})
+	if err != nil || legacy == nil || legacy.Channel == nil {
+		t.Fatalf("legacy projection=%+v err=%v", legacy, err)
+	}
+
+	task := &model.SiteTask{ID: newSiteTaskID(), Kind: "model_refresh", Status: model.SiteTaskStatusRunning}
+	srv.siteControl.refreshAccount(ctx, task, account.ID, true)
+	if task.Status != model.SiteTaskStatusSuccess {
+		t.Fatalf("task=%+v", task)
+	}
+	channel, err := srv.store.GetConfig(ctx, legacy.Channel.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !channel.URLs[0].UsesAutomaticProtocolDetection() {
+		t.Fatalf("updated protocols=%v, want automatic negotiation", channel.URLs[0].Protocols)
 	}
 }
 

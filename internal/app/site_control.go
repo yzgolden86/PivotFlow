@@ -1655,7 +1655,7 @@ func (s *siteControlService) projectAccountWithModelsForProtocolsOwnership(
 	if strings.TrimSpace(name) == "" {
 		name = fmt.Sprintf("%s / %s", site.Name, account.Label)
 	}
-	protocols = projectedRoutingProtocols(site, protocols)
+	protocols = projectedRoutingProtocols(protocols)
 	baseURL := routingBaseURL(site.BaseURL)
 	sourceHash := model.SiteProjectionSourceHash(baseURL, protocols, filtered, creds.APIKey, account.Enabled)
 	result, err := s.store.UpsertSiteProjection(ctx, model.SiteProjectionInput{SiteAccountID: account.ID, ProjectionKey: projectionKey, Name: name, BaseURL: baseURL, Protocols: protocols, Models: filtered, APIKey: creds.APIKey, SourceHash: sourceHash, PricingGroup: pricingGroup, Enabled: account.Enabled, Force: force, OverrideManual: overrideManual})
@@ -1666,23 +1666,16 @@ func (s *siteControlService) projectAccountWithModelsForProtocolsOwnership(
 	return result, nil
 }
 
-func projectedRoutingProtocols(site *model.Site, protocols []string) []string {
-	protocols = normalizedModelNames(protocols)
-	if len(protocols) > 0 {
-		return protocols
+// projectedRoutingProtocols preserves protocols declared by the upstream
+// provider and otherwise leaves runtime protocol selection automatic. Generic
+// API-key sites and New API forks may serve Chat Completions, Responses, or
+// both, so forcing "openai" here would block Responses-first negotiation.
+func projectedRoutingProtocols(protocols []string) []string {
+	normalized := normalizedModelNames(protocols)
+	if len(normalized) == 0 {
+		return nil
 	}
-	if site != nil {
-		if site.Platform == model.SitePlatformAnyRouter {
-			return nil
-		}
-		if parsed, err := url.Parse(strings.TrimSpace(site.BaseURL)); err == nil {
-			host := strings.ToLower(parsed.Hostname())
-			if strings.Contains(host, "anyrouter") || strings.Contains(host, "agentrouter") || strings.Contains(host, "air-outer") {
-				return nil
-			}
-		}
-	}
-	return []string{"openai"}
+	return normalized
 }
 
 func routingBaseURL(raw string) string {
