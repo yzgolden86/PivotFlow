@@ -33,10 +33,10 @@ export function probeNotice(result: { matched: boolean; provider_id: string; sys
   message: string
   tone: NoticeTone
 } {
-  if (!result.matched) return { message: '未识别到受支持的平台', tone: 'warning' }
+  if (!result.matched) return { message: '站点可访问，但未识别到受支持的平台', tone: 'warning' }
   const detail = result.system_name?.trim()
   return {
-    message: detail ? `站点探测成功：${detail}` : `站点探测成功：${result.provider_id}`,
+    message: detail ? `站点已识别：${detail}` : `站点已识别：${result.provider_id}`,
     tone: 'success',
   }
 }

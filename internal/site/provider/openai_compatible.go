@@ -32,7 +32,11 @@ func (p *OpenAICompatible) Capabilities() ProviderCapabilities {
 }
 
 func (p *OpenAICompatible) Detect(ctx context.Context, baseURL string) (DetectionResult, error) {
-	status, contentType, raw, err := p.requestModels(ctx, AccountRequest{BaseURL: baseURL})
+	return p.DetectWithProxy(ctx, baseURL, "")
+}
+
+func (p *OpenAICompatible) DetectWithProxy(ctx context.Context, baseURL, proxyURL string) (DetectionResult, error) {
+	status, contentType, raw, err := p.requestModels(ctx, AccountRequest{BaseURL: baseURL, ProxyURL: proxyURL})
 	if err != nil {
 		return DetectionResult{}, err
 	}

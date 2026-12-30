@@ -3,7 +3,7 @@ import { useResourceListNavigation } from './useResourceListNavigation'
 import { useResourceTargetFocus } from './useResourceTargetFocus'
 import ResourceNavigationStatus from './ResourceNavigationStatus'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, ExternalLink, FileInput, FileSearch, Globe2, Network, Pencil, Plus, Power, Radar, RefreshCw, Search, Trash2, UserPlus } from 'lucide-react'
+import { Copy, ExternalLink, FileInput, FileSearch, Globe2, MoreHorizontal, Network, Pencil, Plus, Power, Radar, RefreshCw, Search, Trash2, UserPlus } from 'lucide-react'
 import { createSite, deleteSite, getSiteInventory, isAbortError, peekSiteInventory, probeSite, updateSite } from '../api'
 import type { Site, SiteAccount, SiteCascadeResult } from '../types'
 import { EmptyState, ErrorState, LoadingState, OperationNotice, PageHeader, Pagination, SecretInput, SelectionSummary } from './shared'
@@ -292,8 +292,8 @@ export default function SitesPage() {
       { label: '时区', value: details.timezone || 'Asia/Shanghai' },
       { label: '代理方式', value: details.proxy_url ? '自定义代理已配置' : details.use_system_proxy ? '系统代理' : '直连' },
       { label: '账号', value: <DetailList empty="暂无账号" values={(accountIndex.get(details.id)?.accounts ?? []).map((account) => <><a href={`#/accounts?focus_account_id=${account.id}`} onClick={() => setDetails(null)}>{account.label}</a> · #{account.id} · <StatusBadge status={account.status} /> · {account.enabled ? '已启用' : '已停用'}</>)} /> },
-      { label: '最近探测', value: <StatusBadge status={details.last_probe_status} /> },
-      { label: '探测说明', value: details.last_error || '尚无说明' },
+      { label: '最近探测', value: <StatusBadge status={siteProbeDisplayStatus(details)} /> },
+      { label: '探测说明', value: details.last_error ? siteErrorMessage(details.last_error) : '尚无说明' },
       { label: '签到方式', value: siteCheckinMethodHint(details) || '未知' },
       { label: '签到方式检查时间', value: detailDate(details.checkin_method_checked_at) },
       { label: '辅助签到地址', value: <DetailURL value={siteConfiguredCheckinURL(details)} /> },
@@ -304,25 +304,41 @@ export default function SitesPage() {
 }
 
 function SiteRow({ site, accounts, healthyCount, selected, busy, focused, rowRef, select, copy, edit, details, execute }: { site: Site; accounts: SiteAccount[]; healthyCount: number; selected: boolean; busy: boolean; focused: boolean; rowRef: (node: HTMLElement | null) => void; select: () => void; copy: () => void; edit: () => void; details: () => void; execute: (action: 'probe' | 'toggle' | 'delete') => void }) {
+  const [moreOpen, setMoreOpen] = useState(false)
   // 只有显式配置了签到地址才显示入口：给每个 New API 系站点兜底生成个人页链接，
   // 会把手动配置的那几个真正需要人工签到的站点淹掉。
   const checkinURL = siteConfiguredCheckinURL(site)
+  const probeMessage = site.last_error ? siteErrorMessage(site.last_error) : ''
+  const checkinHint = siteCheckinMethodHint(site)
   return <article ref={rowRef} tabIndex={-1} data-site-id={site.id} className={`site-row${selected ? ' row-selected' : ''}${focused ? ' row-focus-highlight' : ''}`}>
     <div className="site-identity"><input className="row-selector" type="checkbox" checked={selected} onChange={select} aria-label={`选择 ${site.name}`} /><div className="site-identity-copy"><a className="entity-link" href={`#/sites?focus_site_id=${site.id}`} title={site.name}><strong>{site.name}</strong></a><span title={`#${site.id} · ${site.timezone || 'Asia/Shanghai'}`}>#{site.id} · {site.timezone || 'Asia/Shanghai'}</span></div></div>
     <div className="site-address"><a className="site-base-link" href={site.base_url} target="_blank" rel="noreferrer" title={`在新标签页打开 ${site.base_url}`}><strong>{site.base_url}</strong></a><span>{site.platform || 'unknown'} · {site.proxy_url ? '自定义代理' : site.use_system_proxy ? '系统代理' : '直连'}</span></div>
     <div className="site-account-summary" title={`${healthyCount} 个正常账号 / 共 ${accounts.length} 个账号`}><strong>{healthyCount}/{accounts.length}</strong></div>
-    <div className="site-probe"><StatusBadge status={site.last_probe_status} />{(site.last_error || siteCheckinMethodHint(site)) && <span title={site.last_error}>{site.last_error}{site.last_error && siteCheckinMethodHint(site) ? ' · ' : ''}{siteCheckinMethodHint(site)}</span>}</div>
+    <div className="site-probe"><StatusBadge status={siteProbeDisplayStatus(site)} />{(probeMessage || checkinHint) && <span title={probeMessage || checkinHint}>{probeMessage}{probeMessage && checkinHint ? ' · ' : ''}{checkinHint}</span>}</div>
     <div className="row-actions">
-      <button className="icon-button icon-button--surface resource-details-trigger site-details-action" type="button" onClick={details} aria-label={`查看 ${site.name} 详情`} title="查看详情"><FileSearch size={16} aria-hidden="true" /></button>
-      {checkinURL ? <a className="icon-button icon-button--surface" href={checkinURL} target="_blank" rel="noreferrer" aria-label={`打开 ${site.name} 签到页`} title="浏览器辅助签到页"><ExternalLink size={16} /></a> : <span aria-hidden="true" />}
-      <button className="icon-button icon-button--surface" type="button" onClick={() => execute('probe')} disabled={busy} aria-label={`探测 ${site.name}`} title="探测站点"><Radar className={busy ? 'spin' : ''} size={16} /></button>
-      <button className={`icon-button icon-button--surface resource-power-button ${site.enabled ? 'is-on' : ''}`} type="button" onClick={() => execute('toggle')} disabled={busy} aria-label={site.enabled ? `停用 ${site.name}` : `启用 ${site.name}`} aria-pressed={site.enabled} title={site.enabled ? '已启用 · 点击停用站点' : '已停用 · 点击启用站点'}><Power size={16} /></button>
-      <a className="icon-button icon-button--surface" href={`#/accounts?site_id=${site.id}&create=1`} aria-label={`为 ${site.name} 添加账号`} title="添加账号"><UserPlus size={16} /></a>
-      <button className="icon-button icon-button--surface" type="button" onClick={copy} aria-label={`复制 ${site.name} 地址`} title="复制站点地址"><Copy size={16} /></button>
-      <button className="icon-button icon-button--surface" type="button" onClick={edit} aria-label={`编辑 ${site.name}`} title="编辑站点"><Pencil size={16} /></button>
-      <button className="icon-button icon-button--surface danger-button" type="button" onClick={() => execute('delete')} disabled={busy} aria-label={`删除 ${site.name}`}><Trash2 size={16} /></button>
+      <div className="site-primary-actions">
+        <button className="icon-button icon-button--surface resource-details-trigger site-details-action" type="button" onClick={details} aria-label={`查看 ${site.name} 详情`} title="查看详情"><FileSearch size={16} aria-hidden="true" /></button>
+        <button className="icon-button icon-button--surface" type="button" onClick={() => execute('probe')} disabled={busy} aria-label={`探测 ${site.name}`} title="探测站点"><Radar className={busy ? 'spin' : ''} size={16} /></button>
+        <button className={`icon-button icon-button--surface resource-power-button ${site.enabled ? 'is-on' : ''}`} type="button" onClick={() => execute('toggle')} disabled={busy} aria-label={site.enabled ? `停用 ${site.name}` : `启用 ${site.name}`} aria-pressed={site.enabled} title={site.enabled ? '已启用 · 点击停用站点' : '已停用 · 点击启用站点'}><Power size={16} /></button>
+        <a className="icon-button icon-button--surface" href={`#/accounts?site_id=${site.id}&create=1`} aria-label={`为 ${site.name} 添加账号`} title="添加账号"><UserPlus size={16} /></a>
+        <button className="icon-button icon-button--surface site-more-toggle" type="button" onClick={() => setMoreOpen((open) => !open)} aria-expanded={moreOpen} aria-controls={moreOpen ? `site-actions-${site.id}` : undefined} aria-label={moreOpen ? `收起 ${site.name} 更多操作` : `展开 ${site.name} 更多操作`} title={moreOpen ? '收起更多操作' : '更多操作'}><MoreHorizontal size={17} /></button>
+      </div>
+      {moreOpen && <div className="site-secondary-actions" id={`site-actions-${site.id}`} role="group" aria-label={`${site.name} 更多操作`}>
+        {checkinURL && <a className="site-action-menu__item" href={checkinURL} target="_blank" rel="noreferrer" onClick={() => setMoreOpen(false)}><ExternalLink size={15} />辅助签到</a>}
+        <button className="site-action-menu__item" type="button" onClick={() => { setMoreOpen(false); copy() }}><Copy size={15} />复制地址</button>
+        <button className="site-action-menu__item" type="button" onClick={() => { setMoreOpen(false); edit() }}><Pencil size={15} />编辑站点</button>
+        <button className="site-action-menu__item site-action-menu__item--danger" type="button" onClick={() => { setMoreOpen(false); execute('delete') }} disabled={busy}><Trash2 size={15} />删除站点</button>
+      </div>}
     </div>
   </article>
+}
+
+function siteProbeDisplayStatus(site: Pick<Site, 'last_probe_status' | 'last_error'>): string {
+  if (site.last_error === 'site_unreachable') return 'unreachable'
+  if (site.last_probe_status === 'success') return 'recognized'
+  if (site.last_probe_status === 'unsupported') return 'unrecognized'
+  if (site.last_probe_status === 'failed') return 'probe_failed'
+  return 'not_probed'
 }
 
 function SiteFormView({ form, setForm, saving, submit, editing }: { form: SiteForm; setForm: React.Dispatch<React.SetStateAction<SiteForm>>; saving: boolean; submit: (event: React.FormEvent) => void; editing: boolean }) {

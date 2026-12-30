@@ -37,3 +37,7 @@ test('browser_required 的文案说明这是上游短时的人机校验', () => 
 test('浏览器取消请求不会把原生英文 AbortError 直接展示给用户', () => {
   assert.match(shared, /if \(isAbortError\(reason\)\) return '请求已取消'/)
 })
+
+test('无法访问站点时给出地址、网络和代理的明确检查方向', () => {
+  assert.match(shared, /site_unreachable:\s*'站点无法访问，请检查地址、网络或代理设置'/)
+})

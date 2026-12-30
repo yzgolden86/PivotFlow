@@ -4684,7 +4684,6 @@ input[type="password"]::-ms-clear { display: none; width: 0; height: 0; }
   .site-account-summary,
   .site-probe { display: none; }
   .site-row .row-actions { grid-column: 2; grid-row: 1; }
-  .site-row .row-actions .icon-button:nth-last-child(-n+2) { display: none; }
   .record-row.account-grid,
   .record-row.checkin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .record-row.checkin-account-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

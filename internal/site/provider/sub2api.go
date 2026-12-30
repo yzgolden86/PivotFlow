@@ -41,7 +41,11 @@ type sub2Envelope struct {
 }
 
 func (p *Sub2API) Detect(ctx context.Context, baseURL string) (DetectionResult, error) {
-	payload, contentType, err := p.probe(ctx, baseURL, "/api/v1/auth/me")
+	return p.DetectWithProxy(ctx, baseURL, "")
+}
+
+func (p *Sub2API) DetectWithProxy(ctx context.Context, baseURL, proxyURL string) (DetectionResult, error) {
+	payload, contentType, err := p.probeWithProxy(ctx, baseURL, proxyURL, "/api/v1/auth/me")
 	if err != nil {
 		return DetectionResult{}, err
 	}
@@ -488,10 +492,14 @@ func sub2RoutingKeyEnabled(value any) bool {
 }
 
 func (p *Sub2API) probe(ctx context.Context, baseURL, path string) (sub2Envelope, string, error) {
+	return p.probeWithProxy(ctx, baseURL, "", path)
+}
+
+func (p *Sub2API) probeWithProxy(ctx context.Context, baseURL, proxyURL, path string) (sub2Envelope, string, error) {
 	if err := ValidateBaseURL(baseURL, p.clients.AllowPrivate); err != nil {
 		return sub2Envelope{}, "", err
 	}
-	client, err := p.clients.New("")
+	client, err := p.clients.New(proxyURL)
 	if err != nil {
 		return sub2Envelope{}, "", err
 	}

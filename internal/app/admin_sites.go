@@ -151,15 +151,7 @@ func (s *siteControlService) handleSiteProbe(c *gin.Context) {
 	}
 	var result provider.DetectionResult
 	previousPlatform := site.Platform
-	if strings.EqualFold(strings.TrimSpace(site.Platform), model.SitePlatformUnknown) || strings.TrimSpace(site.Platform) == "" {
-		result, err = s.registry.Detect(c.Request.Context(), site.BaseURL)
-	} else {
-		var adapter provider.SiteAdapter
-		adapter, err = s.adapter(site)
-		if err == nil {
-			result, err = adapter.Detect(c.Request.Context(), site.BaseURL)
-		}
-	}
+	result, err = s.detectSitePlatform(c.Request.Context(), site)
 	if err != nil {
 		site.LastProbeStatus = "failed"
 		site.LastError = provider.ErrorCode(err)
@@ -173,6 +165,7 @@ func (s *siteControlService) handleSiteProbe(c *gin.Context) {
 		site.Platform = result.ProviderID
 	} else {
 		site.LastProbeStatus = "unsupported"
+		site.LastError = ""
 	}
 	// Detection reads the same public status document that publishes the
 	// check-in capability, so record it here rather than making the scheduler

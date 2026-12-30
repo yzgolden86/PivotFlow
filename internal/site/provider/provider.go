@@ -20,6 +20,7 @@ const (
 	CodeExpired               = "expired"
 	CodeUserIDRequired        = "user_id_required"
 	CodeTimeout               = "provider_timeout"
+	CodeSiteUnreachable       = "site_unreachable"
 	CodeRateLimited           = "provider_rate_limited"
 	CodeInvalidResponse       = "invalid_response"
 	CodeRequestFailed         = "request_failed"
@@ -305,6 +306,13 @@ type SiteAdapter interface {
 	ListAnnouncements(ctx context.Context, req AccountRequest) ([]Announcement, error)
 }
 
+// ProxyAwareDetector lets site identification use the same per-site network
+// route as account and model operations. Older custom adapters can continue
+// implementing SiteAdapter and receive the existing direct detection call.
+type ProxyAwareDetector interface {
+	DetectWithProxy(ctx context.Context, baseURL, proxyURL string) (DetectionResult, error)
+}
+
 // AccountAuthenticator is implemented by providers that can exchange a user
 // login for a management/session token.
 type AccountAuthenticator interface {
@@ -434,12 +442,24 @@ func NewRegistry(adapters ...SiteAdapter) *Registry {
 // Detect tries adapters in registration order. Management providers must be
 // registered before the API-only OpenAI-compatible fallback.
 func (r *Registry) Detect(ctx context.Context, baseURL string) (DetectionResult, error) {
+	return r.DetectWithProxy(ctx, baseURL, "")
+}
+
+// DetectWithProxy tries adapters in registration order. Management providers
+// must be registered before the API-only OpenAI-compatible fallback.
+func (r *Registry) DetectWithProxy(ctx context.Context, baseURL, proxyURL string) (DetectionResult, error) {
 	if r == nil {
 		return DetectionResult{}, fmt.Errorf("provider registry is nil")
 	}
 	var lastErr error
 	for _, adapter := range r.order {
-		result, err := adapter.Detect(ctx, baseURL)
+		var result DetectionResult
+		var err error
+		if detector, ok := adapter.(ProxyAwareDetector); ok {
+			result, err = detector.DetectWithProxy(ctx, baseURL, proxyURL)
+		} else {
+			result, err = adapter.Detect(ctx, baseURL)
+		}
 		if err != nil {
 			lastErr = err
 			continue

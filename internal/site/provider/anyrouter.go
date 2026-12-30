@@ -26,13 +26,17 @@ func (p *AnyRouter) Capabilities() ProviderCapabilities {
 }
 
 func (p *AnyRouter) Detect(ctx context.Context, baseURL string) (DetectionResult, error) {
+	return p.DetectWithProxy(ctx, baseURL, "")
+}
+
+func (p *AnyRouter) DetectWithProxy(ctx context.Context, baseURL, proxyURL string) (DetectionResult, error) {
 	parsed, _ := url.Parse(baseURL)
 	host := strings.ToLower(parsed.Hostname())
 	if strings.Contains(host, "anyrouter") || strings.Contains(host, "agentrouter") || strings.Contains(host, "air-outer") {
 		return DetectionResult{Matched: true, ProviderID: p.ID(), SystemName: "AnyRouter", Capabilities: p.Capabilities()}, nil
 	}
 	var payload envelope
-	if err := p.family.doJSON(ctx, AccountRequest{BaseURL: baseURL}, http.MethodGet, "/api/status", nil, &payload); err != nil {
+	if err := p.family.doJSON(ctx, AccountRequest{BaseURL: baseURL, ProxyURL: proxyURL}, http.MethodGet, "/api/status", nil, &payload); err != nil {
 		return DetectionResult{}, err
 	}
 	name, _ := stringValue(payload.Data, "system_name")

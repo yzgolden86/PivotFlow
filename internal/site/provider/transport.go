@@ -93,6 +93,38 @@ func (f ClientFactory) New(proxyURL string) (*http.Client, error) {
 	return client, nil
 }
 
+// CheckSiteReachability reports whether the configured site URL returned an
+// HTTP response. HTTP status codes such as 401, 403, 404, and 5xx still prove
+// that the host is reachable, so platform detection can continue separately.
+func (f ClientFactory) CheckSiteReachability(ctx context.Context, baseURL, proxyURL string) error {
+	if err := ValidateBaseURL(baseURL, f.AllowPrivate); err != nil {
+		return &Error{Code: CodeInvalidResponse, Message: err.Error()}
+	}
+	client, err := f.New(proxyURL)
+	if err != nil {
+		return &Error{Code: CodeRequestFailed, Message: err.Error()}
+	}
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(baseURL), nil)
+	if err != nil {
+		return &Error{Code: CodeInvalidResponse, Message: "invalid site URL"}
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return &Error{Code: CodeSiteUnreachable, Message: "site did not respond before the connection timed out"}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &Error{Code: CodeSiteUnreachable, Message: "site did not return an HTTP response"}
+	}
+	_ = response.Body.Close()
+	return nil
+}
+
 // userAgentTransport gives every provider request the User-Agent the rest of
 // PivotFlow already sends (version checks, channel health tests).
 //

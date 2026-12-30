@@ -5,7 +5,7 @@ import { batchNoticeTone, countBatchOutcomes, probeNotice } from './batchOutcome
 test('an unmatched probe is a warning rather than the default success notice', () => {
   const notice = probeNotice({ matched: false, provider_id: '' })
   assert.equal(notice.tone, 'warning')
-  assert.match(notice.message, /未识别/)
+  assert.match(notice.message, /可访问，但未识别/)
 })
 
 test('a matched probe is reported as success only when the backend matched it', () => {

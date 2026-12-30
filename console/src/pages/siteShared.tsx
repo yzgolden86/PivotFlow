@@ -47,16 +47,16 @@ export function StatusBadge({ status }: { status?: string }) {
 }
 
 export function statusTone(status?: string): string {
-  if (['healthy', 'success', 'already_checked', 'active'].includes(status || '')) return 'success'
-  if (['degraded', 'partial', 'browser_required', 'running', 'queued', 'pending', 'prepared', 'in_flight', 'unknown'].includes(status || '')) return 'warning'
-  if (['expired', 'error', 'failed'].includes(status || '')) return 'danger'
+  if (['healthy', 'success', 'already_checked', 'active', 'recognized'].includes(status || '')) return 'success'
+  if (['degraded', 'partial', 'browser_required', 'running', 'queued', 'pending', 'prepared', 'in_flight', 'unknown', 'unrecognized'].includes(status || '')) return 'warning'
+  if (['expired', 'error', 'failed', 'unreachable', 'probe_failed'].includes(status || '')) return 'danger'
   return 'muted'
 }
 
 export function statusLabel(status?: string): string {
   const labels: Record<string, string> = {
     healthy: '正常', degraded: '降级', expired: '已过期', disabled: '已禁用', active: '启用', inactive: '已停用', error: '异常', unknown: '待确认',
-    success: '成功', failed: '失败', already_checked: '已签到', browser_required: '需浏览器', unsupported: '不支持',
+    success: '成功', recognized: '已识别', unrecognized: '平台未识别', unreachable: '站点无法访问', probe_failed: '探测失败', not_probed: '未探测', failed: '失败', already_checked: '已签到', browser_required: '需浏览器', unsupported: '不支持',
     running: '运行中', queued: '排队中', pending: '等待中', partial: '部分成功', cancelled: '已取消', never: '未发送',
     prepared: '准备中', in_flight: '请求已发出',
   }
@@ -108,7 +108,7 @@ export function siteErrorMessage(reason: unknown): string {
 	const detail = separator > 0 ? raw.slice(separator + 2).trim() : ''
   const labels: Record<string, string> = {
 	credential_locked: '凭证加密密钥不可用，请检查数据目录是否可写或主密钥配置是否正确', browser_required: '上游站点返回了浏览器验证页（WAF 人机校验），本次请求未完成；通常是短时触发，等几分钟重试即可',
-    provider_timeout: '站点请求超时', provider_rate_limited: '站点触发限流，请稍后再试', api_key_required: '投影需要 API Key',
+    site_unreachable: '站点无法访问，请检查地址、网络或代理设置', provider_timeout: '站点请求超时', provider_rate_limited: '站点触发限流，请稍后再试', api_key_required: '投影需要 API Key',
     site_task_queue_full: '维护任务队列已满，请稍后重试', server_shutting_down: '服务正在停止，请恢复连接后重试', cancelled: '任务已取消',
     observation_interrupted: '操作结果尚未确认，请先核实上游状态，避免重复操作', site_task_lease_lost: '任务失去执行租约，请确认其他实例的运行状态',
     checkin_outcome_unknown: '无法确认本次签到是否成功，请先核实上游签到记录', site_outcome_pending: '操作结果仍在上游确认中，请稍后重新检查', site_outcome_unavailable: '暂时无法读取操作结果，请稍后重新检查',

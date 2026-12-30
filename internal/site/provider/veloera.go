@@ -23,8 +23,12 @@ func (p *Veloera) Capabilities() ProviderCapabilities {
 }
 
 func (p *Veloera) Detect(ctx context.Context, baseURL string) (DetectionResult, error) {
+	return p.DetectWithProxy(ctx, baseURL, "")
+}
+
+func (p *Veloera) DetectWithProxy(ctx context.Context, baseURL, proxyURL string) (DetectionResult, error) {
 	var payload envelope
-	if err := p.family.doJSON(ctx, AccountRequest{BaseURL: baseURL}, http.MethodGet, "/api/status", nil, &payload); err != nil {
+	if err := p.family.doJSON(ctx, AccountRequest{BaseURL: baseURL, ProxyURL: proxyURL}, http.MethodGet, "/api/status", nil, &payload); err != nil {
 		return DetectionResult{}, err
 	}
 	name, _ := stringValue(payload.Data, "system_name")

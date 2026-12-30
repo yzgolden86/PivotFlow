@@ -33,6 +33,7 @@ type siteControlService struct {
 	configService          *ConfigService
 	cipher                 *credential.Cipher
 	registry               *provider.Registry
+	probeClients           provider.ClientFactory
 	baseCtx                context.Context
 	wg                     *sync.WaitGroup
 	taskMu                 sync.Mutex
@@ -92,8 +93,9 @@ func newSiteControlService(store storage.Store, baseCtx context.Context, wg *syn
 	budget := provider.NewRequestBudget()
 	clients := provider.ClientFactory{Budget: budget}
 	return &siteControlService{
-		store:  store,
-		cipher: cipher,
+		store:        store,
+		cipher:       cipher,
+		probeClients: clients,
 		registry: provider.NewRegistry(
 			provider.NewSub2API(clients),
 			provider.NewVeloera(clients),
@@ -159,6 +161,38 @@ func siteProxyURL(site *model.Site) string {
 		return ""
 	}
 	return provider.DirectProxyURL
+}
+
+const (
+	siteProbeReachabilityTimeout = 8 * time.Second
+	siteProbePlatformTimeout     = 15 * time.Second
+)
+
+// detectSitePlatform separates basic connectivity from platform matching. Any
+// HTTP response proves the URL is reachable, while only a matching adapter
+// identifies a supported platform.
+func (s *siteControlService) detectSitePlatform(ctx context.Context, site *model.Site) (provider.DetectionResult, error) {
+	proxyURL := siteProxyURL(site)
+	reachabilityCtx, cancelReachability := context.WithTimeout(ctx, siteProbeReachabilityTimeout)
+	err := s.probeClients.CheckSiteReachability(reachabilityCtx, site.BaseURL, proxyURL)
+	cancelReachability()
+	if err != nil {
+		return provider.DetectionResult{}, err
+	}
+
+	detectionCtx, cancelDetection := context.WithTimeout(ctx, siteProbePlatformTimeout)
+	defer cancelDetection()
+	if strings.EqualFold(strings.TrimSpace(site.Platform), model.SitePlatformUnknown) || strings.TrimSpace(site.Platform) == "" {
+		return s.registry.DetectWithProxy(detectionCtx, site.BaseURL, proxyURL)
+	}
+	adapter, err := s.adapter(site)
+	if err != nil {
+		return provider.DetectionResult{}, err
+	}
+	if detector, ok := adapter.(provider.ProxyAwareDetector); ok {
+		return detector.DetectWithProxy(detectionCtx, site.BaseURL, proxyURL)
+	}
+	return adapter.Detect(detectionCtx, site.BaseURL)
 }
 
 func newSiteTaskID() string {
@@ -627,9 +661,12 @@ func (s *siteControlService) createAccount(ctx context.Context, siteID int64, re
 	}
 	credentialType := requestedCredentialType(req.CredentialType, req.Credential)
 	if strings.TrimSpace(site.Platform) == "" || strings.EqualFold(site.Platform, model.SitePlatformUnknown) {
-		detectCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		result, detectErr := s.registry.Detect(detectCtx, site.BaseURL)
+		detectCtx, cancel := context.WithTimeout(ctx, siteProbeReachabilityTimeout+siteProbePlatformTimeout+time.Second)
+		result, detectErr := s.detectSitePlatform(detectCtx, site)
 		cancel()
+		if provider.ErrorCode(detectErr) == provider.CodeSiteUnreachable {
+			return nil, detectErr
+		}
 		if detectErr == nil && result.Matched {
 			if result.ProviderID == model.SitePlatformOpenAICompatible && credentialType != model.CredentialTypeAPIKey {
 				return nil, &provider.Error{Code: provider.CodeUnsupported, Message: "management provider was not detected; OpenAI Compatible only accepts an API key"}
