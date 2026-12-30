@@ -196,12 +196,12 @@ function AccountCheckinList({ accounts, siteMap, busy, unconfirmed, tasks, run }
       const apiKeyOnly = account.credential_type === 'api_key'
       const accountReason = account.last_error ? siteErrorMessage(account.last_error) : account.status === 'expired' ? '登录凭证已过期' : account.status === 'error' ? '请核对账号凭证' : account.credential_configured ? '凭证已配置' : '尚未配置凭证'
       return <article className="record-row checkin-account-grid" key={account.id}>
-        <div><a className="entity-link" href={`#/accounts?focus_account_id=${account.id}`}><strong>{account.label}</strong></a><a className="entity-chip" href={`#/sites?focus_site_id=${account.site_id}`}>{site?.name || `站点 #${account.site_id}`}</a></div>
-        <div><StatusBadge status={account.enabled ? account.status : 'disabled'} />{account.last_error || ['expired', 'error'].includes(account.status)
+        <div data-label="账号与站点"><a className="entity-link" href={`#/accounts?focus_account_id=${account.id}`}><strong>{account.label}</strong></a><a className="entity-chip" href={`#/sites?focus_site_id=${account.site_id}`}>{site?.name || `站点 #${account.site_id}`}</a></div>
+        <div data-label="账号状态"><StatusBadge status={account.enabled ? account.status : 'disabled'} />{account.last_error || ['expired', 'error'].includes(account.status)
           ? <OperationDetails className="account-error-message" label={accountReason} ariaLabel={`查看 ${account.label} 状态说明`} title={accountReason}><p className="operation-details-summary">{accountReason}</p></OperationDetails>
           : <span className="account-error-message" title={accountReason}>{accountReason}</span>}</div>
-        <div className="checkin-recent"><StatusBadge status={apiKeyOnly ? 'unsupported' : account.last_checkin_status} /><span>{apiKeyOnly ? '模型 API Key 不支持签到' : account.last_checkin_at ? formatTime(account.last_checkin_at) : '尚未签到'}</span></div>
-        <div className="checkin-schedule"><strong>{apiKeyOnly ? '不支持' : account.auto_checkin ? '已开启' : '未开启'}</strong><span title={checkinScheduleTitle(siteCheckinMethodHint(site), account.timezone || site?.timezone, LOCAL_TIMEZONE)}>{checkinScheduleDetail(siteCheckinMethodHint(site), account.timezone || site?.timezone, LOCAL_TIMEZONE)}</span></div>
+        <div className="checkin-recent" data-label="最近签到"><StatusBadge status={apiKeyOnly ? 'unsupported' : account.last_checkin_status} /><span>{apiKeyOnly ? '模型 API Key 不支持签到' : account.last_checkin_at ? formatTime(account.last_checkin_at) : '尚未签到'}</span></div>
+        <div className="checkin-schedule" data-label="自动签到"><strong>{apiKeyOnly ? '不支持' : account.auto_checkin ? '已开启' : '未开启'}</strong><span title={checkinScheduleTitle(siteCheckinMethodHint(site), account.timezone || site?.timezone, LOCAL_TIMEZONE)}>{checkinScheduleDetail(siteCheckinMethodHint(site), account.timezone || site?.timezone, LOCAL_TIMEZONE)}</span></div>
         <CheckinActions account={account} site={site} busy={busy.has(account.id)} unconfirmed={unconfirmed.has(account.id)} tasks={tasks} run={() => run(account)} />
       </article>
     })}
@@ -214,7 +214,7 @@ function CheckinRow({ attempt, account, site, busy, unconfirmed, recoveryBusy, t
   // 「+< ¥0.0001」这种读不通的东西。余额那两个才用 formatMoneyIn。
   const reward = delta != null && delta > 0.000001 ? `+${currencySymbol(currency) || '$'}${formatNumber(delta, digits)}` : attempt.reward_text || attempt.message || attempt.error_code || '—'
   const balanceDetail = attempt.balance_before != null && attempt.balance_after != null ? `${formatMoneyIn(attempt.balance_before, currency, digits)} → ${formatMoneyIn(attempt.balance_after, currency, digits)}` : attempt.error_code || '无余额变化数据'
-  return <article className="record-row checkin-grid"><div><a className="entity-link" href={`#/accounts?focus_account_id=${attempt.site_account_id}`}><strong>{account?.label || `账号 #${attempt.site_account_id}`}</strong></a>{account ? <a className="entity-chip" href={`#/sites?focus_site_id=${account.site_id}`}>{site?.name || '未知站点'}</a> : <span>未知站点</span>}<span>{attempt.provider_id}</span></div><div><StatusBadge status={attempt.status} /><span>第 {attempt.attempt_no} 次尝试</span></div><div><strong>{attempt.local_day || '—'}</strong><span>{attempt.trigger_scope || 'manual'}</span></div><div><strong className={delta != null && delta > 0.000001 ? 'balance-delta' : ''} title={reward}>{reward}</strong><span>{balanceDetail}</span></div><div><strong>{attempt.finished_at ? formatTime(attempt.finished_at) : '进行中'}</strong><span>{attempt.started_at ? `开始 ${formatTime(attempt.started_at)}` : '—'}</span></div><CheckinActions account={account} site={site} attempt={attempt} busy={busy} unconfirmed={unconfirmed} recoveryBusy={recoveryBusy} tasks={tasks} recover={recover} run={rerun} /></article>
+  return <article className="record-row checkin-grid"><div data-label="账号与站点"><a className="entity-link" href={`#/accounts?focus_account_id=${attempt.site_account_id}`}><strong>{account?.label || `账号 #${attempt.site_account_id}`}</strong></a>{account ? <a className="entity-chip" href={`#/sites?focus_site_id=${account.site_id}`}>{site?.name || '未知站点'}</a> : <span>未知站点</span>}<span>{attempt.provider_id}</span></div><div data-label="结果"><StatusBadge status={attempt.status} /><span>第 {attempt.attempt_no} 次尝试</span></div><div data-label="日期与触发"><strong>{attempt.local_day || '—'}</strong><span>{attempt.trigger_scope || 'manual'}</span></div><div data-label="奖励与余额"><strong className={delta != null && delta > 0.000001 ? 'balance-delta' : ''} title={reward}>{reward}</strong><span>{balanceDetail}</span></div><div data-label="完成时间"><strong>{attempt.finished_at ? formatTime(attempt.finished_at) : '进行中'}</strong><span>{attempt.started_at ? `开始 ${formatTime(attempt.started_at)}` : '—'}</span></div><CheckinActions account={account} site={site} attempt={attempt} busy={busy} unconfirmed={unconfirmed} recoveryBusy={recoveryBusy} tasks={tasks} recover={recover} run={rerun} /></article>
 }
 
 function CheckinActions({ account, site, attempt, busy, unconfirmed, recoveryBusy = false, tasks, recover, run }: { account?: SiteAccount; site?: Site; attempt?: CheckinAttempt; busy: boolean; unconfirmed: boolean; recoveryBusy?: boolean; tasks: TaskItem[]; recover?: (action: CheckinRecoveryAction) => void; run: () => void }) {
@@ -236,7 +236,7 @@ function CheckinActions({ account, site, attempt, busy, unconfirmed, recoveryBus
   const identifiedUnknown = Boolean(attempt && isIdentifiedUnknownCheckin(attempt))
   const historicalUnknown = Boolean(attempt && isIdentifiedUnknownCheckin(attempt) && attempt.local_day !== currentDay)
   if (attempt && account && recover && identifiedUnknown) {
-    return <div className="checkin-actions checkin-action-layout checkin-recovery-actions">
+    return <div className="checkin-actions checkin-action-layout checkin-recovery-actions" data-label="操作">
       {!historicalUnknown && (availability?.manualURL
         ? <a className="secondary-button checkin-action-open" href={availability.manualURL} target="_blank" rel="noreferrer" title="先打开上游核对今天是否已经签到">核对上游<ExternalLink size={12} /></a>
         : <span className="checkin-action-open checkin-action-empty" aria-hidden="true" />)}
@@ -249,7 +249,7 @@ function CheckinActions({ account, site, attempt, busy, unconfirmed, recoveryBus
       <span className="checkin-action-help"><Info size={13} /><span>{historicalUnknown ? '历史记录仅本地结算，不改写今天状态' : '系统不会自动重复签到'}</span></span>
     </div>
   }
-  return <div className="checkin-actions checkin-action-layout">
+  return <div className="checkin-actions checkin-action-layout" data-label="操作">
     {availability?.manualURL
       ? <a className="secondary-button checkin-action-open" href={availability.manualURL} target="_blank" rel="noreferrer" title="在上游站点手动完成签到或验证">打开签到页<ExternalLink size={12} /></a>
       : <span className="checkin-action-open checkin-action-empty" aria-hidden="true" />}

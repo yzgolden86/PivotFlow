@@ -3,7 +3,7 @@ import { useResourceListNavigation } from './useResourceListNavigation'
 import { useResourceTargetFocus } from './useResourceTargetFocus'
 import ResourceNavigationStatus from './ResourceNavigationStatus'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, ExternalLink, FileInput, FileSearch, Globe2, MoreHorizontal, Network, Pencil, Plus, Power, Radar, RefreshCw, Search, Trash2, UserPlus } from 'lucide-react'
+import { ExternalLink, FileInput, FileSearch, Globe2, Network, Pencil, Plus, Power, Radar, RefreshCw, Search, Trash2, UserPlus } from 'lucide-react'
 import { createSite, deleteSite, getSiteInventory, isAbortError, peekSiteInventory, probeSite, updateSite } from '../api'
 import type { Site, SiteAccount, SiteCascadeResult } from '../types'
 import { EmptyState, ErrorState, LoadingState, OperationNotice, PageHeader, Pagination, SecretInput, SelectionSummary } from './shared'
@@ -263,11 +263,6 @@ export default function SitesPage() {
     setBatchBusy(false)
   }
 
-  const copySite = async (site: Site) => {
-    try { await navigator.clipboard.writeText(site.base_url); setNotice(`已复制 ${site.name} 的站点地址`); setNoticeTone('success') }
-    catch { setError('复制失败，请检查浏览器剪贴板权限') }
-  }
-
   return <div className="workspace-page sites-resource-page">
     <PageHeader
       icon={Globe2}
@@ -280,7 +275,7 @@ export default function SitesPage() {
     {selected.size > 0 && <div className="batch-toolbar" aria-label="站点批量操作"><SelectionSummary selected={selected.size} matching={visible.filter((site) => selected.has(site.id)).length} clear={() => setSelected(new Set())} /><div><button type="button" onClick={() => void runBatch('proxy_on')} disabled={batchBusy}><Network size={14} />开启系统代理</button><button type="button" onClick={() => void runBatch('proxy_off')} disabled={batchBusy}><Network size={14} />关闭系统代理</button><button type="button" onClick={() => void runBatch('enable')} disabled={batchBusy}><Power size={14} />启用</button><button type="button" onClick={() => void runBatch('disable')} disabled={batchBusy}><Power size={14} />禁用</button><button className="danger-button" type="button" onClick={() => void runBatch('delete')} disabled={batchBusy}><Trash2 size={14} />删除</button></div></div>}
     {notice && <OperationNotice tone={noticeTone} onDismiss={() => setNotice('')}>{notice}</OperationNotice>}{error && sites.length > 0 && <OperationNotice tone="error">{error}</OperationNotice>}
     <ResourceNavigationStatus result={targetResult} clearFilters={() => { setSearch(''); navigation.resetHandled() }} retry={() => { navigation.resetHandled(); void load(undefined, { force: true }) }} />
-    {loading ? <LoadingState label="正在加载站点资产" /> : error && !sites.length ? <ErrorState message={error} retry={() => void load()} /> : !visible.length ? <EmptyState label={sites.length ? '没有匹配的站点' : '尚未添加站点'} /> : <div className="site-list">{pagedVisible.map((site) => <SiteRow key={site.id} site={site} accounts={accountIndex.get(site.id)?.accounts ?? []} healthyCount={accountIndex.get(site.id)?.healthy ?? 0} selected={selected.has(site.id)} busy={busyId === site.id || (batchBusy && selected.has(site.id))} focused={site.id === focusSiteId} rowRef={(node) => { if (node) rowRefs.current.set(site.id, node); else rowRefs.current.delete(site.id) }} select={() => toggleSelected(site.id)} copy={() => void copySite(site)} edit={() => openForm(site)} details={() => setDetails(site)} execute={(action) => void execute(site, action)} />)}</div>}
+    {loading ? <LoadingState label="正在加载站点资产" /> : error && !sites.length ? <ErrorState message={error} retry={() => void load()} /> : !visible.length ? <EmptyState label={sites.length ? '没有匹配的站点' : '尚未添加站点'} /> : <div className="site-list">{pagedVisible.map((site) => <SiteRow key={site.id} site={site} accounts={accountIndex.get(site.id)?.accounts ?? []} healthyCount={accountIndex.get(site.id)?.healthy ?? 0} selected={selected.has(site.id)} busy={busyId === site.id || (batchBusy && selected.has(site.id))} focused={site.id === focusSiteId} rowRef={(node) => { if (node) rowRefs.current.set(site.id, node); else rowRefs.current.delete(site.id) }} select={() => toggleSelected(site.id)} edit={() => openForm(site)} details={() => setDetails(site)} execute={(action) => void execute(site, action)} />)}</div>}
     {(sites.length > 0 || (!inventoryLoading && !inventoryError)) && <Pagination label="站点分页" page={page} pageSize={pageSize} total={visible.length} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />}
     {editing !== undefined && <Modal title={editing ? '编辑站点' : '添加站点'} close={() => setEditing(undefined)}>{error && <div className="inline-error modal-error">{error}</div>}<SiteFormView form={form} setForm={setForm} saving={saving} submit={save} editing={Boolean(editing)} /></Modal>}
     {details && <ResourceDetails title="站点详情" close={() => setDetails(null)} facts={[
@@ -303,8 +298,7 @@ export default function SitesPage() {
   </div>
 }
 
-function SiteRow({ site, accounts, healthyCount, selected, busy, focused, rowRef, select, copy, edit, details, execute }: { site: Site; accounts: SiteAccount[]; healthyCount: number; selected: boolean; busy: boolean; focused: boolean; rowRef: (node: HTMLElement | null) => void; select: () => void; copy: () => void; edit: () => void; details: () => void; execute: (action: 'probe' | 'toggle' | 'delete') => void }) {
-  const [moreOpen, setMoreOpen] = useState(false)
+function SiteRow({ site, accounts, healthyCount, selected, busy, focused, rowRef, select, edit, details, execute }: { site: Site; accounts: SiteAccount[]; healthyCount: number; selected: boolean; busy: boolean; focused: boolean; rowRef: (node: HTMLElement | null) => void; select: () => void; edit: () => void; details: () => void; execute: (action: 'probe' | 'toggle' | 'delete') => void }) {
   // 只有显式配置了签到地址才显示入口：给每个 New API 系站点兜底生成个人页链接，
   // 会把手动配置的那几个真正需要人工签到的站点淹掉。
   const checkinURL = siteConfiguredCheckinURL(site)
@@ -317,18 +311,14 @@ function SiteRow({ site, accounts, healthyCount, selected, busy, focused, rowRef
     <div className="site-probe"><StatusBadge status={siteProbeDisplayStatus(site)} />{(probeMessage || checkinHint) && <span title={probeMessage || checkinHint}>{probeMessage}{probeMessage && checkinHint ? ' · ' : ''}{checkinHint}</span>}</div>
     <div className="row-actions">
       <div className="site-primary-actions">
-        <button className="icon-button icon-button--surface resource-details-trigger site-details-action" type="button" onClick={details} aria-label={`查看 ${site.name} 详情`} title="查看详情"><FileSearch size={16} aria-hidden="true" /></button>
+        {checkinURL ? <a className="icon-button icon-button--surface" href={checkinURL} target="_blank" rel="noreferrer" aria-label={`打开 ${site.name} 辅助签到`} title="辅助签到"><ExternalLink size={16} aria-hidden="true" /></a> : <button className="icon-button icon-button--surface" type="button" disabled aria-label={`${site.name} 未配置辅助签到地址`} title="未配置辅助签到地址"><ExternalLink size={16} aria-hidden="true" /></button>}
         <button className="icon-button icon-button--surface" type="button" onClick={() => execute('probe')} disabled={busy} aria-label={`探测 ${site.name}`} title="探测站点"><Radar className={busy ? 'spin' : ''} size={16} /></button>
         <button className={`icon-button icon-button--surface resource-power-button ${site.enabled ? 'is-on' : ''}`} type="button" onClick={() => execute('toggle')} disabled={busy} aria-label={site.enabled ? `停用 ${site.name}` : `启用 ${site.name}`} aria-pressed={site.enabled} title={site.enabled ? '已启用 · 点击停用站点' : '已停用 · 点击启用站点'}><Power size={16} /></button>
-        <a className="icon-button icon-button--surface" href={`#/accounts?site_id=${site.id}&create=1`} aria-label={`为 ${site.name} 添加账号`} title="添加账号"><UserPlus size={16} /></a>
-        <button className="icon-button icon-button--surface site-more-toggle" type="button" onClick={() => setMoreOpen((open) => !open)} aria-expanded={moreOpen} aria-controls={moreOpen ? `site-actions-${site.id}` : undefined} aria-label={moreOpen ? `收起 ${site.name} 更多操作` : `展开 ${site.name} 更多操作`} title={moreOpen ? '收起更多操作' : '更多操作'}><MoreHorizontal size={17} /></button>
+        <button className="icon-button icon-button--surface" type="button" onClick={edit} aria-label={`编辑 ${site.name}`} title="编辑站点"><Pencil size={16} /></button>
+        <a className="icon-button icon-button--surface" href={'#/accounts?site_id=' + site.id + '&create=1'} aria-label={'添加账号到 ' + site.name} title="添加账号"><UserPlus size={16} aria-hidden="true" /></a>
+        <button className="icon-button icon-button--surface" type="button" onClick={details} aria-label={'查看 ' + site.name + ' 详情'} title="查看详情"><FileSearch size={16} aria-hidden="true" /></button>
+        <button className="icon-button icon-button--surface danger-button" type="button" onClick={() => execute('delete')} disabled={busy} aria-label={'删除 ' + site.name} title="删除站点"><Trash2 size={16} aria-hidden="true" /></button>
       </div>
-      {moreOpen && <div className="site-secondary-actions" id={`site-actions-${site.id}`} role="group" aria-label={`${site.name} 更多操作`}>
-        {checkinURL && <a className="site-action-menu__item" href={checkinURL} target="_blank" rel="noreferrer" onClick={() => setMoreOpen(false)}><ExternalLink size={15} />辅助签到</a>}
-        <button className="site-action-menu__item" type="button" onClick={() => { setMoreOpen(false); copy() }}><Copy size={15} />复制地址</button>
-        <button className="site-action-menu__item" type="button" onClick={() => { setMoreOpen(false); edit() }}><Pencil size={15} />编辑站点</button>
-        <button className="site-action-menu__item site-action-menu__item--danger" type="button" onClick={() => { setMoreOpen(false); execute('delete') }} disabled={busy}><Trash2 size={15} />删除站点</button>
-      </div>}
     </div>
   </article>
 }

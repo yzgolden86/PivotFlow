@@ -52,6 +52,7 @@ type ChannelAPIKeyRequest struct {
 	AllowedModels   []string `json:"allowed_models,omitempty"`
 	ModelScopeEmpty *bool    `json:"model_scope_empty,omitempty"`
 	CostMultiplier  *float64 `json:"cost_multiplier,omitempty"`
+	Disabled        bool     `json:"disabled,omitempty"`
 }
 
 const maxAPIKeyNoteLength = 512
@@ -70,6 +71,7 @@ func (cr *ChannelRequest) normalizeAPIKeys() []ChannelAPIKeyRequest {
 				AllowedModels:   normalizeAPIKeyModels(item.AllowedModels),
 				ModelScopeEmpty: item.ModelScopeEmpty,
 				CostMultiplier:  normalizeAPIKeyMultiplier(item.CostMultiplier),
+				Disabled:        item.Disabled,
 			})
 		}
 		return keys

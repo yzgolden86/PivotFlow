@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Activity, BarChart3, ChevronDown, CircleDollarSign, Gauge, LineChart, List, PieChart, RefreshCw, WalletCards, Zap } from 'lucide-react'
 import { getBalanceDiagnostics, getDashboard, getStats, getStatsFilterOptions, getUsageTrend } from '../api'
+import AnchoredPopover from '../components/AnchoredPopover'
 import HelpTip from '../components/HelpTip'
 import useReadSnapshot from '../components/useReadSnapshot'
 import ReadFeedback from '../components/ReadFeedback'
@@ -39,6 +40,7 @@ export default function StatsPage() {
   const [costStatus, setCostStatus] = useState<CostStatus | ''>('')
   const [costBasis, setCostBasis] = useState<CostBasis | ''>('')
   const [chartMode, setChartMode] = useState<TrendChartMode>('curve')
+  const [trendMetric, setTrendMetric] = useState<TrendMetric>('requests')
   const [trendRange, setTrendRange] = useState<DashboardRange>('this_month')
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [balanceDays, setBalanceDays] = useState<BalanceHistoryDays>(14)
@@ -170,9 +172,14 @@ export default function StatsPage() {
           <div className="stats-charts-grid">
             <section className="trend-workbench data-dashboard-trend" aria-label="用量走势">
               <header>
-                <div><LineChart size={18} /><h2>用量走势</h2><HelpTip label="用量走势" text="本周与本月按日汇总，今日按 3 小时汇总；时间范围独立于上方统计，沿用当前渠道、模型和费用筛选。曲线保留实际采样值，各指标使用独立刻度。" /></div>
+                <div><LineChart size={18} /><h2>用量走势</h2><HelpTip label="用量走势" text="本周与本月按日汇总，今日按 3 小时汇总；时间范围独立于上方统计，沿用当前渠道、模型和费用筛选。可切换请求量、Token、费用与曲线或柱状视图，悬浮查看时段的具体值。" /></div>
                 <div className="stats-trend-controls">
                   <select value={trendRange} onChange={(event) => setTrendRange(event.target.value as DashboardRange)} aria-label="用量走势时间范围"><option value="today">今日</option><option value="this_week">本周</option><option value="this_month">本月</option></select>
+                  <div className="trend-metric-toggle" role="group" aria-label="趋势指标">
+                    <button type="button" className={trendMetric === 'requests' ? 'is-active' : ''} onClick={() => setTrendMetric('requests')} aria-pressed={trendMetric === 'requests'}><Activity size={14} />请求</button>
+                    <button type="button" className={trendMetric === 'tokens' ? 'is-active' : ''} onClick={() => setTrendMetric('tokens')} aria-pressed={trendMetric === 'tokens'}><Zap size={14} />Token</button>
+                    <button type="button" className={trendMetric === 'cost' ? 'is-active' : ''} onClick={() => setTrendMetric('cost')} aria-pressed={trendMetric === 'cost'}><CircleDollarSign size={14} />费用</button>
+                  </div>
                   <div className="trend-chart-toggle" role="group" aria-label="趋势图形式">
                     <button type="button" className={chartMode === 'curve' ? 'is-active' : ''} onClick={() => setChartMode('curve')} aria-pressed={chartMode === 'curve'} aria-label="曲线视图" title="曲线视图"><LineChart size={15} /></button>
                     <button type="button" className={chartMode === 'bars' ? 'is-active' : ''} onClick={() => setChartMode('bars')} aria-pressed={chartMode === 'bars'} aria-label="柱状视图" title="柱状视图"><BarChart3 size={15} /></button>
@@ -180,7 +187,7 @@ export default function StatsPage() {
                 </div>
               </header>
               <ReadFeedback label="用量走势" read={trend} retryLabel="重试用量走势" showLoading={false} />
-              {displayed.trend ? <CombinedTrendChart points={displayed.trend} mode={chartMode} /> : null}
+              {displayed.trend ? <CombinedTrendChart points={displayed.trend} mode={chartMode} metric={trendMetric} /> : null}
             </section>
             {balance ? <BalanceHistoryPanel points={balance.balance_history || []} schedule={balanceSchedule} days={balanceDays} asOfDay={balanceAsOf} onDaysChange={setBalanceDays} historyStatus={balance.balance_history_status} readError={balanceReadError} retry={retryBalance} retryDisabled={coreLoading} diagnostic={diagnostic} diagnosticError={diagnosticError} diagnosticOpen={diagnosticOpen} onToggleDiagnostic={() => { if (diagnosticOpen) setDiagnosticOpen(false); else if (diagnostic) setDiagnosticOpen(true); else loadDiagnostic() }} onDownloadDiagnostic={() => {
               if (!diagnostic) return
@@ -313,7 +320,7 @@ function DistributionPie({ total, items, mode }: { total: number; items: Distrib
 type TrendChartMode = 'curve' | 'bars'
 type TrendMetric = 'requests' | 'tokens' | 'cost'
 
-function CombinedTrendChart({ points, mode }: { points: MetricPoint[]; mode: TrendChartMode }) {
+function CombinedTrendChart({ points, mode, metric }: { points: MetricPoint[]; mode: TrendChartMode; metric: TrendMetric }) {
   const [hovered, setHovered] = useState<number | null>(null)
   const series = useMemo(() => points.map((point) => ({
     point,
@@ -321,58 +328,40 @@ function CombinedTrendChart({ points, mode }: { points: MetricPoint[]; mode: Tre
     tokens: (point.input_tokens || 0) + (point.output_tokens || 0),
     cost: point.effective_cost || 0,
   })), [points])
-  const maxima = useMemo(() => ({
-    requests: Math.max(...series.map((entry) => entry.requests), 1),
-    tokens: Math.max(...series.map((entry) => entry.tokens), 1),
-    cost: Math.max(...series.map((entry) => entry.cost), 1),
-  }), [series])
-  // 曲线视图只做轻度平滑，悬浮提示和柱状图仍使用原始值，不改变事实。
-  const smoothed = useMemo(() => ({
-    requests: smoothSeries(series.map((entry) => entry.requests)),
-    tokens: smoothSeries(series.map((entry) => entry.tokens)),
-    cost: smoothSeries(series.map((entry) => entry.cost)),
-  }), [series])
-  const curvePaths = useMemo(() => ({
-    requests: smoothCurvePath(smoothed.requests, maxima.requests),
-    tokens: smoothCurvePath(smoothed.tokens, maxima.tokens),
-    cost: smoothCurvePath(smoothed.cost, maxima.cost),
-  }), [maxima, smoothed])
+  const values = useMemo(() => series.map((entry) => entry[metric]), [metric, series])
+  const maximum = Math.max(...values, 1)
+  const smoothed = useMemo(() => smoothSeries(values), [values])
+  const curvePath = useMemo(() => smoothCurvePath(smoothed, maximum), [maximum, smoothed])
   if (!points.length) return <div className="content-state content-state--empty">当前范围暂无趋势数据</div>
   const hoveredEntry = hovered == null ? null : series[hovered]
   const tooltipLeft = Math.min(88, Math.max(12, ((hovered ?? 0) + .5) / series.length * 100))
-  return <div className="combined-trend-chart">
+  const label = metric === 'requests' ? '请求量' : metric === 'tokens' ? 'Token' : '已记录费用'
+  const unit = metric === 'requests' ? ' 次' : ''
+  const hoveredValue = hoveredEntry?.[metric] ?? 0
+  return <div className={`combined-trend-chart combined-trend-chart--${metric}`}>
     <div className="combined-trend-legend" aria-label="趋势指标图例">
-      <span><i className="combined-trend-dot combined-trend-dot--requests" />请求量 <b>峰值 {formatMetric(maxima.requests, 'requests')}</b></span>
-      <span><i className="combined-trend-dot combined-trend-dot--tokens" />Token <b>峰值 {formatMetric(maxima.tokens, 'tokens')}</b></span>
-      <span><i className="combined-trend-dot combined-trend-dot--cost" />已记录费用 <b>峰值 {formatMetric(maxima.cost, 'cost')}</b></span>
+      <span><i className={`combined-trend-dot combined-trend-dot--${metric}`} />{label}<b>峰值 {formatMetric(maximum, metric)}{unit}</b></span>
     </div>
-    <div className={`combined-trend-plot${mode === 'curve' ? ' combined-trend-plot--curve' : ''}`} role="img" aria-label="请求量、Token 与已记录费用组合趋势图">
+    <div className={`combined-trend-plot${mode === 'curve' ? ' combined-trend-plot--curve' : ''}`} role="img" aria-label={`${label}趋势图，峰值 ${formatMetric(maximum, metric)}${unit}`}>
       <div className="combined-trend-grid" aria-hidden="true">
         {[100, 75, 50, 25, 0].map((level) => <span key={level} style={{ bottom: `${level}%` }} />)}
       </div>
       {mode === 'curve' ? <>
         <svg className="combined-trend-svg" viewBox="0 0 1000 320" preserveAspectRatio="none" aria-hidden="true">
-          <path className="combined-trend-curve combined-trend-curve--requests" d={curvePaths.requests} />
-          <path className="combined-trend-curve combined-trend-curve--tokens" d={curvePaths.tokens} />
-          <path className="combined-trend-curve combined-trend-curve--cost" d={curvePaths.cost} />
-          {hovered != null && ([
-            ['requests', smoothed.requests[hovered], maxima.requests],
-            ['tokens', smoothed.tokens[hovered], maxima.tokens],
-            ['cost', smoothed.cost[hovered], maxima.cost],
-          ] as const).map(([metric, value, max]) => <circle
-            key={metric}
+          <path className={`combined-trend-curve combined-trend-curve--${metric}`} d={curvePath} />
+          {hovered != null && <circle
             className={`combined-trend-point combined-trend-point--${metric}`}
             cx={curveX(hovered, series.length)}
-            cy={curveY(value, max)}
+            cy={curveY(smoothed[hovered], maximum)}
             r={5}
-          />)}
+          />}
         </svg>
         <div className="combined-trend-hover-columns">
           {series.map((entry, index) => <div
             className={`combined-trend-hover-column${hovered === index ? ' is-active' : ''}`}
             key={`${entry.point.ts}-${index}`}
             tabIndex={0}
-            aria-label={`${formatPointTime(entry.point.ts)}，请求量 ${formatMetric(entry.requests, 'requests')} 次，Token ${formatMetric(entry.tokens, 'tokens')}，已记录费用 ${formatMetric(entry.cost, 'cost')}`}
+            aria-label={`${formatPointTime(entry.point.ts)}，${label} ${formatMetric(entry[metric], metric)}${unit}`}
             onMouseEnter={() => setHovered(index)}
             onMouseLeave={() => setHovered(null)}
             onFocus={() => setHovered(index)}
@@ -384,22 +373,18 @@ function CombinedTrendChart({ points, mode }: { points: MetricPoint[]; mode: Tre
           className={`combined-trend-bucket${hovered === index ? ' is-active' : ''}`}
           key={`${entry.point.ts}-${index}`}
           tabIndex={0}
-          aria-label={`${formatPointTime(entry.point.ts)}，请求量 ${formatMetric(entry.requests, 'requests')} 次，Token ${formatMetric(entry.tokens, 'tokens')}，已记录费用 ${formatMetric(entry.cost, 'cost')}`}
+            aria-label={`${formatPointTime(entry.point.ts)}，${label} ${formatMetric(entry[metric], metric)}${unit}`}
           onMouseEnter={() => setHovered(index)}
           onMouseLeave={() => setHovered(null)}
           onFocus={() => setHovered(index)}
           onBlur={() => setHovered(null)}
         >
-          <span className="combined-trend-bar combined-trend-bar--requests" style={{ height: `${barHeight(entry.requests, maxima.requests)}%` }} />
-          <span className="combined-trend-bar combined-trend-bar--tokens" style={{ height: `${barHeight(entry.tokens, maxima.tokens)}%` }} />
-          <span className="combined-trend-bar combined-trend-bar--cost" style={{ height: `${barHeight(entry.cost, maxima.cost)}%` }} />
+          <span className={`combined-trend-bar combined-trend-bar--${metric}`} style={{ height: `${barHeight(entry[metric], maximum)}%` }} />
         </div>)}
       </div>}
       {hoveredEntry && <div className="combined-trend-tooltip" style={{ left: `${tooltipLeft}%` }}>
         <strong>{formatPointTime(hoveredEntry.point.ts)}</strong>
-        <span><i className="combined-trend-dot combined-trend-dot--requests" />请求量<b>{formatMetric(hoveredEntry.requests, 'requests')} 次</b></span>
-        <span><i className="combined-trend-dot combined-trend-dot--tokens" />Token<b>{formatMetric(hoveredEntry.tokens, 'tokens')}</b></span>
-        <span><i className="combined-trend-dot combined-trend-dot--cost" />已记录费用<b>{formatMetric(hoveredEntry.cost, 'cost')}</b></span>
+        <span><i className={`combined-trend-dot combined-trend-dot--${metric}`} />{label}<b>{formatMetric(hoveredValue, metric)}{unit}</b></span>
       </div>}
     </div>
     <div className="combined-trend-axis"><span>{formatPointTime(points[0].ts)}</span><span>{formatPointTime(points[points.length - 1].ts)}</span></div>
@@ -428,6 +413,7 @@ function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange, hi
   const overlay = useMemo(() => balanceHistoryOverlay(points, days, asOfDay), [points, days, asOfDay])
   const [requestedCurrencies, setRequestedCurrencies] = useState<string[]>([])
   const [activeDay, setActiveDay] = useState<string | null>(null)
+  const diagnosticButton = useRef<HTMLButtonElement>(null)
   const pinnedDay = useRef<string | null>(null)
   const currencies = overlay.series.map((chart) => chart.currency)
   const selected = selectBalanceCurrencies(currencies, requestedCurrencies)
@@ -461,23 +447,25 @@ function BalanceHistoryPanel({ points, schedule, days, asOfDay, onDaysChange, hi
     <header>
       <div><WalletCards size={17} /><h2>余额变化</h2><HelpTip label="余额变化" text={`${readError ? readError + ' ' : ''}${historyStatus === 'partial_history' ? '部分旧历史暂时读取失败。' : ''}按${days}日固定日历展示，每日一点；${balanceScheduleCaption(schedule)}。各币种独立刻度，不换算、不相加。逐账号优先比较前日最后采样，无前日基线时从当日可比较基线计算日内部分时段净变化。部分账号不可用时保留已测结果，覆盖范围与成功采样时间见图内浮框。缺失不补零。页面可见时每分钟更新记录，不额外请求上游余额。`}/></div>
       <div className="balance-history-header-controls">
-        <button className="icon-button icon-button--surface" type="button" onClick={onToggleDiagnostic} aria-expanded={diagnosticOpen} aria-label="查看余额采样诊断" title="查看余额采样诊断"><Activity size={15} /></button>
+        <button ref={diagnosticButton} className="icon-button icon-button--surface" type="button" onClick={onToggleDiagnostic} aria-expanded={diagnosticOpen} aria-haspopup="dialog" aria-label="查看余额采样诊断" title="查看余额采样诊断"><Activity size={15} /></button>
         <div className="balance-history-range" role="group" aria-label="余额变化区间">
           {([7, 14] as const).map((value) => <button type="button" className={days === value ? 'is-active' : ''} aria-pressed={days === value} onClick={() => changeDays(value)} key={value}>{value}日</button>)}
         </div>
       </div>
     </header>
     <ReadFeedback label="余额记录" read={{ data: points, loading: Boolean(retryDisabled), error: readError || '', refresh: retry }} retryLabel="重试余额记录" showLoading={false} busyLabel="等待统计读取完成。" />
-    {diagnosticOpen && <div className="balance-diagnostic" role="status">
-      <strong>余额采样诊断</strong>
-      {diagnosticError ? <span>{diagnosticError}</span> : diagnosticSummary ? <>
-        <span>{diagnosticSummary.status}</span>
-        <span>{diagnosticSummary.schedule}</span>
-        <span>{diagnosticSummary.coverage}</span>
-        <span>失败原因：{diagnosticSummary.failures}</span>
-        <button type="button" onClick={onDownloadDiagnostic}>下载脱敏 JSON</button>
-      </> : <span>正在读取诊断…</span>}
-    </div>}
+    <AnchoredPopover open={diagnosticOpen} onOpenChange={(open) => { if (!open) onToggleDiagnostic() }} anchorRef={diagnosticButton} className="balance-diagnostic-popover" role="dialog" ariaLabel="余额采样诊断">
+      <div className="balance-diagnostic" role="status">
+        <strong>余额采样诊断</strong>
+        {diagnosticError ? <span>{diagnosticError}</span> : diagnosticSummary ? <>
+          <span>{diagnosticSummary.status}</span>
+          <span>{diagnosticSummary.schedule}</span>
+          <span>{diagnosticSummary.coverage}</span>
+          <span>失败原因：{diagnosticSummary.failures}</span>
+          <button type="button" onClick={onDownloadDiagnostic}>下载脱敏 JSON</button>
+        </> : <span>正在读取诊断…</span>}
+      </div>
+    </AnchoredPopover>
     {charts.length ? <>
       <div className="balance-history-series-controls">
         {charts.map((chart, index) => <div className={`balance-history-currency-summary balance-series-${index}`} data-currency={chart.currency} key={index}>

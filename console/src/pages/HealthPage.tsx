@@ -106,37 +106,39 @@ export default function HealthPage() {
       <RuntimeAttentionSection items={attentionItems} snapshot={lastSnapshot} />
       <RuntimeVisualOverview snapshot={snapshot} />
 
-      <div className="health-sections-grid">
-        <HealthSection title="费用与请求记录" caption="先确认费用有保障，排障记录能保存。" icon={<WalletCards size={17} />}>
-          <div className="health-grid">
-            <BillingCard snapshot={snapshot} />
-            <QueueCard snapshot={snapshot} id="request_history" stats={snapshot.request_traces} caption="完整请求与尝试时间线" />
-          </div>
-        </HealthSection>
+      <div className="health-sections-columns">
+        <div className="health-sections-column">
+          <HealthSection title="费用与请求记录" caption="先确认费用有保障，排障记录能保存。" icon={<WalletCards size={17} />}>
+            <div className="health-grid">
+              <BillingCard snapshot={snapshot} />
+              <QueueCard snapshot={snapshot} id="request_history" stats={snapshot.request_traces} caption="完整请求与尝试时间线" />
+            </div>
+          </HealthSection>
 
-        <HealthSection title="写入与同步" caption="本地写入与主库复制分别观察" icon={<Database size={17} />}>
-          <div className="health-grid">
-            {groups?.routine.includes('logs') && <QueueCard snapshot={snapshot} id="logs" stats={snapshot.logs} caption="上游逐次尝试日志" />}
-            {groups?.routine.includes('token_stats') && <QueueCard snapshot={snapshot} id="token_stats" stats={snapshot.token_failure_stats} caption="可降级的失败请求统计" />}
-            {groups?.routine.includes('log_replication') && <ReplicationCard snapshot={snapshot} id="log_replication" stats={snapshot.storage.log_replication} />}
-            {groups?.routine.includes('trace_replication') && <ReplicationCard snapshot={snapshot} id="trace_replication" stats={snapshot.request_traces.replication} />}
-            {groups?.routine.includes('cache_sync') && <CacheCard snapshot={snapshot} />}
-          </div>
-        </HealthSection>
-      </div>
+          <HealthSection title="维护与恢复" caption="保留策略、最近清理与实际启动结果；这些内容不会主动执行清理或恢复。" icon={<RefreshCw size={17} />} collapsible
+            defaultOpen hasAttention={Boolean(groups?.maintenance.some((id) => attentionItems.some((item) => item.componentId === id)))}>
+            <div className="health-grid">
+              {groups?.maintenance.includes('log_cleanup') && <CleanupCard snapshot={snapshot} id="log_cleanup" />}
+              {groups?.maintenance.includes('debug_cleanup') && <CleanupCard snapshot={snapshot} id="debug_cleanup" />}
+              {groups?.maintenance.includes('startup_recovery') && <StartupCard snapshot={snapshot} />}
+              {groups?.maintenance.includes('hybrid_replication') && <HybridReplicationCard snapshot={snapshot} />}
+            </div>
+          </HealthSection>
+        </div>
 
-      <div className="health-maintenance-websocket-grid">
-        <HealthSection title="维护与恢复" caption="保留策略、最近清理与实际启动结果；这些内容不会主动执行清理或恢复。" icon={<RefreshCw size={17} />} collapsible
-          defaultOpen hasAttention={Boolean(groups?.maintenance.some((id) => attentionItems.some((item) => item.componentId === id)))}>
-          <div className="health-grid">
-            {groups?.maintenance.includes('log_cleanup') && <CleanupCard snapshot={snapshot} id="log_cleanup" />}
-            {groups?.maintenance.includes('debug_cleanup') && <CleanupCard snapshot={snapshot} id="debug_cleanup" />}
-            {groups?.maintenance.includes('startup_recovery') && <StartupCard snapshot={snapshot} />}
-            {groups?.maintenance.includes('hybrid_replication') && <HybridReplicationCard snapshot={snapshot} />}
-          </div>
-        </HealthSection>
+        <div className="health-sections-column">
+          <HealthSection title="写入与同步" caption="本地写入与主库复制分别观察" icon={<Database size={17} />}>
+            <div className="health-grid">
+              {groups?.routine.includes('logs') && <QueueCard snapshot={snapshot} id="logs" stats={snapshot.logs} caption="上游逐次尝试日志" />}
+              {groups?.routine.includes('token_stats') && <QueueCard snapshot={snapshot} id="token_stats" stats={snapshot.token_failure_stats} caption="可降级的失败请求统计" />}
+              {groups?.routine.includes('log_replication') && <ReplicationCard snapshot={snapshot} id="log_replication" stats={snapshot.storage.log_replication} />}
+              {groups?.routine.includes('trace_replication') && <ReplicationCard snapshot={snapshot} id="trace_replication" stats={snapshot.request_traces.replication} />}
+              {groups?.routine.includes('cache_sync') && <CacheCard snapshot={snapshot} />}
+            </div>
+          </HealthSection>
 
-        {groups?.routine.includes('websocket') && <WebsocketCard snapshot={snapshot} />}
+          {groups?.routine.includes('websocket') && <WebsocketCard snapshot={snapshot} />}
+        </div>
       </div>
       {Boolean(groups?.optional.length) && <HealthSection title="其他组件" caption="当前配置未启用或无需运行的组件，仍保留各自深链接。" icon={<CircleHelp size={17} />} collapsible>
         <div className="runtime-optional-list">{groups?.optional.map((id) => <OptionalComponentRow key={id} snapshot={snapshot} id={id} />)}</div>

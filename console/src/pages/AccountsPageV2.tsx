@@ -3,7 +3,7 @@ import { useResourceListNavigation } from './useResourceListNavigation'
 import { useResourceTargetFocus } from './useResourceTargetFocus'
 import ResourceNavigationStatus from './ResourceNavigationStatus'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, CalendarCheck, CheckCircle2, CircleAlert, Copy, FileInput, KeyRound, Pencil, Plus, Power, RefreshCw, Route, Search, Trash2, Users, WalletCards, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, CalendarCheck, CheckCircle2, CircleAlert, FileInput, KeyRound, Pencil, Plus, Power, RefreshCw, Route, Search, Trash2, Users, WalletCards, X } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import {
   createSiteAccount,
@@ -561,12 +561,6 @@ export default function AccountsPage() {
     setBatchBusy(false)
   }
 
-  const copyAccount = async (account: SiteAccount) => {
-    const site = siteMap.get(account.site_id)
-    try { await navigator.clipboard.writeText([account.label, site?.name, site?.base_url].filter(Boolean).join('\n')); setNotice(`已复制账号“${account.label}”的信息`) }
-    catch { setError('复制失败，请检查浏览器剪贴板权限') }
-  }
-
   return <div className="workspace-page accounts-maintenance-workspace">
     <PageHeader
       icon={Users}
@@ -585,7 +579,7 @@ export default function AccountsPage() {
     {notice && <OperationNotice tone={noticeTone} onDismiss={() => setNotice('')}>{notice}</OperationNotice>}
     {error && accounts.length > 0 && <OperationNotice tone="error">{error}</OperationNotice>}
     <ResourceNavigationStatus result={targetResult} clearFilters={() => { setSearch(''); setSiteFilter(0); setStatus('all'); navigation.resetHandled() }} retry={() => { navigation.resetHandled(); void load(undefined, { force: true }) }} />
-    {loading ? <LoadingState label="正在加载账号" /> : error && !accounts.length ? <ErrorState message={error} retry={() => void load()} /> : !visible.length ? accounts.length ? <EmptyState label="没有匹配的账号" /> : <div className="content-state content-state--empty"><strong>还没有账号</strong><button className="secondary-button" type="button" onClick={() => void openCreate()} disabled={!sites.length}><Plus size={15} />添加账号</button></div> : <div className="account-records records-panel"><div className="record-head account-grid"><SortableHead label="账号 / 站点" sortKey="name" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="状态" sortKey="status" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="余额" sortKey="balance" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="最近签到" sortKey="checkin" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="自动任务" sortKey="automation" active={sort} direction={sortDirection} choose={toggleSort} /><span>操作</span></div>{pagedVisible.map((account) => <AccountRow key={account.id} account={account} site={siteMap.get(account.site_id)} latestCheckin={latestCheckins[account.id]} routeTask={accountRouteTask(maintenanceTasks, account.id)} selected={selected.has(account.id)} busyKind={busy.get(account.id) || maintenanceBusy.get(account.id)} taskUnconfirmed={unconfirmed.has(account.id)} focused={account.id === focusAccountId} rowRef={(node) => { if (node) rowRefs.current.set(account.id, node); else rowRefs.current.delete(account.id) }} select={() => toggleSelected(account.id)} task={(kind) => void task(account, kind)} copy={() => void copyAccount(account)} edit={() => openMetadata(account)} credential={() => openCredential(account)} remove={() => void remove(account)} />)}</div>}
+    {loading ? <LoadingState label="正在加载账号" /> : error && !accounts.length ? <ErrorState message={error} retry={() => void load()} /> : !visible.length ? accounts.length ? <EmptyState label="没有匹配的账号" /> : <div className="content-state content-state--empty"><strong>还没有账号</strong><button className="secondary-button" type="button" onClick={() => void openCreate()} disabled={!sites.length}><Plus size={15} />添加账号</button></div> : <div className="account-records records-panel"><div className="record-head account-grid"><SortableHead label="账号 / 站点" sortKey="name" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="状态" sortKey="status" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="余额" sortKey="balance" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="最近签到" sortKey="checkin" active={sort} direction={sortDirection} choose={toggleSort} /><SortableHead label="自动任务" sortKey="automation" active={sort} direction={sortDirection} choose={toggleSort} /><span>操作</span></div>{pagedVisible.map((account) => <AccountRow key={account.id} account={account} site={siteMap.get(account.site_id)} latestCheckin={latestCheckins[account.id]} routeTask={accountRouteTask(maintenanceTasks, account.id)} selected={selected.has(account.id)} busyKind={busy.get(account.id) || maintenanceBusy.get(account.id)} taskUnconfirmed={unconfirmed.has(account.id)} focused={account.id === focusAccountId} rowRef={(node) => { if (node) rowRefs.current.set(account.id, node); else rowRefs.current.delete(account.id) }} select={() => toggleSelected(account.id)} task={(kind) => void task(account, kind)} edit={() => openMetadata(account)} credential={() => openCredential(account)} remove={() => void remove(account)} />)}</div>}
     {(accounts.length > 0 || (!inventoryLoading && !inventoryError)) && <Pagination label="账号分页" page={page} pageSize={pageSize} total={visible.length} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />}
 
     {creating && <Modal title="添加账号" close={closeCreate}>{error && <div className="inline-error modal-error">{error}</div>}<CreateAccountFormView form={createForm} setForm={setCreateForm} sites={sites} saving={openingCreate} submit={saveCreate} /></Modal>}
@@ -594,7 +588,7 @@ export default function AccountsPage() {
   </div>
 }
 
-function AccountRow({ account, site, latestCheckin, routeTask, selected, busyKind, taskUnconfirmed, focused, rowRef, select, task, copy, edit, credential, remove }: {
+function AccountRow({ account, site, latestCheckin, routeTask, selected, busyKind, taskUnconfirmed, focused, rowRef, select, task, edit, credential, remove }: {
   account: SiteAccount
   site?: Site
   latestCheckin?: CheckinAttempt
@@ -606,7 +600,6 @@ function AccountRow({ account, site, latestCheckin, routeTask, selected, busyKin
   rowRef: (node: HTMLElement | null) => void
   select: () => void
   task: (kind: 'checkin' | 'refresh' | 'model_refresh') => void
-  copy: () => void
   edit: () => void
   credential: () => void
   remove: () => void
@@ -634,7 +627,6 @@ function AccountRow({ account, site, latestCheckin, routeTask, selected, busyKin
       <button className="icon-button icon-button--surface account-action account-action--credential" type="button" onClick={credential} disabled={busy} aria-label="凭证" title="更新凭证">
         <KeyRound size={16} />
       </button>
-      <button className="icon-button icon-button--surface account-action account-action--copy" type="button" onClick={copy} aria-label={`复制 ${account.label} 信息`} title="复制账号信息"><Copy size={16} /></button>
       <button className="icon-button icon-button--surface account-action account-action--edit" type="button" onClick={edit} disabled={busy} aria-label={`编辑 ${account.label}`} title="编辑账号设置"><Pencil size={16} /></button>
       <button className="icon-button icon-button--surface danger-button account-action account-action--danger" type="button" onClick={remove} disabled={busy} aria-label={`删除 ${account.label}`} title="删除账号"><Trash2 size={16} /></button>
     </div>

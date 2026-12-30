@@ -16,32 +16,37 @@
   box-shadow: none;
 }
 
-/* Pair the two high traffic sections on desktop while keeping each half's
-   cards in one readable column. The maintenance and optional sections keep
-   their existing flow below this pair. */
-.health-sections-grid {
+/* Keep related health panels in two independent vertical stacks so a tall
+   section cannot leave an empty grid row beside the shorter one. */
+.health-sections-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
   gap: 16px;
 }
 
-.health-sections-grid > .health-section {
+.health-sections-column {
+  display: grid;
   min-width: 0;
+  align-content: start;
+  gap: 14px;
+}
+
+.health-sections-column > .health-section {
   margin-bottom: 0;
 }
 
-.health-sections-grid .health-section-body {
+.health-sections-columns .health-section-body {
   padding: 10px;
 }
 
-.health-sections-grid .health-grid {
+.health-sections-columns .health-grid {
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
-.health-sections-grid .health-card,
-.health-sections-grid .health-card--wide {
+.health-sections-columns .health-card,
+.health-sections-columns .health-card--wide {
   min-height: 0;
   grid-column: auto;
 }
@@ -496,29 +501,9 @@
   border-radius: 2px;
 }
 
-.health-maintenance-websocket-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 16px;
-}
-
-.health-maintenance-websocket-grid > .health-section {
-  min-width: 0;
-  margin-bottom: 20px;
-}
-
-.health-maintenance-websocket-grid .health-section-body > .health-grid:has(> .health-card:only-child) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .health-page .health-card,
 .health-page .health-overview {
   box-shadow: none;
-}
-
-@media (max-width: 1100px) {
-  .health-maintenance-websocket-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
 
 .runtime-attention {
@@ -749,12 +734,7 @@
 }
 
 @media (max-width: 760px) {
-  .health-sections-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-
-  .health-maintenance-websocket-grid {
+  .health-sections-columns {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }

@@ -678,47 +678,51 @@ func (s *Server) handleCreateChannel(c *gin.Context) {
 		return
 	}
 
-	// 创建渠道（不包含API Key）
 	channelConfig := req.ToConfig()
-	created, err := s.store.CreateConfig(c.Request.Context(), channelConfig)
-	if err != nil {
-		RespondError(c, http.StatusInternalServerError, err)
-		return
-	}
-
 	keyStrategy := strings.TrimSpace(req.KeyStrategy)
 	if keyStrategy == "" {
 		keyStrategy = model.KeyStrategySequential // 默认策略
 	}
-
-	now := time.Now()
 	apiKeyEntries := req.normalizeAPIKeys()
-	keysToCreate := make([]*model.APIKey, 0, len(apiKeyEntries))
-	for i, entry := range apiKeyEntries {
-		// 未单独填写时继承渠道倍率；显式 0 仍表示免费 Key。
-		costMultiplier := channelConfig.CostMultiplier
-		if entry.CostMultiplier != nil {
-			costMultiplier = *entry.CostMultiplier
+	var created *model.Config
+	err := storage.WithConfigurationTransaction(c.Request.Context(), s.store, func(txCtx context.Context, tx storage.Store) error {
+		var err error
+		created, err = tx.CreateConfig(txCtx, channelConfig)
+		if err != nil {
+			return err
 		}
-		keysToCreate = append(keysToCreate, &model.APIKey{
-			ChannelID:       created.ID,
-			KeyIndex:        i,
-			APIKey:          entry.APIKey,
-			Note:            entry.Note,
-			KeyStrategy:     keyStrategy,
-			AllowedModels:   entry.AllowedModels,
-			ModelScopeEmpty: entry.ModelScopeEmpty != nil && *entry.ModelScopeEmpty,
-			CostMultiplier:  costMultiplier,
-			// The value above is already resolved, including an inherited free (0x) rate.
-			CostMultiplierSet: true,
-			CreatedAt:         model.JSONTime{Time: now},
-			UpdatedAt:         model.JSONTime{Time: now},
-		})
+
+		now := time.Now()
+		keysToCreate := make([]*model.APIKey, 0, len(apiKeyEntries))
+		for index, entry := range apiKeyEntries {
+			// 未单独填写时继承渠道倍率；显式 0 仍表示免费 Key。
+			costMultiplier := channelConfig.CostMultiplier
+			if entry.CostMultiplier != nil {
+				costMultiplier = *entry.CostMultiplier
+			}
+			keysToCreate = append(keysToCreate, &model.APIKey{
+				ChannelID:         created.ID,
+				KeyIndex:          index,
+				APIKey:            entry.APIKey,
+				Note:              entry.Note,
+				KeyStrategy:       keyStrategy,
+				AllowedModels:     entry.AllowedModels,
+				ModelScopeEmpty:   entry.ModelScopeEmpty != nil && *entry.ModelScopeEmpty,
+				CostMultiplier:    costMultiplier,
+				CostMultiplierSet: true,
+				Disabled:          entry.Disabled,
+				CreatedAt:         model.JSONTime{Time: now},
+				UpdatedAt:         model.JSONTime{Time: now},
+			})
+		}
+		return tx.CreateAPIKeysBatch(txCtx, keysToCreate)
+	})
+	if err != nil && !storage.IsConfigurationCacheDegraded(err) {
+		RespondError(c, http.StatusInternalServerError, err)
+		return
 	}
-	if len(keysToCreate) > 0 {
-		if err := s.store.CreateAPIKeysBatch(c.Request.Context(), keysToCreate); err != nil {
-			log.Printf("[WARN] 批量创建API Key失败 (channel=%d): %v", created.ID, err)
-		}
+	if storage.IsConfigurationCacheDegraded(err) {
+		log.Printf("[WARN] 渠道创建已提交，但缓存镜像失败 (channel=%d): %v", created.ID, err)
 	}
 
 	// 新增渠道后，失效渠道列表缓存使选择器立即可见

@@ -103,14 +103,14 @@
 .credential-import-option > a { margin-top: 10px; }
 
 .checkin-workspace .records-panel > .checkin-account-grid {
-  min-width: 1110px;
-  grid-template-columns: minmax(205px, 1.05fr) minmax(140px, .7fr) minmax(215px, 1fr) minmax(130px, .65fr) minmax(280px, 1.1fr);
-  column-gap: 20px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, .7fr) minmax(0, 1fr) minmax(0, .65fr) minmax(200px, 1.1fr);
+  column-gap: 14px;
 }
 .checkin-workspace .records-panel > .checkin-grid {
-  min-width: 1220px;
-  grid-template-columns: minmax(210px, 1.1fr) 120px 130px minmax(240px, 1.3fr) 150px minmax(240px, 1fr);
-  column-gap: 20px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1.1fr) 90px 105px minmax(0, 1.3fr) 125px minmax(220px, 1fr);
+  column-gap: 12px;
 }
 .checkin-workspace .record-row > .checkin-actions {
   display: flex;
@@ -229,30 +229,18 @@
   opacity: .45;
 }
 
-@media (max-width: 880px) {
-  .checkin-workspace .records-panel > .record-head,
-  .accounts-maintenance-workspace .account-records > .record-head { display: none; }
+@media (max-width: 1200px) {
+  .checkin-workspace .records-panel > .record-head { display: none; }
   .checkin-workspace .records-panel > .record-row.checkin-account-grid,
-  .checkin-workspace .records-panel > .record-row.checkin-grid,
-  .accounts-maintenance-workspace .account-records > .record-row.account-grid {
+  .checkin-workspace .records-panel > .record-row.checkin-grid {
     min-width: 0;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px 20px;
     padding-block: 16px;
   }
-  .checkin-workspace .record-row > .checkin-actions,
-  .accounts-maintenance-workspace .record-row > .account-actions { grid-column: 1 / -1; gap: 10px; }
-  .accounts-maintenance-workspace .account-actions { flex-wrap: wrap; justify-content: flex-start; }
-  .accounts-maintenance-workspace .account-actions .account-action {
-    width: 40px;
-    height: 40px;
-    flex-basis: 40px;
-    border-radius: 9px;
-  }
-  .accounts-maintenance-workspace .account-route-result > .operation-details-trigger { min-height: 32px; }
+  .checkin-workspace .record-row > .checkin-actions { grid-column: 1 / -1; gap: 10px; }
   .checkin-workspace .checkin-actions > a,
-  .checkin-workspace .checkin-actions > button,
-  .accounts-maintenance-workspace .account-actions > button:not(.icon-button) { min-height: 40px; padding: 8px 12px; }
+  .checkin-workspace .checkin-actions > button { min-height: 40px; padding: 8px 12px; }
   .checkin-workspace .checkin-actions > .checkin-blocker-recovery { min-height: 40px; align-items: center; padding: 8px 0; }
   .checkin-blocker-recovery > svg { margin-top: 0; }
   .checkin-workspace .record-row > div > strong:not(.status-badge),
@@ -262,6 +250,36 @@
     text-overflow: clip;
     overflow-wrap: anywhere;
   }
+  .checkin-workspace .record-row.checkin-account-grid > div[data-label]:not(.checkin-actions)::before,
+  .checkin-workspace .record-row.checkin-grid > div[data-label]:not(.checkin-actions)::before {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--text-muted);
+    content: attr(data-label);
+    font-size: 10px;
+    font-weight: 650;
+    line-height: 1.4;
+  }
+}
+
+@media (max-width: 880px) {
+  .accounts-maintenance-workspace .account-records > .record-head { display: none; }
+  .accounts-maintenance-workspace .account-records > .record-row.account-grid {
+    min-width: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 20px;
+    padding-block: 16px;
+  }
+  .accounts-maintenance-workspace .record-row > .account-actions { grid-column: 1 / -1; gap: 10px; }
+  .accounts-maintenance-workspace .account-actions { flex-wrap: wrap; justify-content: flex-start; }
+  .accounts-maintenance-workspace .account-actions .account-action {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+    border-radius: 9px;
+  }
+  .accounts-maintenance-workspace .account-route-result > .operation-details-trigger { min-height: 32px; }
+  .accounts-maintenance-workspace .account-actions > button:not(.icon-button) { min-height: 40px; padding: 8px 12px; }
 }
 
 @media (max-width: 620px) {

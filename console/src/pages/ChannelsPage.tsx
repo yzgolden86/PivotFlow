@@ -72,6 +72,7 @@ export default function ChannelsPage() {
   const [notice, setNotice] = useState('')
   const [noticeTone, setNoticeTone] = useState<NoticeTone>('success')
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [copyBusyId, setCopyBusyId] = useState<number | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [batchBusy, setBatchBusy] = useState(false)
 	const [editing, setEditing] = useState<number | 'new' | null>(null)
@@ -249,16 +250,25 @@ export default function ChannelsPage() {
   }
 
   const copyChannel = async (channel: Channel) => {
-    setBusyId(channel.id); setError(''); setNotice('')
+    if (channel.auth_type !== 'api_key' || copyBusyId !== null) return
+    setCopyBusyId(channel.id); setError(''); setNotice('')
     try {
       const snapshot = await getChannelEditor(channel.id)
+      if (!snapshot?.channel || snapshot.channel.id !== channel.id || snapshot.channel.auth_type !== 'api_key' || !Array.isArray(snapshot.keys)) {
+        throw new Error('渠道详情读取不完整，未执行复制。请刷新列表后重试。')
+      }
       const payload = snapshotToMutation(snapshot, `${channel.name} 副本`)
-      await createChannel(payload)
-      setNotice(`已复制渠道"${channel.name}"`)
+      const created = await createChannel(payload)
+      if (!created?.id || !created.name) throw new Error('渠道已提交，但返回的新渠道信息不完整。请刷新列表确认结果。')
+      setNotice(`已创建渠道副本“${created.name}”，复用了源渠道 API Key 和配置`)
       setNoticeTone('success')
-      await reloadAfterWrite()
+      const listScopeChanges = source !== 'manual' || status === 'cooldown' || page !== 1
+      if (source !== 'manual') setSource('manual')
+      if (status === 'cooldown') setStatus('all')
+      if (page !== 1) setPage(1)
+      if (!listScopeChanges) await reloadAfterWrite(false)
     } catch (reason) { setError(reason instanceof Error ? reason.message : '渠道复制失败') }
-    finally { setBusyId(null) }
+    finally { setCopyBusyId(null) }
   }
 
   const saveChannelPriority = async (channel: Channel, priority: number, expectedRevision: number) => {
@@ -346,7 +356,7 @@ export default function ChannelsPage() {
       {(error || snapshot.error) && channels.length > 0 && <OperationNotice tone="error">{error || snapshot.error}</OperationNotice>}
       {loading ? <LoadingState label="正在加载渠道" /> : (error || snapshot.error) && channels.length === 0 ? <ErrorState message={error || snapshot.error} retry={() => void load(undefined, { force: true })} /> : channels.length === 0 ? <EmptyState label="没有符合条件的渠道" /> : (
         <div className="channel-list">
-          {channels.map((channel) => <ChannelRow channel={channel} routeScope={query.has('model') || query.has('client_protocol') || query.has('token_id') ? diagnosis.scope : undefined} selected={selected.has(channel.id)} busy={busyId === channel.id || (batchBusy && selected.has(channel.id))} select={() => toggleSelected(channel.id)} toggle={() => void toggleChannel(channel)} copy={() => void copyChannel(channel)} edit={() => setEditing(channel.id)} remove={() => void removeChannel(channel)} manageKeys={() => setKeyHealthChannel(channel.id)} restoreSync={() => void restoreSiteSync(channel)} details={() => setDetails(channel)} savePriority={(priority, expectedRevision) => saveChannelPriority(channel, priority, expectedRevision)} key={channel.id} />)}
+          {channels.map((channel) => <ChannelRow channel={channel} routeScope={query.has('model') || query.has('client_protocol') || query.has('token_id') ? diagnosis.scope : undefined} selected={selected.has(channel.id)} busy={busyId === channel.id || (batchBusy && selected.has(channel.id))} copyBusy={copyBusyId !== null} copying={copyBusyId === channel.id} select={() => toggleSelected(channel.id)} toggle={() => void toggleChannel(channel)} copy={() => void copyChannel(channel)} edit={() => setEditing(channel.id)} remove={() => void removeChannel(channel)} manageKeys={() => setKeyHealthChannel(channel.id)} restoreSync={() => void restoreSiteSync(channel)} details={() => setDetails(channel)} savePriority={(priority, expectedRevision) => saveChannelPriority(channel, priority, expectedRevision)} key={channel.id} />)}
         </div>
       )}
       {readReady && <Pagination page={page} pageSize={pageSize} total={total} onPage={setPage} pageSizes={[50, 100]} onPageSize={(size) => { setPage(1); setPageSize(size) }} />}
@@ -507,7 +517,7 @@ function formatChannelSuccessRate(value: number) {
   return `${percent.toFixed(1).replace(/\.0$/, '')}%`
 }
 
-function ChannelRow({ channel, routeScope, selected, busy, select, toggle, copy, edit, remove, manageKeys, restoreSync, details, savePriority }: { channel: Channel; routeScope?: ModelRouteScope; selected: boolean; busy: boolean; select: () => void; toggle: () => void; copy: () => void; edit: () => void; remove: () => void; manageKeys: () => void; restoreSync: () => void; details: () => void; savePriority: (priority: number, expectedRevision: number) => Promise<Channel> }) {
+function ChannelRow({ channel, routeScope, selected, busy, copyBusy, copying, select, toggle, copy, edit, remove, manageKeys, restoreSync, details, savePriority }: { channel: Channel; routeScope?: ModelRouteScope; selected: boolean; busy: boolean; copyBusy: boolean; copying: boolean; select: () => void; toggle: () => void; copy: () => void; edit: () => void; remove: () => void; manageKeys: () => void; restoreSync: () => void; details: () => void; savePriority: (priority: number, expectedRevision: number) => Promise<Channel> }) {
   const cooling = isCooling(channel)
   const activeModels = channel.models.filter((model) => !model.disabled)
   const protocols = Array.from(new Set(channel.urls.flatMap((url) => url.protocols?.length ? url.protocols : ['auto'])))
@@ -535,7 +545,7 @@ function ChannelRow({ channel, routeScope, selected, busy, select, toggle, copy,
         <a className="icon-button icon-button--surface" href={`#/models?channel=${channel.id}&model=${encodeURIComponent(activeModels[0]?.model || '')}&view=probe`} aria-label={`测试 ${channel.name}`} title="模型测试"><FlaskConical size={16} /></a>
         <a className="icon-button icon-button--surface channel-diagnosis-link" href={diagnosisHref ? `#${diagnosisHref}` : undefined} aria-disabled={!diagnosisHref || undefined} aria-label={`渠道诊断 ${channel.name}`} title="渠道诊断：查看该渠道的候选资格与排除原因"><GitCompareArrows size={16} /></a>
         <button className={`icon-button icon-button--surface resource-power-button ${channel.enabled ? 'is-on' : ''}`} type="button" onClick={toggle} disabled={busy} aria-label={channel.enabled ? `停用 ${channel.name}` : `启用 ${channel.name}`} aria-pressed={channel.enabled} title={channel.enabled ? '已启用 · 点击停用渠道' : '已停用 · 点击启用渠道'}><Power className={busy ? 'spin' : ''} size={16} /></button>
-        <button className="icon-button icon-button--surface" type="button" onClick={copy} disabled={busy} aria-label={`复制 ${channel.name}`} title="复制渠道"><Copy size={16} /></button>
+        {channel.auth_type === 'api_key' && <button className="icon-button icon-button--surface" type="button" onClick={copy} disabled={busy || copyBusy} aria-label={`复制 ${channel.name} 的配置并复用 API Key`} title="新建渠道副本（复用 API Key）">{copying ? <RefreshCw className="spin" size={16} /> : <Copy size={16} />}</button>}
         <button className="icon-button icon-button--surface" type="button" onClick={edit} aria-label={`编辑 ${channel.name}`} title="编辑"><Pencil size={16} /></button>
         <button className="icon-button icon-button--surface danger-button" type="button" onClick={remove} disabled={busy} aria-label={`删除 ${channel.name}`} title="删除"><Trash2 size={16} /></button>
       </div>
@@ -1163,7 +1173,7 @@ function snapshotToMutation(snapshot: ChannelEditorSnapshot, name: string): Chan
   return {
     name,
     auth_type: channel.auth_type,
-    api_keys: snapshot.keys.map((item) => ({ api_key: item.api_key, note: item.note, allowed_models: item.allowed_models, model_scope_empty: item.model_scope_empty, cost_multiplier: item.cost_multiplier })),
+    api_keys: snapshot.keys.map((item) => ({ api_key: item.api_key, note: item.note, allowed_models: item.allowed_models, model_scope_empty: item.model_scope_empty, cost_multiplier: item.cost_multiplier, disabled: item.disabled })),
     key_strategy: channel.key_strategy || snapshot.keys[0]?.key_strategy || 'sequential',
     urls: channel.urls,
     priority: channel.priority || 0,

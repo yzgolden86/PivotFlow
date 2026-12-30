@@ -727,6 +727,35 @@ func TestHandleCreateChannel(t *testing.T) {
 	}
 }
 
+func TestHandleCreateChannelPreservesDisabledAPIKeyState(t *testing.T) {
+	server, store, cleanup := setupAdminTestServer(t)
+	defer cleanup()
+
+	payload := ChannelRequest{
+		Name:        "disabled-key-copy",
+		AuthType:    model.AuthTypeAPIKey,
+		APIKeys:     []ChannelAPIKeyRequest{{APIKey: "sk-disabled-copy", Note: "maintenance key", Disabled: true}},
+		KeyStrategy: model.KeyStrategyRoundRobin,
+		URLs:        model.ChannelURLs{{URL: "https://copy.example.com"}},
+		Models:      []model.ModelEntry{{Model: "copy-model"}},
+		Enabled:     true,
+	}
+	c, w := newTestContext(t, newJSONRequest(t, http.MethodPost, "/admin/channels", payload))
+	server.handleCreateChannel(c)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s, want %d", w.Code, w.Body.String(), http.StatusCreated)
+	}
+
+	response := mustParseAPIResponse[model.Config](t, w.Body.Bytes())
+	keys, err := store.GetAPIKeys(context.Background(), response.Data.ID)
+	if err != nil {
+		t.Fatalf("GetAPIKeys() = %v", err)
+	}
+	if len(keys) != 1 || !keys[0].Disabled || keys[0].Note != "maintenance key" || keys[0].KeyStrategy != model.KeyStrategyRoundRobin {
+		t.Fatalf("created key state = %+v, want disabled key with copied note and strategy", keys)
+	}
+}
+
 func TestHandleCreateChannel_RejectsIncompleteCooldownRulesWithoutPersisting(t *testing.T) {
 	server, store, cleanup := setupAdminTestServer(t)
 	defer cleanup()

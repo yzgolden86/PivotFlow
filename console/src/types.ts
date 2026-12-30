@@ -914,7 +914,7 @@ export interface ChannelMutation {
   expected_revision?: number
   name: string
   auth_type: string
-  api_keys: Array<{ api_key: string; note?: string; allowed_models?: string[]; model_scope_empty?: boolean; cost_multiplier?: number }>
+  api_keys: Array<{ api_key: string; note?: string; allowed_models?: string[]; model_scope_empty?: boolean; cost_multiplier?: number; disabled?: boolean }>
   key_strategy?: string
   urls: ChannelURL[]
   priority: number

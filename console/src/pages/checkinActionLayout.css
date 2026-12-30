@@ -103,21 +103,21 @@
 .checkin-workspace .records-panel .record-head > span:last-child {
   width: 244px;
   max-width: 100%;
-  justify-self: start;
+  justify-self: end;
   text-align: center;
+}
+
+@media (min-width: 1201px) {
+  .checkin-workspace .checkin-account-records .checkin-account-grid > .checkin-actions {
+    justify-self: end;
+  }
 }
 
 .checkin-workspace .checkin-action-layout > .checkin-blocker-recovery > svg {
   margin-top: 0;
 }
 
-@media (min-width: 881px) {
-  .checkin-workspace .records-panel > .checkin-grid {
-    grid-template-columns: minmax(210px, 1.1fr) 120px 130px minmax(240px, 1.3fr) 150px minmax(280px, 1fr);
-  }
-}
-
-@media (max-width: 880px) {
+@media (max-width: 1200px) {
   .checkin-workspace .record-row > .checkin-actions.checkin-action-layout {
     grid-column: 1 / -1;
     grid-template-columns: minmax(0, 96px) minmax(0, 140px);

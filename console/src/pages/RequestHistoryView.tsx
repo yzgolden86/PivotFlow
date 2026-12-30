@@ -4,11 +4,11 @@ import {
   ArrowUpRight,
   Bookmark,
   Check,
+  ChevronDown,
   Clock3,
   Copy,
   Database,
   Download,
-  FileSearch,
   ListTree,
   RefreshCw,
   RotateCcw,
@@ -529,6 +529,7 @@ function RequestQualityPanel({ quality, loading, error, retry, range, model, cli
         <div>
           <h3>请求质量<HelpTip label="请求质量口径" text={`首试成功率只在成功或失败已决样本上计算；质量样本不足时显示 —，不会把未知记录显示成确认 100% 健康。旧记录缺少质量标量时单列未知，不进入任何成功率、错误分类或分位数。首试取消 ${formatNumber(firstCanceled)} 次、首试零上游 ${formatNumber(firstNoUpstream)} 次。`} /></h3>
           <p>{quality ? qualityCoverageLabel(quality) : loading ? '正在读取请求质量证据' : '质量数据暂不可用'}</p>
+          {!expanded && quality && <span className="request-quality-summary">首试 {formatQualityRate(rate)} · 救回 {formatNumber(quality.recovered_requests)} · 最终失败 {formatNumber(quality.final_errors)}</span>}
         </div>
       </div>
       <div className="request-quality-actions">
@@ -536,15 +537,15 @@ function RequestQualityPanel({ quality, loading, error, retry, range, model, cli
           同范围上游日志 <ArrowUpRight size={14} />
         </a>
         <button
-          className="icon-button icon-button--surface request-quality-mobile-toggle"
+          className="icon-button icon-button--surface request-quality-toggle"
           type="button"
           aria-expanded={expanded}
           aria-controls="request-quality-details"
-          aria-label={expanded ? '收起请求质量详情' : '查看请求质量详情'}
-          title={expanded ? '收起详情' : '查看详情'}
+          aria-label={expanded ? '收起请求质量详情' : '展开请求质量详情'}
+          title={expanded ? '收起请求质量详情' : '展开请求质量详情'}
           onClick={() => setExpanded((value) => !value)}
         >
-          <FileSearch size={16} aria-hidden="true" />
+          <ChevronDown className={expanded ? 'is-expanded' : undefined} size={17} aria-hidden="true" />
         </button>
       </div>
     </header>

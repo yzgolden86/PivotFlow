@@ -18,6 +18,8 @@ from table_layout_ui_smoke import LayoutFixtures, QuietHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 
+BALANCE_VALUES = [120.4, 122.1, 121.8, 125.2, 125.2, 127.6, 126.9]
+
 STATS = {
     "stats": [
         {
@@ -79,9 +81,27 @@ STATS = {
     "rpm_stats": {"peak_rpm": 24, "peak_qps": 0.4, "avg_rpm": 9.6, "avg_qps": 0.16, "recent_rpm": 12, "recent_qps": 0.2},
     "is_today": True,
     "balance_history": [
-        {"day": f"2026-09-{day:02d}", "currency": "USD", "balance": [120.4, 122.1, 121.8, 125.2, 125.2, 127.6, 126.9][day - 9], "accounts": 4}
-        for day in range(9, 16)
+        {
+            "day": f"2026-09-{day:02d}",
+            "currency": "USD",
+            "balance": balance,
+            "accounts": 4,
+            "updated_at": fixtures.NOW - (15 - day) * 86_400_000,
+            "daily_delta": None if index == 0 else round(balance - BALANCE_VALUES[index - 1], 2),
+            "known_accounts": 4,
+            "compared_accounts": 0 if index == 0 else 4,
+            "stale_accounts": 0,
+            "compared_at": 0 if index == 0 else fixtures.NOW - (15 - day) * 86_400_000,
+            "oldest_compared_at": 0 if index == 0 else fixtures.NOW - (15 - day) * 86_400_000,
+            "comparison_status": "baseline" if index == 0 else "complete",
+            "change_basis": "first_sample" if index == 0 else "previous_day",
+            "scheduled_at": fixtures.NOW - (15 - day) * 86_400_000,
+        }
+        for index, (day, balance) in enumerate(zip(range(9, 16), BALANCE_VALUES))
     ],
+    "balance_as_of_day": "2026-09-15",
+    "balance_history_status": "ready",
+    "balance_schedule": {"enabled": True, "time": "08:00", "timezone": "Asia/Shanghai", "interval_minutes": 1440},
 }
 
 MODEL_CHANNELS = [
@@ -185,6 +205,14 @@ class AnalyticsFixtures(LayoutFixtures):
         if path == "/admin/stats/filter-options":
             self.respond(route, {"channel_names": [item["channel_name"] for item in STATS["stats"]], "models": [item["model"] for item in STATS["stats"]]})
             return
+        if path == "/admin/metrics":
+            self.respond(route, [
+                {"ts": f"2026-09-15T{hour:02d}:00:00+08:00", "success": 4 + hour % 3, "error": hour % 2,
+                 "input_tokens": 12000 + hour * 300, "output_tokens": 2400 + hour * 80,
+                 "effective_cost": round(0.01 + hour * .002, 4)}
+                for hour in range(24)
+            ])
+            return
         if path == "/admin/dashboard":
             total_cost = sum(item["total_cost"] for item in STATS["stats"])
             effective_cost = sum(item["effective_cost"] for item in STATS["stats"])
@@ -254,9 +282,10 @@ def assert_no_overflow(page, selector):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / ".tmp-analytics-ui")
+    parser.add_argument("--static-root", type=Path, default=ROOT, help="Root directory that contains web/console")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(ROOT)))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(args.static_root.resolve())))
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     captures = []
@@ -267,7 +296,7 @@ def main():
 
             context, page, errors = open_page(browser, base, "models")
             try:
-                expect(page.get_by_role("heading", name="模型", exact=True)).to_be_visible()
+                expect(page.locator("main h1")).to_contain_text("模型列表")
                 expect(page.locator(".model-card").first).to_be_visible()
                 expect(page.locator(".model-vendor").first).to_be_visible()
                 expect(page.locator(".model-vendor-tabs").first).to_be_visible()
@@ -275,11 +304,13 @@ def main():
                 assert page.locator(".model-vendor-tab").count() >= 4
                 expect(page.locator(".model-vendor-tab", has_text="Claude")).to_be_visible()
                 expect(page.locator(".model-vendor-tab", has_text="Gemini")).to_be_visible()
-                expect(page.locator(".model-pricing-strip").first).to_be_visible()
+                priced_card = page.locator(".model-card").filter(has_text="gpt-5.4-sol")
+                pricing_strip = priced_card.locator(".model-pricing-strip")
+                expect(pricing_strip).to_be_visible()
                 expect(page.locator(".model-card > header button").first).to_be_visible()
-                expect(page.locator(".model-pricing-strip").first).to_contain_text("输入")
-                expect(page.locator(".model-pricing-strip").first).to_contain_text("$2.00/M")
-                expect(page.locator(".model-pricing-strip").first).to_contain_text("$8.00/M")
+                expect(pricing_strip).to_contain_text("输入")
+                expect(pricing_strip).to_contain_text("$2.00/M")
+                expect(pricing_strip).to_contain_text("$8.00/M")
                 page.locator(".model-vendor-tab", has_text="OpenAI").click()
                 expect(page.locator(".model-card")).to_have_count(1)
                 page.locator(".model-vendor-tab", has_text="Claude").click()
@@ -287,10 +318,11 @@ def main():
                 page.locator(".model-vendor-tab", has_text="全部").click()
                 expect(page.locator(".model-card")).to_have_count(3)
                 page.locator('.model-layout-toggle button[title="列表视图"]').click()
-                expect(page.locator(".model-price-line").first).to_be_visible()
-                expect(page.locator(".model-price-line").first).to_contain_text("输入 $2.00/M")
-                expect(page.locator(".model-price-line").first).to_contain_text("输出 $8.00/M")
-                expect(page.locator(".model-price-line").first).to_contain_text("倍率 1.25×/4×")
+                priced_line = page.locator(".model-price-line").filter(has_text="$2.00/M")
+                expect(priced_line).to_be_visible()
+                expect(priced_line).to_contain_text("输入 $2.00/M")
+                expect(priced_line).to_contain_text("输出 $8.00/M")
+                expect(priced_line).to_contain_text("倍率 1.25×/4×")
                 assert_no_overflow(page, ".model-vendor-tab, .model-card > header strong, .model-card > header code, .model-card-meta dd, .model-pricing-strip strong, .model-card > footer span, .model-price-line")
                 assert not errors, errors
                 page.screenshot(path=str(args.out / "models.png"), full_page=True, animations="disabled")
@@ -300,7 +332,7 @@ def main():
 
             context, page, errors = open_page(browser, base, "stats")
             try:
-                expect(page.get_by_role("heading", name="数据面板", exact=True)).to_be_visible()
+                expect(page.locator("main h1")).to_contain_text("数据面板")
                 # 渠道用量 / 模型用量默认饼图，条形列表是切换视图。
                 expect(page.locator(".stats-distribution-pie").first).to_be_visible()
                 assert page.locator(".stats-distribution-pie").count() == 2
@@ -332,34 +364,23 @@ def main():
                 expect(page.locator(".stats-distribution-center strong").first).to_have_text(legend_label)
                 assert "is-active" in (page.locator(".stats-distribution-slice").first.get_attribute("class") or "")
                 assert_no_overflow(page, ".stats-distribution-legend span, .stats-distribution-legend b, .stats-distribution-legend em, .stats-distribution-center strong")
-                expect(page.locator(".balance-change-panel").first).to_be_visible()
-                expect(page.locator(".balance-change-bar").first).to_be_visible()
-                assert page.locator(".balance-change-bar").count() >= 3
-                assert page.locator(".balance-change-bar.gain").count() > 0
-                assert page.locator(".balance-change-bar.loss").count() > 0
-                page.locator(".balance-change-cell").nth(2).hover()
-                tooltip = page.locator(".balance-change-tooltip")
+                balance_panel = page.locator(".balance-history-lines")
+                expect(balance_panel).to_be_visible()
+                expect(balance_panel.locator(".balance-history-line-plot")).to_be_visible()
+                expect(balance_panel.locator("path.balance-history-line").first).to_be_visible()
+                assert balance_panel.locator("path.balance-history-line").count() >= 1
+                assert balance_panel.locator(".balance-history-hit[data-day]").count() == 14
+                page.locator('.balance-history-hit[data-day="2026-09-12"]').hover()
+                tooltip = balance_panel.locator(".balance-history-readout")
                 expect(tooltip).to_be_visible()
-                expect(tooltip).to_contain_text("变化")
-                expect(tooltip).to_contain_text("余额")
-                cell_box = page.locator(".balance-change-cell").nth(2).bounding_box()
+                expect(tooltip).to_contain_text("USD")
+                expect(tooltip).to_contain_text("实际采样")
+                cell_box = page.locator('.balance-history-hit[data-day="2026-09-12"]').bounding_box()
                 tooltip_box = tooltip.bounding_box()
                 assert cell_box and tooltip_box
                 cell_center = cell_box["x"] + cell_box["width"] / 2
                 tooltip_center = tooltip_box["x"] + tooltip_box["width"] / 2
                 assert abs(cell_center - tooltip_center) <= 12, {"cell": cell_box, "tooltip": tooltip_box}
-                highlight = page.evaluate(
-                    """() => {
-                      const cell = document.querySelectorAll('.balance-change-cell')[2]
-                      const style = getComputedStyle(cell)
-                      const guide = getComputedStyle(cell, '::before')
-                      return { background: style.backgroundColor, guideWidth: parseFloat(guide.width), guideOpacity: guide.opacity }
-                    }"""
-                )
-                # 悬停高亮必须是柱子附近的窄条，不能铺满整个日期格子形成多余方框。
-                assert highlight["background"] in ("rgba(0, 0, 0, 0)", "transparent"), highlight
-                assert highlight["guideWidth"] <= 20, highlight
-                assert highlight["guideOpacity"] == "1", highlight
                 # 明细默认折叠，避免与上方分布图重复；展开后再检查表头和行。
                 expect(page.locator(".stats-records")).to_have_count(0)
                 page.locator(".stats-records-toggle").click()
@@ -386,11 +407,11 @@ def main():
 
             context, page, errors = open_page(browser, base, "stats")
             try:
-                expect(page.get_by_role("heading", name="数据面板", exact=True)).to_be_visible()
+                expect(page.locator("main h1")).to_contain_text("数据面板")
                 expect(page.locator(".combined-trend-chart").first).to_be_visible()
                 expect(page.locator(".combined-trend-legend > span").first).to_be_visible()
                 expect(page.locator(".combined-trend-curve").first).to_be_visible()
-                assert page.locator(".combined-trend-curve").count() == 3
+                assert page.locator(".combined-trend-curve").count() == 1
                 curve_path = page.locator(".combined-trend-curve").first.get_attribute("d") or ""
                 assert "C " in curve_path and " L " not in curve_path, curve_path
                 assert "NaN" not in curve_path and "Infinity" not in curve_path, curve_path[:200]
@@ -415,7 +436,9 @@ def main():
                 )
                 assert max(tangent_angles) < .25, max(tangent_angles)
                 assert page.locator(".combined-trend-bar").count() == 0
-                assert page.locator(".trend-metric-tabs").count() == 0
+                metric_buttons = page.locator(".trend-metric-toggle button")
+                assert metric_buttons.count() == 3
+                expect(metric_buttons.nth(0)).to_have_attribute("aria-pressed", "true")
                 assert page.locator(".trend-area").count() == 0
                 assert not errors, errors
                 page.screenshot(path=str(args.out / "trend-curve.png"), full_page=True, animations="disabled")
@@ -427,7 +450,15 @@ def main():
                 expect(curve_tooltip).to_contain_text("请求量")
                 page.screenshot(path=str(args.out / "trend-curve-hover.png"), full_page=True, animations="disabled")
                 captures.append(str((args.out / "trend-curve-hover.png").resolve()))
-                page.get_by_role("button", name="柱状图").click()
+                metric_buttons.nth(1).click()
+                expect(metric_buttons.nth(1)).to_have_attribute("aria-pressed", "true")
+                expect(page.locator(".combined-trend-chart--tokens")).to_be_visible()
+                metric_buttons.nth(2).click()
+                expect(metric_buttons.nth(2)).to_have_attribute("aria-pressed", "true")
+                expect(page.locator(".combined-trend-chart--cost")).to_be_visible()
+                metric_buttons.nth(0).click()
+                expect(page.locator(".combined-trend-chart--requests")).to_be_visible()
+                page.get_by_role("button", name="柱状视图").click()
                 expect(page.locator(".combined-trend-bar").first).to_be_visible()
                 assert page.locator(".combined-trend-bar").count() >= 3
                 bucket_count = page.locator(".combined-trend-bucket").count()
@@ -435,8 +466,6 @@ def main():
                 tooltip = page.locator(".combined-trend-tooltip")
                 expect(tooltip).to_be_visible()
                 expect(tooltip).to_contain_text("请求量")
-                expect(tooltip).to_contain_text("Token")
-                expect(tooltip).to_contain_text("费用")
                 assert_no_overflow(page, ".combined-trend-legend > span, .combined-trend-axis span, .data-dashboard-sampling")
                 assert not errors, errors
                 page.screenshot(path=str(args.out / "trend-hover.png"), full_page=True, animations="disabled")

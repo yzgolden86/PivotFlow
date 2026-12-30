@@ -2808,7 +2808,7 @@ a:focus-visible {
 .checkbox-field input { width: 15px; height: 15px; accent-color: var(--green); }
 .filter-checkbox { padding: 0 8px; }
 
-.account-grid { grid-template-columns: minmax(240px, 1.1fr) minmax(120px, .65fr) minmax(130px, .7fr) minmax(140px, .75fr) minmax(140px, .75fr) 258px; }
+.account-grid { grid-template-columns: minmax(240px, 1.1fr) minmax(120px, .65fr) minmax(130px, .7fr) minmax(140px, .75fr) minmax(140px, .75fr) 210px; }
 .account-identity { display: flex !important; flex-direction: row !important; align-items: center; gap: 10px; }
 .account-identity > div { display: flex; min-width: 0; flex-direction: column; }
 .record-head.account-grid > span:last-child { text-align: right; }
@@ -3153,7 +3153,7 @@ input[type="password"]::-ms-clear { display: none; width: 0; height: 0; }
 /* 账号表格列间距比通用表格宽：账号状态列里的「更新凭证」链接和最近签到的状态徽章
    原本贴在一起，两列读起来像一列。列距单独放大，不再靠整体 gap 兼顾。 */
 .checkin-grid { grid-template-columns: minmax(210px, 1.1fr) 120px 130px minmax(240px, 1.3fr) 150px 190px; }
-.checkin-account-grid { grid-template-columns: minmax(205px, 1.05fr) minmax(140px, .7fr) minmax(215px, 1fr) 130px 220px; column-gap: 20px; }
+.checkin-account-grid { grid-template-columns: minmax(205px, 1.05fr) minmax(140px, .7fr) minmax(215px, 1fr) 130px 244px; column-gap: 20px; }
 .checkin-unsupported { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; color: var(--text-muted); background: var(--surface-muted); border: 1px dashed var(--border-strong); border-radius: 7px; font-size: 11px; line-height: 16px; white-space: nowrap; }
 .checkin-unsupported svg { flex: 0 0 auto; }
 .checkin-account-grid .account-error-message { overflow: visible; white-space: normal; text-overflow: clip; }
@@ -4413,7 +4413,7 @@ input[type="password"]::-ms-clear { display: none; width: 0; height: 0; }
   .stats-grid > :nth-child(6) { display: none; }
   .site-row { grid-template-columns: minmax(190px, 1fr) minmax(230px, 1.25fr) 105px 145px 272px; }
   .site-row .row-actions .icon-button { width: 29px; height: 29px; flex-basis: 29px; }
-  .account-grid { grid-template-columns: minmax(190px, 1fr) 110px 115px 115px 258px; }
+  .account-grid { grid-template-columns: minmax(190px, 1fr) 110px 115px 115px 210px; }
   .account-grid > :nth-child(5) { display: none; }
   .checkin-grid { grid-template-columns: minmax(190px, 1fr) 110px 115px minmax(200px, 1fr) 180px; }
   .checkin-grid > :nth-child(5) { display: none; }
@@ -7982,9 +7982,189 @@ body {
 
 .pf-switch input { accent-color: var(--green); }
 
+/* Native selects use a shared control surface and a clear, theme-aware chevron. */
+select:not([multiple]) {
+  appearance: none;
+  min-height: 38px;
+  padding: 8px 36px 8px 12px;
+  color: var(--text);
+  background-color: color-mix(in srgb, var(--surface-base) 92%, var(--surface-strong));
+  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 54%, var(--surface-base));
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 45%, transparent), 0 1px 2px color-mix(in srgb, var(--text) 5%, transparent);
+  font: 500 13px/1.35 var(--font-ui);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%234C7568' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
+    linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
+  background-position: calc(100% - 10px) 50%, 0 0, 0 0;
+  background-repeat: no-repeat;
+  background-size: 12px 8px, auto, auto;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+select:not([multiple]):hover {
+  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 92%, var(--surface-base));
+  border-color: color-mix(in srgb, var(--green) 45%, var(--border-strong));
+  background-color: color-mix(in srgb, var(--surface-base) 82%, var(--green-soft));
+}
+select:not([multiple]):focus-visible {
+  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 92%, var(--surface-base));
+  border-color: var(--green-text);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent), inset 0 1px 0 color-mix(in srgb, white 35%, transparent);
+}
+
+select:not([multiple]):disabled {
+  --select-arrow-surface: var(--surface-muted);
+  color: var(--text-muted);
+  background-color: var(--surface-muted);
+  cursor: not-allowed;
+  opacity: .72;
+}
+
+select:not([multiple]) option { padding: 7px 10px; color: var(--text); background-color: var(--surface-base); }
+.pagination-meta select { min-height: 28px; padding: 3px 30px 3px 8px; border-radius: 7px; font-size: 12px; }
+
+/* Lazy-loaded page styles often have one or two component classes in their
+   selector. Keep the shared native-select surface consistent across those
+   pages while leaving each control's intended width and compact height alone. */
+#root select:not([multiple]) {
+  color: var(--text);
+  background-color: color-mix(in srgb, var(--surface-base) 92%, var(--surface-strong));
+  border-color: var(--border-strong);
+  border-radius: 8px;
+  padding-right: 36px;
+  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 54%, var(--surface-base));
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%234C7568' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
+    linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
+  background-position: calc(100% - 10px) 50%, 0 0, 0 0;
+  background-repeat: no-repeat;
+  background-size: 12px 8px, auto, auto;
+}
+
+#root select:not([multiple]):hover {
+  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 92%, var(--surface-base));
+  border-color: color-mix(in srgb, var(--green) 45%, var(--border-strong));
+  background-color: color-mix(in srgb, var(--surface-base) 82%, var(--green-soft));
+}
+
+#root select:not([multiple]):focus-visible {
+  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 92%, var(--surface-base));
+  border-color: var(--green-text);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent);
+}
+
+#root select:not([multiple]):disabled {
+  --select-arrow-surface: var(--surface-muted);
+}
+
+#root .pagination-meta select { padding-right: 36px; }
+
+:root[data-theme="dark"] select:not([multiple]) {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%239FE2C7' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
+    linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
+  background-position: calc(100% - 10px) 50%, 0 0, 0 0;
+  background-repeat: no-repeat;
+  background-size: 12px 8px, auto, auto;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 6%, transparent), 0 1px 2px color-mix(in srgb, black 16%, transparent);
+}
+
+:root[data-theme="dark"] #root select:not([multiple]) {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%239FE2C7' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
+    linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
+  background-position: calc(100% - 10px) 50%, 0 0, 0 0;
+  background-repeat: no-repeat;
+  background-size: 12px 8px, auto, auto;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 6%, transparent), 0 1px 2px color-mix(in srgb, black 16%, transparent);
+}
+
 @media (max-width: 640px) {
   .pf-page { padding: var(--space-lg); }
   .pf-row { grid-template-columns: minmax(0, 1fr); }
   .pf-row__actions { justify-content: flex-start; }
   .pf-detail { padding: var(--space-md); }
+}
+
+@supports (appearance: base-select) {
+  select:not([multiple]) {
+    appearance: base-select;
+    background-image:
+      linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
+      linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
+    background-position: 0 0, 0 0;
+    background-repeat: no-repeat;
+    background-size: auto, auto;
+  }
+
+  #root select:not([multiple]),
+  :root[data-theme="dark"] select:not([multiple]),
+  :root[data-theme="dark"] #root select:not([multiple]) {
+    background-image:
+      linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
+      linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
+  }
+
+  select:not([multiple])::picker-icon {
+    color: var(--green-text);
+    transition: transform 140ms ease;
+  }
+
+  select:not([multiple]):open::picker-icon {
+    transform: rotate(180deg);
+  }
+
+  ::picker(select) {
+    appearance: base-select;
+    max-height: min(320px, 55vh);
+    overflow-y: auto;
+    margin-block: 5px;
+    padding: 5px;
+    color: var(--text);
+    background: var(--surface-base);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    box-shadow: var(--elev-3, var(--shadow));
+  }
+
+  select:not([multiple]) option {
+    min-height: 34px;
+    padding: 8px 10px;
+    color: var(--text-secondary);
+    background: transparent;
+    border-radius: 7px;
+    font: inherit;
+  }
+
+  select:not([multiple]) option:hover {
+    color: var(--text);
+    background: var(--surface-muted);
+  }
+
+  select:not([multiple]) option:checked {
+    color: var(--green-text);
+    background: var(--green-soft);
+    font-weight: 650;
+  }
+
+  select:not([multiple]) option:checked:hover {
+    background: color-mix(in srgb, var(--green-soft) 82%, var(--surface-base));
+  }
+
+  select:not([multiple]) option::checkmark {
+    color: var(--green-text);
+    font-weight: 700;
+  }
+
+  select:not([multiple]) option:disabled {
+    color: var(--text-muted);
+  }
 }

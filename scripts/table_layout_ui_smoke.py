@@ -43,6 +43,23 @@ def diagnostic_channel(channel_id: int, name: str, candidate: bool = True) -> di
         "model_eligible_key_count": 3,
         "active_key_count": 3 if candidate else 0,
         "enabled_key_count": 3,
+        "routing_weight": 3,
+        "attemptable": candidate,
+        "attempt_status": "ready" if candidate else "blocked",
+        "credential_kind": "api_key",
+        "failure_penalty": 0,
+        "ttfb_penalty": 0,
+        "ttfb_sample_count": 120,
+        "average_ttfb_seconds": 0.42,
+        "url_count": 1,
+        "compatible_url_count": 1,
+        "urls": [{"index": 0, "status": "available", "declared": True, "protocols": ["openai"], "disabled": False, "cooling": False, "fallback": False}],
+        "possible_upstream_models": ["gpt-5.4"],
+        "possible_upstream_model_count": 1,
+        "cost": {"channel_multiplier": 1, "key_multiplier_min": 1, "key_multiplier_max": 1, "key_multiplier_count": 3, "daily_used_usd": 0.3, "daily_limit_usd": 10, "site_binding_known": True, "site_bound": False, "price_status": "known"},
+        "available_time_start": "",
+        "available_time_end": "",
+        "actual_known": True,
         "rpm_limit": 120,
         "current_rpm": 12,
         "max_concurrency": 16,
@@ -55,8 +72,8 @@ def diagnostic_channel(channel_id: int, name: str, candidate: bool = True) -> di
         "actual_requests": 34 if candidate else 0,
         "actual_share": 0.34 if candidate else 0,
         "reasons": [] if candidate else [
-            {"code": "cooldown", "message": "渠道冷却至 10:32:00", "blocking": True},
-            {"code": "no_active_key", "message": "所有允许当前模型的 Key 当前不可用", "blocking": True},
+            {"code": "cooldown", "message": "渠道冷却至 10:32:00", "blocking": True, "stage": "attempt"},
+            {"code": "no_active_key", "message": "所有允许当前模型的 Key 当前不可用", "blocking": True, "stage": "attempt"},
         ],
     }
 
@@ -79,10 +96,28 @@ ROUTE_DIAGNOSTIC = {
         "remembered_at": "2026-09-15T09:30:00+08:00",
         "expires_at": "2026-09-15T10:30:00+08:00",
         "in_candidate_pool": True,
+        "forward_status": "eligible",
     },
     "actual_window": "今日（本机时区）",
     "actual_total_requests": 100,
     "summary": ["目标渠道当前处于冷却中。", "候选池中有 3 个可用渠道。"],
+    "observed_at": "2026-09-15T09:45:00+08:00",
+    "warnings": [],
+    "token": {
+        "description": "全局视角",
+        "scope": "global",
+        "status": "not_selected",
+        "admission": "unknown",
+        "permission_source": "unknown",
+        "model_allowed": None,
+        "protocol_allowed": None,
+        "channel_restricted": False,
+        "cost_used_usd": None,
+        "cost_limit_usd": None,
+        "max_concurrency": None,
+        "active_concurrency": None,
+        "reasons": [],
+    },
 }
 
 AUTH_TOKENS = {
@@ -292,7 +327,8 @@ def assert_fits_desktop_viewport(page, selectors: str):
             if (rect.left < -1 || rect.right > window.innerWidth + 1) {
                 issues.push({selector: element.className, issue: 'outside-viewport', left: rect.left, right: rect.right, viewport: window.innerWidth});
             }
-            if (element.scrollWidth > element.clientWidth + 1) {
+            const overflowX = getComputedStyle(element).overflowX;
+            if (overflowX !== 'auto' && overflowX !== 'scroll' && element.scrollWidth > element.clientWidth + 1) {
                 issues.push({selector: element.className, issue: 'horizontal-scroll', clientWidth: element.clientWidth, scrollWidth: element.scrollWidth});
             }
             return issues;
@@ -366,12 +402,41 @@ def capture(page, path: Path):
     page.screenshot(path=str(path), full_page=True, type="jpeg", quality=92)
 
 
+def assert_site_actions_visible(page, out: Path):
+    for width in (1510, 390):
+        page.set_viewport_size({"width": width, "height": 950 if width > 620 else 844})
+        row = page.locator(".site-row").first
+        actions = row.locator(".site-primary-actions")
+        expect(actions).to_be_visible()
+        controls = actions.locator("a,button")
+        expect(controls).to_have_count(7)
+        for control in controls.all():
+            bounds = control.bounding_box()
+            assert bounds and bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width, bounds
+        if width == 390:
+            capture(page, out / "sites-mobile-actions.jpg")
+
+
+def assert_checkin_responsive_layout(page, out: Path):
+    for width, expected_columns in ((1000, 2), (390, 1)):
+        page.set_viewport_size({"width": width, "height": 950 if width > 620 else 844})
+        row = page.locator(".record-row.checkin-account-grid").first
+        expect(row).to_be_visible()
+        columns = page.evaluate("element => getComputedStyle(element).gridTemplateColumns.split(' ').length", row.element_handle())
+        assert columns == expected_columns, {"width": width, "columns": columns}
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        if width == 390:
+            capture(page, out / "checkins-mobile.jpg")
+    page.set_viewport_size({"width": 1510, "height": 950})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / ".tmp-table-layout-ui")
+    parser.add_argument("--static-root", type=Path, default=ROOT, help="Root directory that contains web/console")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    server = QuietHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(ROOT)))
+    server = QuietHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(args.static_root.resolve())))
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     captures = []
@@ -384,8 +449,8 @@ def main():
                 ("checkins", "checkins", ".checkin-grid, .checkin-account-grid"),
                 ("channels", "channels", ".channel-row"),
                 ("tokens", "tokens", ".token-row"),
-                ("logs", "logs", ".log-grid"),
-                ("stats", "stats", ".stats-grid"),
+                ("logs", "logs", ".request-ledger-row"),
+                ("stats", "stats", ".stats-charts-grid"),
                 ("models", "models", ".model-card"),
             ]
             for name, route, selector in pages:
@@ -394,6 +459,7 @@ def main():
                     expect(page.locator(selector).first).to_be_visible()
                     assert not errors, errors
                     assert_fits_desktop_viewport(page, ".records-panel, .channel-list, .site-list, .token-table-wrap")
+                    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
                     assert_record_heads_fill_panel(page)
                     assert_no_overflow(page, ".row-actions, .account-actions, .checkin-actions, .log-model-name, .model-row-action")
                     if name == "accounts":
@@ -401,18 +467,23 @@ def main():
                         assert_last_column_alignment(page, ".record-head.account-grid", ".record-row.account-grid")
                         assert page.locator(".record-row.account-grid .account-actions").count() > 0
                         assert page.locator(".record-row.account-grid .account-actions button").count() > 0
+                    elif name == "sites":
+                        assert_site_actions_visible(page, args.out)
                     elif name == "checkins":
                         assert_grid_alignment(page, ".record-head.checkin-account-grid", ".record-row.checkin-account-grid")
                         assert_last_column_alignment(page, ".record-head.checkin-account-grid", ".record-row.checkin-account-grid")
+                        assert_checkin_responsive_layout(page, args.out)
                     elif name == "logs":
-                        assert_grid_alignment(page, ".record-head.log-grid", ".record-row.log-grid")
-                        assert_last_column_alignment(page, ".record-head.log-grid", ".record-row.log-grid")
-                        assert_no_overflow(page, ".record-row.log-grid > div:first-child strong, .log-status .status-badge, .log-model-name")
-                        with page.expect_request(lambda request: "/admin/logs" in request.url and "search=glm" in request.url) as request_info:
-                            page.locator(".log-search input").fill("glm")
+                        assert_grid_alignment(page, ".request-ledger-head", ".request-ledger-row")
+                        assert_last_column_alignment(page, ".request-ledger-head", ".request-ledger-row")
+                        assert_no_overflow(page, ".request-channel-name, .request-ledger-timing strong")
+                        with page.expect_request(lambda request: "/admin/request-traces" in request.url and "search=glm" in request.url) as request_info:
+                            page.locator(".request-search input").fill("glm")
                         assert "search=glm" in request_info.value.url
-                        expect(page.locator(".log-search input")).to_have_value("glm")
+                        expect(page.locator(".request-search input")).to_have_value("glm")
                     elif name == "stats":
+                        page.locator(".stats-records-toggle").click()
+                        expect(page.locator(".record-row.stats-grid").first).to_be_visible()
                         assert_grid_alignment(page, ".record-head.stats-grid", ".record-row.stats-grid")
                         assert_last_column_alignment(page, ".record-head.stats-grid", ".record-row.stats-grid")
                     elif name == "models":
@@ -432,8 +503,8 @@ def main():
 
             context, page, errors = open_page(browser, f"http://127.0.0.1:{server.server_port}", "channels")
             try:
-                page.get_by_role("button", name="诊断 星河主路由 的路由").click()
-                dialog = page.get_by_role("dialog", name="星河主路由 · 路由诊断")
+                page.get_by_role("link", name="渠道诊断 星河主路由").click()
+                dialog = page.get_by_role("dialog", name="星河主路由 · 渠道诊断")
                 expect(dialog).to_be_visible()
                 expect(dialog.locator(".route-diagnostic-channel").first).to_be_visible()
                 header = dialog.locator(".route-diagnostic-candidates > header")
