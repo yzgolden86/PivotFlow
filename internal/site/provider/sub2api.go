@@ -491,10 +491,6 @@ func sub2RoutingKeyEnabled(value any) bool {
 	return true
 }
 
-func (p *Sub2API) probe(ctx context.Context, baseURL, path string) (sub2Envelope, string, error) {
-	return p.probeWithProxy(ctx, baseURL, "", path)
-}
-
 func (p *Sub2API) probeWithProxy(ctx context.Context, baseURL, proxyURL, path string) (sub2Envelope, string, error) {
 	if err := ValidateBaseURL(baseURL, p.clients.AllowPrivate); err != nil {
 		return sub2Envelope{}, "", err
