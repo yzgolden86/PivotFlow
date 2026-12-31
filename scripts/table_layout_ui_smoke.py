@@ -405,16 +405,27 @@ def capture(page, path: Path):
 def assert_site_actions_visible(page, out: Path):
     for width in (1510, 390):
         page.set_viewport_size({"width": width, "height": 950 if width > 620 else 844})
-        row = page.locator(".site-row").first
-        actions = row.locator(".site-primary-actions")
-        expect(actions).to_be_visible()
-        controls = actions.locator("a,button")
-        expect(controls).to_have_count(7)
-        for control in controls.all():
-            bounds = control.bounding_box()
-            assert bounds and bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width, bounds
+        for site_id, expected_url in ((1, "https://checkin.example.net"), (2, None)):
+            actions = page.locator(f'.site-row[data-site-id="{site_id}"] .site-primary-actions')
+            expect(actions).to_be_visible()
+            slots = actions.locator(":scope > *")
+            expect(slots).to_have_count(7)
+            checkin_slot = slots.first
+            if expected_url:
+                expect(checkin_slot).to_have_attribute("href", expected_url)
+            else:
+                expect(checkin_slot).to_have_class("site-checkin-action-empty")
+                expect(checkin_slot.locator("svg")).to_have_count(0)
+            for slot in slots.all():
+                bounds = slot.bounding_box()
+                assert bounds and bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width, bounds
+            controls = actions.locator("a,button")
+            expect(controls).to_have_count(7 if expected_url else 6)
+        if width > 620:
+            capture(page, out / "sites-desktop-actions.jpg")
         if width == 390:
             capture(page, out / "sites-mobile-actions.jpg")
+    page.set_viewport_size({"width": 1510, "height": 950})
 
 
 def assert_checkin_responsive_layout(page, out: Path):

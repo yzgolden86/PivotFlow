@@ -4288,10 +4288,12 @@ input[type="password"]::-ms-clear { display: none; width: 0; height: 0; }
     0 10px 24px rgb(20 30 26 / 3%);
 }
 
-.filter-bar select,
-.search-field {
+.filter-bar select {
+  min-width: 112px;
   border-radius: var(--radius-control);
 }
+
+.search-field { border-radius: var(--radius-control); }
 
 .filter-bar select:hover,
 .search-field:hover {
@@ -7986,40 +7988,34 @@ body {
 select:not([multiple]) {
   appearance: none;
   min-height: 38px;
-  padding: 8px 36px 8px 12px;
+  padding: 8px 36px 8px 13px;
   color: var(--text);
-  background-color: color-mix(in srgb, var(--surface-base) 92%, var(--surface-strong));
-  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 54%, var(--surface-base));
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, white 45%, transparent), 0 1px 2px color-mix(in srgb, var(--text) 5%, transparent);
+  background-color: color-mix(in srgb, var(--surface-base) 94%, var(--green-soft));
+  border: 1px solid color-mix(in srgb, var(--border-strong) 88%, var(--green));
+  border-radius: 10px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 6%, transparent);
   font: 500 13px/1.35 var(--font-ui);
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%234C7568' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
-    linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
-    linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
-  background-position: calc(100% - 10px) 50%, 0 0, 0 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%234C7568' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 13px center;
   background-repeat: no-repeat;
-  background-size: 12px 8px, auto, auto;
-  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease, transform 140ms ease;
+  background-size: 12px 8px;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 
 select:not([multiple]):hover {
-  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 92%, var(--surface-base));
-  border-color: color-mix(in srgb, var(--green) 45%, var(--border-strong));
-  background-color: color-mix(in srgb, var(--surface-base) 82%, var(--green-soft));
+  border-color: color-mix(in srgb, var(--green) 52%, var(--border-strong));
+  background-color: color-mix(in srgb, var(--surface-base) 86%, var(--green-soft));
 }
 select:not([multiple]):focus-visible {
-  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 92%, var(--surface-base));
   border-color: var(--green-text);
   outline: none;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent), inset 0 1px 0 color-mix(in srgb, white 35%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent), 0 1px 2px color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 select:not([multiple]):disabled {
-  --select-arrow-surface: var(--surface-muted);
   color: var(--text-muted);
   background-color: var(--surface-muted);
+  border-color: var(--border-strong);
   cursor: not-allowed;
   opacity: .72;
 }
@@ -8032,59 +8028,40 @@ select:not([multiple]) option { padding: 7px 10px; color: var(--text); backgroun
    pages while leaving each control's intended width and compact height alone. */
 #root select:not([multiple]) {
   color: var(--text);
-  background-color: color-mix(in srgb, var(--surface-base) 92%, var(--surface-strong));
-  border-color: var(--border-strong);
-  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--surface-base) 94%, var(--green-soft));
+  border-color: color-mix(in srgb, var(--border-strong) 88%, var(--green));
+  border-radius: 10px;
   padding-right: 36px;
-  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 54%, var(--surface-base));
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%234C7568' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
-    linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
-    linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
-  background-position: calc(100% - 10px) 50%, 0 0, 0 0;
-  background-repeat: no-repeat;
-  background-size: 12px 8px, auto, auto;
 }
 
 #root select:not([multiple]):hover {
-  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 92%, var(--surface-base));
-  border-color: color-mix(in srgb, var(--green) 45%, var(--border-strong));
-  background-color: color-mix(in srgb, var(--surface-base) 82%, var(--green-soft));
+  border-color: color-mix(in srgb, var(--green) 52%, var(--border-strong));
+  background-color: color-mix(in srgb, var(--surface-base) 86%, var(--green-soft));
 }
 
 #root select:not([multiple]):focus-visible {
-  --select-arrow-surface: color-mix(in srgb, var(--green-soft) 92%, var(--surface-base));
   border-color: var(--green-text);
   outline: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent);
 }
 
 #root select:not([multiple]):disabled {
-  --select-arrow-surface: var(--surface-muted);
+  color: var(--text-muted);
+  background-color: var(--surface-muted);
+  border-color: var(--border-strong);
 }
 
+#root .filter-bar select { padding-right: 24px; }
 #root .pagination-meta select { padding-right: 36px; }
 
 :root[data-theme="dark"] select:not([multiple]) {
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%239FE2C7' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
-    linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
-    linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
-  background-position: calc(100% - 10px) 50%, 0 0, 0 0;
-  background-repeat: no-repeat;
-  background-size: 12px 8px, auto, auto;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, white 6%, transparent), 0 1px 2px color-mix(in srgb, black 16%, transparent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%239FE2C7' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  box-shadow: 0 1px 2px color-mix(in srgb, black 16%, transparent);
 }
 
 :root[data-theme="dark"] #root select:not([multiple]) {
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%239FE2C7' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
-    linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
-    linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
-  background-position: calc(100% - 10px) 50%, 0 0, 0 0;
-  background-repeat: no-repeat;
-  background-size: 12px 8px, auto, auto;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, white 6%, transparent), 0 1px 2px color-mix(in srgb, black 16%, transparent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%239FE2C7' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  box-shadow: 0 1px 2px color-mix(in srgb, black 16%, transparent);
 }
 
 @media (max-width: 640px) {
@@ -8095,22 +8072,10 @@ select:not([multiple]) option { padding: 7px 10px; color: var(--text); backgroun
 }
 
 @supports (appearance: base-select) {
-  select:not([multiple]) {
+  select:not([multiple]),
+  #root select:not([multiple]) {
     appearance: base-select;
-    background-image:
-      linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
-      linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
-    background-position: 0 0, 0 0;
-    background-repeat: no-repeat;
-    background-size: auto, auto;
-  }
-
-  #root select:not([multiple]),
-  :root[data-theme="dark"] select:not([multiple]),
-  :root[data-theme="dark"] #root select:not([multiple]) {
-    background-image:
-      linear-gradient(90deg, transparent calc(100% - 34px), var(--border-strong) calc(100% - 34px), var(--border-strong) calc(100% - 33px), transparent calc(100% - 33px)),
-      linear-gradient(90deg, transparent calc(100% - 33px), var(--select-arrow-surface) calc(100% - 33px));
+    background-image: none;
   }
 
   select:not([multiple])::picker-icon {

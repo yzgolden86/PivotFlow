@@ -54,6 +54,7 @@
   gap: 4px;
 }
 .sites-resource-page .site-primary-actions > .icon-button { width: 32px; height: 32px; }
+.sites-resource-page .site-primary-actions > .site-checkin-action-empty { display: block; width: 32px; height: 32px; }
 .sites-resource-page .site-row > :is(.site-account-summary, .site-probe) { min-height: 48px; align-self: center; }
 .sites-resource-page .site-row > .site-account-summary { display: flex; justify-content: center; }
 .sites-resource-page .site-row > .site-probe { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 22px 24px; align-items: start; gap: 2px; }
@@ -74,4 +75,5 @@
 @media (max-width: 620px) {
   .sites-resource-page .site-primary-actions { grid-template-columns: repeat(7, 38px); gap: 3px; }
   .sites-resource-page .site-primary-actions > .icon-button { width: 38px; min-width: 38px; height: 38px; min-height: 38px; }
+  .sites-resource-page .site-primary-actions > .site-checkin-action-empty { width: 38px; height: 38px; }
 }
